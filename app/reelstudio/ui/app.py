@@ -1361,7 +1361,8 @@ class App:
             items, skipped = [], 0
             if opts.get("link"):       # one clip, from its link
                 it = importer.clip_from_link(opts["link"])
-                items = [] if it["key"] in importer.load_imported() and not opts.get("again") else [it]
+                have = [pid for pid, p in list(self.projects.items()) if (p.get("origin") or {}).get("key") == it["key"]]
+                items = [] if have and not opts.get("again") else [it]     # removed since? get it again
                 skipped = 1 - len(items)
             elif opts.get("vod"):        # the best moments of one past stream (Streams window)
                 items = importer.vod_moments(opts["vod"], opts.get("limit", 5), length=opts.get("length") or "short",

@@ -17,6 +17,9 @@ class EngineMissing(RuntimeError):
         super().__init__(f"{info(eid).get('name', eid)} isn't installed yet. Install it from Tools → Transcription engines.")
 
 
+STALL_SECONDS = 600   # an engine that prints nothing for this long has hung (a first-time download prints as it goes)
+
+
 def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, on_line=None, hf_token=""):
     group = group_of(eid)
     if not envs.is_installed(group):
@@ -32,19 +35,25 @@ def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, o
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace", env=env, cwd=str(workdir), creationflags=NO_WINDOW)
     tail = []
-    if cancel:                     # stop straight away on Cancel, even while the engine is quiet
-        import threading
-        import time as _t
+    import threading
+    import time as _t
+    seen = {"t": _t.time(), "stalled": False}
 
-        def watch():
-            while proc.poll() is None:
-                if cancel.cancelled:
-                    proc.kill()
-                    return
-                _t.sleep(0.2)
-        threading.Thread(target=watch, daemon=True).start()
+    def watch():                   # stop straight away on Cancel, and give up on an engine that has gone quiet
+        while proc.poll() is None:
+            if cancel and cancel.cancelled:
+                proc.kill()
+                return
+            if _t.time() - seen["t"] > STALL_SECONDS:
+                seen["stalled"] = True
+                log.info("worker %s: nothing for %d s - stopping it", eid, STALL_SECONDS)
+                proc.kill()
+                return
+            _t.sleep(0.2)
+    threading.Thread(target=watch, daemon=True).start()
     try:
         for line in proc.stdout:
+            seen["t"] = _t.time()
             line = line.rstrip()
             if cancel and cancel.cancelled:
                 proc.kill()
@@ -67,6 +76,10 @@ def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, o
         proc.wait()
         if cancel and cancel.cancelled:
             raise Cancelled()
+        if seen["stalled"]:
+            raise RuntimeError(f"{info(eid).get('name', eid)} stopped responding (nothing for "
+                               f"{STALL_SECONDS // 60} minutes) - try again. Restarting the PC helps if the "
+                               "graphics card is stuck.")
     finally:
         if proc.poll() is None:
             proc.kill()

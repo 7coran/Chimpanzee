@@ -8,5 +8,6 @@
 
 **New in this version**
 
-- **People talking:** every look uses **Same colour**, and it's now the first option. Own colours is still there if you want it.
-- **Updates:** now come from the renamed GitHub page (github.com/7coran/chimpanzee).
+- **Pasting a clip link** gets the clip again if you removed it earlier. Before, nothing happened.
+- **Captions that get stuck** stop after 10 quiet minutes with a clear message, instead of "making captions" forever.
+- Every look uses Same colour for people talking, and it's the first option (from 1.28.2).
