@@ -19,7 +19,7 @@ from . import ffmpeg_tools, paths
 from .util import Cancelled, NO_WINDOW, load_json, log, safe_filename, save_json  # noqa: F401
 
 IMPORTED_FILE = paths.CONFIG_DIR / "imported.json"
-RANGES = [("Last 24 hours", 24), ("Last 3 days", 72), ("Last 7 days", 168), ("Last 14 days", 336),
+RANGES = [("Last hour", 1), ("Last 6 hours", 6), ("Last 24 hours", 24), ("Last 3 days", 72), ("Last 7 days", 168), ("Last 14 days", 336),
           ("Last 30 days", 720), ("Last 90 days", 2160)]
 
 
@@ -90,7 +90,65 @@ def twitch_range(hours):
     return "all"
 
 
-def list_twitch(channel, hours=168, min_views=0, limit=20):
+def _gql_clips(ch, hours):
+    """Clips with who made them and the game, newest first. Twitch's own API used by its website."""
+    from .moments import chat as chatmod
+    period = "LAST_DAY" if hours <= 24 else "LAST_WEEK" if hours <= 168 else "LAST_MONTH" if hours <= 720 else "ALL_TIME"
+    q = ('query{user(login:"%s"){clips(first:100,criteria:{period:%s,sort:CREATED_AT_DESC}){edges{node{'
+         'slug title viewCount createdAt durationSeconds url curator{displayName} game{name}}}}}}'
+         % (ch.replace('"', ""), period))
+    d = chatmod._gql([{"query": q}])
+    d = d[0] if isinstance(d, list) else d
+    user = (d.get("data") or {}).get("user")
+    if not user or not user.get("clips"):
+        raise RuntimeError("no clip list")
+    out = []
+    import calendar
+    for e in user["clips"]["edges"]:
+        n = e["node"]
+        ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S"))
+        out.append({"id": n["slug"], "slug": n["slug"], "url": n.get("url") or f"https://clips.twitch.tv/{n['slug']}",
+                    "title": (n.get("title") or n["slug"]).strip(), "views": int(n.get("viewCount") or 0),
+                    "duration": float(n.get("durationSeconds") or 0), "created": ts,
+                    "by": ((n.get("curator") or {}).get("displayName") or ""),
+                    "game": ((n.get("game") or {}).get("name") or "")})
+    return out
+
+
+def list_twitch_all(channel, hours=24):
+    """Every clip in the time range, imported or not, with as much detail as Twitch gives.
+    [{..., 'imported': bool}] newest first."""
+    ch = channel_name(channel)
+    cutoff = time.time() - hours * 3600
+    try:
+        clips = _gql_clips(ch, hours)
+    except Exception as e:
+        log_import(f"detailed clip list unavailable ({e}); using the basic one")
+        clips, _ = list_twitch(ch, hours=hours, limit=200, include_imported=True)
+    done = load_imported()
+    out = []
+    for c in clips:
+        if c.get("created") and c["created"] < cutoff:
+            continue
+        c = dict(c, kind="twitch", key=f"twitch:{c['id']}", channel=ch)
+        c["imported"] = c["key"] in done
+        out.append(c)
+    out.sort(key=lambda c: -(c.get("created") or 0))
+    return out
+
+
+def ago(ts):
+    if not ts:
+        return ""
+    m = int((time.time() - ts) / 60)
+    if m < 60:
+        return f"{max(1, m)} min ago"
+    if m < 48 * 60:
+        return f"{m // 60} h ago"
+    return f"{m // 1440} days ago"
+
+
+def list_twitch(channel, hours=168, min_views=0, limit=20, include_imported=False):
     """Top clips made on the channel in the last `hours`, minus ones already imported.
     Returns (clips, skipped_count)."""
     ch = channel_name(channel)
@@ -115,11 +173,12 @@ def list_twitch(channel, hours=168, min_views=0, limit=20):
         if (ts and ts < cutoff) or views < min_views:
             continue
         key = f"twitch:{cid}"
-        if key in done:
+        if key in done and not include_imported:
             skipped += 1
             continue
         found.append({"kind": "twitch", "key": key, "id": cid, "url": e["url"], "title": (e.get("title") or cid).strip(),
-                      "views": views, "duration": float(e.get("duration") or 0), "created": ts, "channel": ch})
+                      "views": views, "duration": float(e.get("duration") or 0), "created": ts, "channel": ch,
+                      "by": e.get("creator") or e.get("uploader") or ""})
     found.sort(key=lambda c: -c["views"])
     return found[:limit], skipped
 

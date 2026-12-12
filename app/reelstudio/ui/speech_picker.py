@@ -19,7 +19,7 @@ CHOICES = [
     ("cohere2", "CohereLabs/cohere-transcribe-2.0-nano", "Cohere Transcribe 2 Nano — lighter",
      "Smaller version for graphics cards with under 6 GB, or no NVIDIA card. A little less accurate."),
 ]
-NOT_RECOMMENDED = "Cohere is the only speech engine: it beat the others in testing."
+NOT_RECOMMENDED = ""
 
 WHO = [("sherpa", "Quick (no account needed)",
         "Good for a streamer plus one or two friends. Runs on the processor."),
@@ -50,8 +50,8 @@ class SpeechPicker(ttk.LabelFrame):
 
         b = ttk.Frame(self)
         b.grid(row=3, column=1, columnspan=3, sticky="w", padx=8)
-        ttk.Button(b, text="More options (voice isolation, language)", command=lambda: app.show_tab("engines")).pack(
-            side="left")
+        ttk.Button(b, text="Other engines and how they did in our test…",
+                   command=lambda: app.show_tab("engines")).pack(side="left")
 
         ttk.Label(self, text="Who's talking").grid(row=4, column=0, sticky="nw", pady=(10, 2))
         self.who = tk.StringVar()
@@ -70,7 +70,7 @@ class SpeechPicker(ttk.LabelFrame):
 
     def _current(self):
         s = self.app.settings
-        eid = "cohere2"
+        eid = s.get("asr_engine") or "cohere2"
         model = (s.get("asr_model") or {}).get(eid)
         for c in CHOICES:
             if c[0] == eid and (model in (None, "", c[1])):
@@ -92,7 +92,9 @@ class SpeechPicker(ttk.LabelFrame):
                 self.inst_btn.grid(row=0, column=3, sticky="w", padx=6)
         else:
             self.var.set("")
-            self.desc.configure(text=f"Using {self.app.settings.get('asr_engine')} (set on the Transcription tab).")
+            from ..engines.registry import ENGINES
+            e = ENGINES.get(self.app.settings.get("asr_engine"), {})
+            self.desc.configure(text=f"Using {e.get('name', '?')} (picked under Speech engines). {e.get('tested', '')}")
         diar = self.app.settings.get("diar_engine")
         w = next((x for x in WHO if x[0] == diar), WHO[0])
         self.who.set(w[1])

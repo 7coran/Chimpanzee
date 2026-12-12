@@ -145,3 +145,26 @@ def account_results(accounts, projects):
                 avg[k] = round(sum(vals) / len(vals), 1)
         out[a["id"]] = {"posts": len(posts), "metrics": avg}
     return out
+
+
+def describe_lines(s, styles=None):
+    """What a preset changes, one plain line each (for the Presets tab)."""
+    s = dict(DEFAULT, **s)
+    style = next((x["name"] for x in (styles or []) if x["id"] == s["style_id"]), s["style_id"]) if s["style_id"] \
+        else "the clip's own"
+    out = [("Captions", style),
+           ("Opening", {"auto": "jumps to the best moment first, then plays the clip", "off": "plays from the start",
+                        "clip": "as set on the clip"}[s["cold_open"]]),
+           ("Title on screen", {"off": "none", "clip": "the clip's own hook title",
+                                "title": "the clip's title, for the first 2.5 s"}[s["hook"]]),
+           ("Pauses", "kept" if s["cut_pauses"] in ("off",) else "as set on the clip" if s["cut_pauses"] in ("clip", "")
+            else f"silences over {s['cut_pauses']} s cut out"),
+           ("Start and end", "starts on the first word, ends on the last (loops cleanly)" if s["tight"] == "on"
+            else "the whole clip" if s["tight"] == "off" else "as set on the clip")]
+    if s["max_len"]:
+        out.append(("Length", f"cut to {s['max_len']} s at most"))
+    if s["ratio"]:
+        out.append(("Face size", f"{int(float(s['ratio']) * 100)}% of the screen"))
+    if s["trial"]:
+        out.append(("Instagram", "posted as a Trial Reel (non-followers first)"))
+    return out

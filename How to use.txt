@@ -11,7 +11,9 @@ CHAT TTS TAB (the first tab - was the separate Chat TTS app)
 -------------------------------------------------------------
 Type the channel, press Connect. Viewers pick a voice with !voice <number or name>.
 Your old Chat TTS settings, voices and viewers are used as they are (%APPDATA%\Chat TTS).
-  Live         connect, pause, skip, volume, what's being read.
+  Live         connect, pause, skip, volume, what's being read. The small "⌨" text next
+               to Skip sets hotkeys that work anywhere, even in a game (default:
+               Ctrl+Alt+S skip, Ctrl+Alt+P pause).
   Voices       the numbered list viewers choose from. "Add voices" opens the library.
   Viewers      who picked what; lock, mute, spotlight.
   Settings     reading rules, who can use it, Test voices, Voice speed test.
@@ -27,7 +29,6 @@ New voices (marked with a star, all run on this PC, downloaded once):
   Supertonic (2026)  10 natural voices, very fast, 85 MB
   Supertonic 3       10 more, newest (May 2026): reads tricky text better, 129 MB
   Kitten (2025)      8 small expressive voices, 27 MB
-  Kitten 2 Mini      8 more natural Kitten voices (2026), 68 MB, slower
   Matcha (2024)      1 very clear voice, fastest of all, 131 MB
   Custom voices      Pocket (2026), 98 MB: copies any voice from a 5-15 s recording.
                      Library -> "+ Custom voice..." -> from a file/clip or record 10 s
@@ -60,8 +61,19 @@ FIRST RUN
    (Cohere Transcribe 2, about 4.5 GB, once).
 
 
-THE QUICK WAY: HOME TAB
------------------------
+THE LAYOUT
+----------
+Three tabs: Chat TTS | Clips | Settings. The first start asks if you're the streamer or
+a clipper (someone who clips a streamer). Clippers get Clips first and no Chat TTS tab
+(View -> Show all tabs brings it back). Change it under Settings -> General.
+  Clips    Get clips, My clips, Accounts, Presets, Find moments in VODs, A/B tests,
+           Caption styles (Edit opens when you edit a clip).
+  Settings General (appearance, videos, quality) and Speech engines.
+A small "GitHub" link sits in the top-right corner.
+
+
+THE QUICK WAY: CLIPS -> GET CLIPS
+---------------------------------
 1. Accounts: press "Add account...", pick the site and sign in normally in the
    window that opens. Each new account gets the next free preset, so two YouTube
    accounts start on preset A and preset B. Change it with "Change preset..." or by
@@ -78,21 +90,29 @@ THE QUICK WAY: HOME TAB
      VODs I opened in       moments from videos you opened on the Find moments tab.
      Find moments
    No Twitch login is needed. Anything imported before is always skipped.
-3. Tick the accounts to post to and press "Import and post". Each new clip is
+   Time range goes from "Last hour" to 90 days.
+   Clippers: type your own Twitch name under "My Twitch name" (saved automatically) and
+   tick "Only clips I made" to pull just your latest clips.
+3. EASIEST: "Look for clips..." lists every clip in the time range, newest first, with
+   who clipped it, the game, views, length, how long ago, and whether you already have
+   it. Tick the ones you want -> "Get ticked and post" (or "Get ticked").
+   Or tick the accounts to post to and press "Get all new and post". Each new clip is
    downloaded, the face is found, captions are made, and it's rendered and posted to
    every ticked account, each with its own preset. Accounts with the same preset share
    one render, so it's only made once.
-   "Import only" makes the reels without posting (they wait on the Clips tab).
+   "Get all new only" makes the reels without posting (they wait under My clips).
+   "Stream clips..." gets the clips made during the channel's current or last stream.
 
-Also on the Home tab:
+Also on Get clips:
   Post                  Straight away, or spaced out (one every 30 min ... 8 hours per
                         account) so a pile of reels doesn't land on one channel at once.
                         Spaced posts go out while Reel Studio is open.
   Let me check each     Off = posts go up by themselves. On = everything is filled in
   post first            and you click Post in the browser.
-  Check for new clips   Runs Import and post by itself every hour ... once a day while
+  Check by itself       Runs Get all new and post by itself every hour ... once a day while
                         Reel Studio is open.
-  Recent                Every imported clip and where it's posted (A/B = its preset,
+  Recent                Every imported clip - who clipped it, views, length, how long
+                        ago - and where it's posted (A/B = its preset,
                         ✓ posted, ? couldn't confirm, ✗ failed, ⏲ scheduled time).
                         Double-click to open it in the editor; right-click to play it,
                         open the posts, or try failed posts again.
@@ -107,7 +127,7 @@ with that stream's normal level, laughing/screaming/explosions/cheering, chat go
 (load or download the chat replay on the Chat tab), big changes on screen, and words like
 "clip that". The best moments are listed with why each was picked. Drag a moment's edges
 on the strip to change it, Play clip to preview, tick the good ones, then
-"Add ticked to my clips" (tick "...and post them" to post with the Home tab's accounts).
+"Add ticked to my clips" (tick "...and post them" to post with Get clips' accounts).
 VOD Scout's old scans are brought over automatically.
 
 
@@ -123,12 +143,18 @@ to still be on Twitch.
 
 PRESETS (A to L)
 ----------------
-Presets tab: up to 12 presets. Each one sets the caption style, caption position,
-hook title, cold open, start/end trimming, pause cutting, face size, longest reel,
-hashtags and (Instagram) Trial Reels. Three are ready to use:
-  A  Cold open + Bold Pop     best moment first, the title as a hook, tight start/end
-  B  Straight in + One Word   no hook title, no cold open, cuts pauses over 0.7 s
-  C  Karaoke, full clip       uses each clip's own timing
+A preset is a recipe for how a reel looks and starts. Each account uses one, so every
+clip posted there follows it. Click a preset to see a frame of one of your clips with
+it applied, plus a plain list of what it changes. Ready-made, per site:
+  A  Hook first           any site    best moment first, big title, pauses cut
+  B  Loop it              YouTube     under 30 s, ends on the last word so it replays
+  C  Build-up and payoff  YouTube     whole story, title up front, up to 58 s
+  D  Fast and loud        TikTok      big captions, best bit first, up to 35 s
+  E  Title card           TikTok      plays as it happened, title says why to stay
+  F  Trial reel           Instagram   shown to non-followers first, short
+  G  Clean and sendable   Instagram   tidy captions - IG pushes reels people send
+  H  Full context         Facebook    the whole moment, easy-to-read captions
+A new account gets its site's first free preset. Up to 12 (A to L).
 "Copy" makes a new preset from one you have, so you can change a single thing for a
 fair test. After a week or two, "Enter results..." -> copy each post's numbers from the
 site's stats. Each preset gets a score, and the leader is shown underneath. Compare
@@ -226,12 +252,15 @@ makes it the default.
 SPEECH ENGINE
 -------------
 Captions are made by Cohere Transcribe 2 - it beat every other engine on the channel's
-clips (most words right, tight timing). About 20 s for a 1-minute clip on an NVIDIA
+clips (most words right, tight timing). Settings -> Speech engines lists the others with
+how they did, and any can be installed and used: Qwen3 (97.1, twice as slow), MOSS
+(96.0), Parakeet int8 (95.1, no graphics card needed), Whisper large-v3 (92.7),
+Parakeet GPU (85.5), plus cloud engines (not tested). About 20 s for a 1-minute clip on an NVIDIA
 card. Settings -> Captions: full model, or Nano for cards under 6 GB / no NVIDIA card.
 It installs once (about 4.5 GB) the first time captions are made.
 "Who's talking": Quick (no account) or pyannote (best with several people; press
 "Hugging Face sign-in..." - three steps with a button each, and a Check button).
-Tools -> Transcription engines: voice isolation (pulls voices out of loud game audio
+Settings -> Speech engines: voice isolation (pulls voices out of loud game audio
 first - slower, helps chaotic clips) and language.
 
 
@@ -241,18 +270,18 @@ While Chat TTS is connected, Reel Studio checks every 2 minutes whether you're l
 When the stream ends it downloads the clips viewers made during it, makes their reels
 (nothing is posted) and opens "Stream clips": watch each reel, tick the good
 ones, tick the accounts, press "Post ticked". "Remove the unticked clips" tidies up.
-Chat TTS -> Live: "Stream clips..." looks for new clips any time (mid-stream too) and
+Chat TTS -> Live (or Clips -> Get clips): "Stream clips..." looks for new clips any time (mid-stream too) and
 opens the list; "Gather them when my stream ends" turns the automatic check off. If Reel Studio was closed before the stream ended, it catches up next time.
 
 
 ACCOUNTS AND POSTING
 --------------------
-Accounts tab -> Add account -> pick the platform, give it a name -> Open sign-in.
+Clips -> Accounts -> Add account -> pick the platform, give it a name -> Open sign-in.
 A browser window opens: log in the normal way (2-step codes and passkeys work).
 Add as many accounts per platform as you like; each one has its own private browser
 profile and stays signed in.
 
-To post clips you added by hand: select them on the Clips tab -> Post... -> tick accounts.
+To post clips you added by hand: select them under Clips -> My clips -> Post... -> tick accounts.
   "Let me check each post before it goes live" (recommended): Reel Studio uploads the
   video and fills everything in, then you click Post / Share / Publish yourself.
   Untick it for fully automatic posting.

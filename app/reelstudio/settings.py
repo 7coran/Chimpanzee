@@ -33,6 +33,9 @@ DEFAULTS = {
     "num_speakers": 0,            # 0 = auto
     "vocabulary": "",
     "api_keys": {},               # name -> key
+    "role": "",
+    "my_twitch_name": "",          # a clipper's own Twitch name, to pull just the clips they made
+    "only_my_clips": False,                    # streamer / clipper (asked on first start)
     "collect_stream_clips": True,  # gather clips viewers make, for review when the stream ends
     "stream_watch": {},
     "stream_sessions": [],

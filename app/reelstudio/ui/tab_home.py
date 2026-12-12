@@ -61,8 +61,20 @@ class HomeTab:
                           values=[n for n, _ in importer.RANGES])
         cb.pack(side="left", padx=6)
         cb.bind("<<ComboboxSelected>>", lambda e: s.set("import_hours", self.hours()))
-        ttk.Label(r0, text="Anything imported before is always skipped.", style="Muted.TLabel").pack(
-            side="left", padx=(10, 0))
+        rm = ttk.Frame(src)
+        rm.pack(fill="x", pady=(8, 0))
+        ttk.Label(rm, text="My Twitch name").pack(side="left")
+        self.me = tk.StringVar(value=s.get("my_twitch_name") or "")
+        me = ttk.Entry(rm, textvariable=self.me, width=20)
+        me.pack(side="left", padx=(6, 10))
+        self.me.trace_add("write", lambda *a: s.set("my_twitch_name", self.me.get().strip().lstrip("@").lower()))
+        tip(me, "If you clip someone's streams: type your own Twitch name to pull just the clips you made. Saved "
+                "automatically.")
+        self.only_me = tk.BooleanVar(value=bool(s.get("only_my_clips")))
+        ttk.Checkbutton(rm, text="Only clips I made", variable=self.only_me,
+                        command=lambda: s.set("only_my_clips", bool(self.only_me.get()))).pack(side="left")
+        ttk.Label(rm, text="Anything imported before is always skipped.", style="Muted.TLabel").pack(
+            side="left", padx=(16, 0))
 
         r1 = ttk.Frame(src)
         r1.pack(fill="x", pady=(8, 0))
@@ -175,14 +187,22 @@ class HomeTab:
         # ---- buttons
         go = ttk.Frame(f)
         go.pack(fill="x", pady=(12, 0))
-        self.go_btn = ttk.Button(go, text="Import and post", style="Big.TButton", command=lambda: self.start(True))
-        self.go_btn.pack(side="left")
-        tip(self.go_btn, "Gets the new clips, makes each one into a reel (face on top, captions), and posts it to "
+        look = ttk.Button(go, text="Look for clips…", style="Big.TButton", command=self.look)
+        look.pack(side="left")
+        tip(look, "See every clip in the time range - who clipped it, views, length, how long ago - tick the ones "
+                  "you want, then get them (and post them) in one go.")
+        self.go_btn = ttk.Button(go, text="Get all new and post", command=lambda: self.start(True))
+        self.go_btn.pack(side="left", padx=(8, 0))
+        tip(self.go_btn, "Gets every new clip, makes each one into a reel (face on top, captions), and posts it to "
                          "every ticked account using that account's preset.")
-        self.imp_btn = ttk.Button(go, text="Import only", command=lambda: self.start(False))
+        self.imp_btn = ttk.Button(go, text="Get all new only", command=lambda: self.start(False))
         self.imp_btn.pack(side="left", padx=8)
-        tip(self.imp_btn, "Gets the clips and makes the reels, but doesn't post. They wait on the Clips tab.")
-        ttk.Label(go, text="Check for new clips").pack(side="left", padx=(24, 6))
+        tip(self.imp_btn, "Gets the clips and makes the reels, but doesn't post. They wait under My clips.")
+        sc = ttk.Button(go, text="Stream clips…", command=lambda: self.app.stream_watch.collect_now(
+            self.channel.get().strip() or None))
+        sc.pack(side="left")
+        tip(sc, "The clips made during the channel's current (or last) stream, ready to review and post.")
+        ttk.Label(go, text="Check by itself").pack(side="left", padx=(24, 6))
         self.auto = tk.StringVar(value=next((n for n, h in AUTO if h == int(s.get("auto_check_hours") or 0)), "Off"))
         cb = ttk.Combobox(go, textvariable=self.auto, state="readonly", width=14, values=[n for n, _ in AUTO])
         cb.pack(side="left")
@@ -196,10 +216,12 @@ class HomeTab:
         act.pack(fill="both", expand=True, pady=(12, 0))
         wrap = ttk.Frame(act)
         wrap.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(wrap, columns=("from", "status", "posted"), show="tree headings", height=8)
+        self.tree = ttk.Treeview(wrap, columns=("by", "views", "len", "made", "status", "posted"),
+                                 show="tree headings", height=8)
         self.tree.heading("#0", text="Clip")
-        self.tree.column("#0", width=330)
-        for c, t, w in (("from", "From", 170), ("status", "Status", 200), ("posted", "Posted to", 330)):
+        self.tree.column("#0", width=300)
+        for c, t, w in (("by", "Clipped by", 120), ("views", "Views", 60), ("len", "Length", 60),
+                        ("made", "Made", 90), ("status", "Status", 180), ("posted", "Posted to", 260)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w)
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
@@ -234,6 +256,8 @@ class HomeTab:
             return
         self.channel.set(name)
         self.app.settings.set("twitch_channel", name)
+        if name and self.app.settings.get("role") == "clipper" and hasattr(self.app, "stream_watch"):
+            self.app.stream_watch.watch(name)
 
     def _source_changed(self, save=True):
         if save:
@@ -353,7 +377,7 @@ class HomeTab:
         AddAccountDialog(self.app)
 
     # ------------------------------------------------------------------ running
-    def start(self, post, auto=False):
+    def start(self, post, auto=False, items=None):
         if self.running:
             return
         ids = self.ticked_ids() if post else []
@@ -371,8 +395,11 @@ class HomeTab:
                 "limit": self._int(self.limit, 10), "min_views": self._int(self.min_views, 0),
                 "which": "top" if "best" in self.which.get() else "ticked", "top": self._int(self.top, 5),
                 "accounts": ids, "gap": dict(GAPS)[self.gap.get()], "review": bool(self.review.get()),
-                "auto": auto}
-        if opts["source"] != "scanned" and not opts["channel"]:
+                "auto": auto, "items": items,
+                "by": (self.me.get().strip().lstrip("@").lower() if self.only_me.get() else "")}
+        if items:
+            opts["source"] = "twitch"
+        elif opts["source"] != "scanned" and not opts["channel"]:
             from tkinter import messagebox
             messagebox.showinfo("Reel Studio", "Type the Twitch channel to get clips from.")
             return
@@ -380,6 +407,16 @@ class HomeTab:
             s.set("last_auto_check", time.time())
         self.update_next()
         self.app.start_import(opts)
+
+    def look(self):
+        self._tidy_channel()
+        if not self.channel.get().strip():
+            from tkinter import messagebox
+            messagebox.showinfo("Reel Studio", "Type the Twitch channel to look at first.")
+            return
+        from .clip_finder import ClipFinder
+        ClipFinder(self.app, self.channel.get().strip(), self.hours(),
+                   mine=self.me.get().strip().lstrip("@").lower(), only_mine=bool(self.only_me.get()))
 
     def stop(self):
         if self.running:
@@ -478,7 +515,11 @@ class HomeTab:
         for p in self._rows():
             text, posted, tag, done = self.status_of(p)
             o = p["origin"]
-            t.insert("", "end", iid=p["id"], text=p.get("title") or p["name"], values=(o.get("label", ""), text, posted),
+            dur = float((p.get("info") or {}).get("duration") or 0)
+            t.insert("", "end", iid=p["id"], text=p.get("title") or p["name"],
+                     values=(o.get("by") or o.get("label", "").split(" · ")[0], o.get("views", ""),
+                             f"{int(dur // 60)}:{int(dur % 60):02d}" if dur else "",
+                             importer.ago(o.get("created")) if o.get("created") else "", text, posted),
                      tags=(tag,) if tag else ())
             working += 0 if done else 1
             failed += 1 if tag == "bad" else 0

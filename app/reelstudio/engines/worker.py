@@ -13,8 +13,9 @@ import traceback
 from reelstudio.engines.common import report, write_result
 
 MODULES = {
-    "cohere2": "e_cohere", "sherpa": "e_sherpa", "pyannote": "e_pyannote", "roformer": "e_separator",
-    "demucs": "e_separator",
+    "whisper": "e_whisper", "parakeet": "e_parakeet", "cohere2": "e_cohere", "qwen3": "e_qwen",
+    "moss": "e_moss", "sherpa": "e_sherpa", "parakeet_cpu": "e_sherpa_asr", "pyannote": "e_pyannote", "roformer": "e_separator",
+    "demucs": "e_separator", "qwen_aligner": "e_qwen",
 }
 
 

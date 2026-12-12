@@ -94,6 +94,7 @@ def apply(root, mode="system"):
         style.theme_use("clam")
         _configure_clam(style, pal)
     style.configure("Muted.TLabel", foreground=pal["muted"])
+    _links(style, pal)
     style.configure("Empty.TLabel", foreground=pal["muted"], background=pal["field"])
     style.configure("Bold.TLabel", font=("Segoe UI", 9, "bold") if sys.platform == "win32" else ("TkDefaultFont", 10, "bold"))
     style.configure("Head.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32" else ("TkDefaultFont", 12, "bold"))
@@ -166,6 +167,7 @@ def _apply_classic(root, style, p, dark):
     style.configure("TSeparator", background=p["dark"])
     style.configure("TPanedwindow", background=p["bg"])
     style.configure("Muted.TLabel", foreground=p["muted"])
+    _links(style, p)
     style.configure("Empty.TLabel", foreground=p["muted"], background=p["field"])
     style.configure("Bold.TLabel", font=fb)
     style.configure("Head.TLabel", font=fh)
@@ -249,3 +251,10 @@ def restyle_tree(widget):
     for child in widget.winfo_children():
         style_text(child)
         restyle_tree(child)
+
+
+def _links(style, pal):
+    """Small link-looking text (GitHub link, hotkey setting) - deliberately not a button."""
+    small = ("Segoe UI", 8) if sys.platform == "win32" else ("TkDefaultFont", 9)
+    style.configure("Link.TLabel", foreground=pal["accent"], font=small + ("underline",))
+    style.configure("Hotkey.TLabel", foreground=pal["accent"], font=small, padding=(8, 2))

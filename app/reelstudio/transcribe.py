@@ -6,6 +6,7 @@ import subprocess
 import uuid
 
 from . import envs, ffmpeg_tools, paths, project as projmod
+from .engines import cloud
 from .engines.registry import ENGINES, group_of, info
 from .util import Cancelled, NO_WINDOW, log
 
@@ -100,7 +101,9 @@ def assign_speakers(words, turns):
 def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
     """Fill proj['transcript']. Raises EngineMissing if a chosen engine isn't installed."""
     p = progress or (lambda f, m: None)
-    asr_id = "cohere2"  # the only speech engine since 1.5 (most accurate in testing)
+    asr_id = settings.get("asr_engine") or "cohere2"
+    if asr_id not in ENGINES:
+        asr_id = "cohere2"
     asr = info(asr_id)
     if not asr:
         raise RuntimeError(f"Unknown speech engine '{asr_id}'.")
@@ -111,7 +114,7 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
             "device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": n_spk}
     sep_id = settings.get("separator", "none")
     diar_id = settings.get("diar_engine", "sherpa")
-    align_id = "none"
+    align_id = settings.get("aligner", "none")
     # check installs up front so the user isn't told halfway through
     need_diar = n_spk != 1 and not asr.get("speakers")
     for eid in [x for x in (sep_id, diar_id if need_diar else "none", align_id) if x not in ("none", "auto")] + \
@@ -142,7 +145,11 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
             asr_audio = ffmpeg_tools.extract_audio(res["vocals"], work / "vocals16.wav")
             base += span
         p(base, f"Transcribing with {asr['name']}…")
-        res = run_worker(asr_id, "asr", asr_audio, opts, work, sub(base), cancel, on_line, hf)
+        if asr.get("tier") == "cloud":
+            key = settings.api_key(asr.get("key"))
+            res = cloud.run(asr_id, str(asr_audio), opts, key, sub(base), cancel)
+        else:
+            res = run_worker(asr_id, "asr", asr_audio, opts, work, sub(base), cancel, on_line, hf)
         base += span
         words = res.get("words") or []
         if not words:  # e.g. only game sounds or a scream: the reel is made without captions
@@ -162,6 +169,10 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
         elif not has_spk:
             for w in words:
                 w["spk"] = "S1"
+        if align_id == "qwen_aligner":
+            res3 = run_worker(align_id, "align", asr_audio, dict(opts, words=words), work, sub(base), cancel,
+                              on_line, hf)
+            words = res3.get("words") or words
         projmod.set_transcript(proj, words, res.get("language", ""), asr_id)
         p(1.0, "Captions ready")
         return proj

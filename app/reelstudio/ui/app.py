@@ -67,20 +67,34 @@ class App:
         from .tab_styles import StylesTab
         from .tab_home import HomeTab
         from .tab_presets import PresetsTab
-        self.nb = ttk.Notebook(self.root)
-        self.nb.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        # Three main tabs: Chat TTS | Clips | Settings. Everything about clips (getting them, the list, editing,
+        # accounts, presets, tests) lives under Clips; app-wide settings and speech engines under Settings.
+        top = ttk.Frame(self.root)
+        top.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        self.nb = ttk.Notebook(top)
+        self.nb.pack(fill="both", expand=True)
+        gh = ttk.Label(top, text="GitHub ↗", style="Link.TLabel", cursor="hand2")
+        gh.place(relx=1.0, x=-4, y=4, anchor="ne")   # top-right, beside the tabs
+        gh.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://github.com/7coran/reel-studio"))
+        self.gh_link = gh
+        self.clips_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
+        self.cnb = ttk.Notebook(self.clips_box)
+        self.cnb.pack(fill="both", expand=True)
+        self.settings_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
+        self.snb = ttk.Notebook(self.settings_box)
+        self.snb.pack(fill="both", expand=True)
         self.presets_tab = None
-        self.clips = ClipsTab(self.nb, self)
-        self.edit = EditTab(self.nb, self)
-        self.style_tab = StylesTab(self.nb, self)
-        self.engines = EnginesTab(self.nb, self)
-        self.ab_tab = ABTab(self.nb, self)
-        self.accounts_tab = AccountsTab(self.nb, self)
-        self.settings_tab = SettingsTab(self.nb, self)
-        self.presets_tab = PresetsTab(self.nb, self)
+        self.clips = ClipsTab(self.cnb, self)
+        self.edit = EditTab(self.cnb, self)
+        self.style_tab = StylesTab(self.cnb, self)
+        self.engines = EnginesTab(self.snb, self)
+        self.ab_tab = ABTab(self.cnb, self)
+        self.accounts_tab = AccountsTab(self.cnb, self)
+        self.settings_tab = SettingsTab(self.snb, self)
+        self.presets_tab = PresetsTab(self.cnb, self)
         from ..moments.ui.app import App as MomentsApp
-        self.moments = MomentsApp(self, self.nb)
-        self.home = HomeTab(self.nb, self)
+        self.moments = MomentsApp(self, self.cnb)
+        self.home = HomeTab(self.cnb, self)
         self.tts_frame = ttk.Frame(self.nb, padding=(6, 2, 6, 6))
         self.tts = None
         try:
@@ -93,15 +107,22 @@ class App:
                                            "(Tools → Logs).", justify="left").pack(padx=20, pady=20)
         from .stream_review import StreamWatcher
         self.stream_watch = StreamWatcher(self)
-        # The main tabs. The rest are under View > Show all tabs.
-        self.tabs = {"tts": (self.tts_frame, "Chat TTS"), "home": (self.home.frame, "Home"), "moments": (self.moments.frame, "Find moments"),
-                     "clips": (self.clips.frame, "Clips"),
-                     "edit": (self.edit.frame, "Edit"), "presets": (self.presets_tab.frame, "Presets"),
-                     "accounts": (self.accounts_tab.frame, "Accounts"),
-                     "ab": (self.ab_tab.frame, "A/B tests"), "styles": (self.style_tab.frame, "Caption styles"),
-                     "engines": (self.engines.frame, "Transcription"),
-                     "settings": (self.settings_tab.frame, "Settings")}
-        self.advanced = ("moments", "edit", "presets", "ab", "styles", "engines")
+        if self.settings.get("role") == "clipper" and self.settings.get("twitch_channel"):
+            self.stream_watch.watch(self.settings.get("twitch_channel"))   # clippers watch the streamer they clip
+        # key: (frame, label, notebook it sits in). "edit" and "styles" appear when they're needed
+        # (or always, with View > Show all tabs).
+        self.tabs = {"home": (self.home.frame, "Get clips", self.cnb), "clips": (self.clips.frame, "My clips", self.cnb),
+                     "edit": (self.edit.frame, "Edit", self.cnb),
+                     "accounts": (self.accounts_tab.frame, "Accounts", self.cnb),
+                     "presets": (self.presets_tab.frame, "Presets", self.cnb),
+                     "moments": (self.moments.frame, "Find moments in VODs", self.cnb),
+                     "ab": (self.ab_tab.frame, "A/B tests", self.cnb),
+                     "styles": (self.style_tab.frame, "Caption styles", self.cnb),
+                     "settings": (self.settings_tab.frame, "General", self.snb),
+                     "engines": (self.engines.frame, "Speech engines", self.snb)}
+        self.mains = {"tts": (self.tts_frame, "Chat TTS"), "clipsbox": (self.clips_box, "Clips"),
+                      "settingsbox": (self.settings_box, "Settings")}
+        self.advanced = ("edit",)
         self._layout_tabs()
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=4, pady=(2, 4))
@@ -131,26 +152,44 @@ class App:
 
     def _layout_tabs(self):
         show_all = bool(self.settings.get("advanced_tabs"))
+        clipper = self.settings.get("role") == "clipper"
         cur = self.nb.select()
         for t in self.nb.tabs():
             self.nb.forget(t)
-        for key, (frame, label) in self.tabs.items():
-            if key in self.advanced and not show_all:
-                continue
+        order = ["clipsbox", "tts", "settingsbox"] if clipper else ["tts", "clipsbox", "settingsbox"]
+        for key in order:
+            frame, label = self.mains[key]
+            if key == "tts" and clipper and not show_all and not self.settings.get("clipper_tts"):
+                continue   # a clipper doesn't read the streamer's chat; View menu brings it back
             self.nb.add(frame, text=f"  {label}  ")
+        for nb in (self.cnb, self.snb):
+            sel = nb.select()
+            for t in nb.tabs():
+                nb.forget(t)
+            for key, (frame, label, where) in self.tabs.items():
+                if where is nb and not (key in self.advanced and not show_all):
+                    nb.add(frame, text=f"  {label}  ")
+            if sel and sel in nb.tabs():
+                nb.select(sel)
         if cur and cur in self.nb.tabs():
             self.nb.select(cur)
 
     def show_tab(self, key):
-        frame, label = self.tabs[key]
-        if str(frame) not in self.nb.tabs():
-            keys = list(self.tabs)
-            after = [str(self.tabs[k][0]) for k in keys[keys.index(key) + 1:] if str(self.tabs[k][0]) in self.nb.tabs()]
+        if key == "tts":
+            if str(self.tts_frame) not in self.nb.tabs():
+                self.nb.insert(0, self.tts_frame, text="  Chat TTS  ")
+            self.nb.select(self.tts_frame)
+            return
+        frame, label, nb = self.tabs[key]
+        if str(frame) not in nb.tabs():
+            keys = [k for k, v in self.tabs.items() if v[2] is nb]
+            after = [str(self.tabs[k][0]) for k in keys[keys.index(key) + 1:] if str(self.tabs[k][0]) in nb.tabs()]
             if after:
-                self.nb.insert(after[0], frame, text=f"  {label}  ")
+                nb.insert(after[0], frame, text=f"  {label}  ")
             else:
-                self.nb.add(frame, text=f"  {label}  ")
-        self.nb.select(frame)
+                nb.add(frame, text=f"  {label}  ")
+        nb.select(frame)
+        self.nb.select(self.clips_box if nb is self.cnb else self.settings_box)
 
     def is_dark(self):
         return theme.is_dark(self.settings.get("theme"))
@@ -178,7 +217,37 @@ class App:
         self.home.refresh_accounts()
 
     # ------------------------------------------------------------------ startup
+    def _ask_role(self):
+        """First start: streamer or clipper? Decides which tab comes first and whether Chat TTS shows."""
+        win = tk.Toplevel(self.root)
+        win.title("Welcome to Reel Studio")
+        win.transient(self.root)
+        win.resizable(False, False)
+        f = ttk.Frame(win, padding=18)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="How will you use Reel Studio?", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(f, style="Muted.TLabel", text="You can change this any time in Settings.").pack(anchor="w",
+                                                                                               pady=(2, 12))
+
+        def pick(role):
+            self.settings.set("role", role)
+            self._layout_tabs()
+            self.nb.select(self.tts_frame if role == "streamer" else self.clips_box)
+            win.destroy()
+        for role, title, sub in (("streamer", "I'm the streamer",
+                                  "Chat read aloud while I stream, and my clips turned into reels."),
+                                 ("clipper", "I clip someone's streams",
+                                  "Get a streamer's clips, make them into reels and post them.")):
+            b = ttk.Button(f, text=f"{title}\n{sub}", style="Big.TButton", command=lambda r=role: pick(r))
+            b.pack(fill="x", pady=4)
+        win.protocol("WM_DELETE_WINDOW", lambda: pick("streamer"))
+        from .dialogs import _center
+        _center(win, self.root)
+        win.grab_set()
+
     def _first_run(self):
+        if not self.settings.get("role"):
+            self._ask_role()
         for pid in self._resume:          # imports that hadn't finished when the app closed
             p = self.projects.get(pid)
             if not p:
@@ -223,13 +292,13 @@ class App:
                               command=lambda: (self.settings.set("theme", self.theme_var.get()), self.retheme()))
         v.add_separator()
         self.adv_var = tk.BooleanVar(value=bool(self.settings.get("advanced_tabs")))
-        v.add_checkbutton(label="Show all tabs (Find moments, Edit, Presets, A/B tests, Caption styles, Transcription)", variable=self.adv_var,
+        v.add_checkbutton(label="Show all tabs (Edit, and Chat TTS for clippers)", variable=self.adv_var,
                           command=lambda: (self.settings.set("advanced_tabs", bool(self.adv_var.get())),
                                            self._layout_tabs()))
         m.add_cascade(label="View", menu=v, underline=0)
         t = tk.Menu(m, tearoff=0)
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
-        t.add_command(label="Transcription engines", command=lambda: self.show_tab("engines"))
+        t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
         t.add_separator()
         t.add_command(label="Stream clips…", command=lambda: self.stream_watch.collect_now(
@@ -514,9 +583,10 @@ class App:
 
     def _check_engines(self):
         s = self.settings
-        asr = ENGINES.get("cohere2", {})
-        ids = ["cohere2"]
-        for k in ("separator", "diar_engine"):
+        aid = s.get("asr_engine") if s.get("asr_engine") in ENGINES else "cohere2"
+        asr = ENGINES.get(aid, {})
+        ids = [aid] if asr.get("tier") != "cloud" else []
+        for k in ("separator", "diar_engine", "aligner"):
             if k == "diar_engine" and (asr.get("speakers") or int(s.get("num_speakers") or 0) == 1):
                 continue   # the speech engine labels speakers itself / only one person talking
             if s.get(k) not in (None, "none", "auto"):
@@ -713,16 +783,27 @@ class App:
             progress(0, "Looking for new clips…")
             src = opts["source"]
             items, skipped = [], 0
-            if src in ("twitch", "both"):
+            if opts.get("items"):      # picked by hand in Look for clips
+                items = list(opts["items"])
+            elif opts.get("by") and src in ("twitch", "both"):   # only the clips this person made
+                every = importer.list_twitch_all(opts["channel"], opts["hours"])
+                mine = [c for c in every if (c.get("by") or "").lower() == opts["by"]]
+                if every and not any(c.get("by") for c in every):
+                    raise RuntimeError("Twitch didn't say who made each clip this time, so 'Only clips I made' "
+                                       "can't work right now. Untick it or try again later.")
+                skipped = sum(1 for c in mine if c["imported"])
+                items = [c for c in mine if not c["imported"] and (c.get("views") or 0) >= opts["min_views"]]
+                items = sorted(items, key=lambda c: -(c.get("created") or 0))[:opts["limit"]]
+            elif src in ("twitch", "both"):
                 items, skipped = importer.list_twitch(opts["channel"], opts["hours"], opts["min_views"], opts["limit"])
-            if src in ("vods", "both"):
+            if src in ("vods", "both") and not opts.get("items"):
                 ms, sk = importer.list_vod_moments(
                     opts["channel"], opts["hours"], opts["top"], opts["limit"],
                     progress=lambda f, m: progress(None, m), cancel=job.cancel)
                 if src == "both":
                     ms = importer.drop_overlaps(ms, items)
                 items, skipped = items + ms, skipped + sk
-            if src == "scanned":
+            if src == "scanned" and not opts.get("items"):
                 items, skipped = importer.list_vodscout(opts["hours"], opts["which"], opts["top"], opts["limit"])
             result.update(found=len(items), skipped=skipped)
             got = 0
@@ -783,7 +864,9 @@ class App:
             p["title_from_words"] = not it.get("title") or it["title"].startswith(it["name"][:40])
             if it.get("vod_id"):
                 p["twitch"] = {"vod": it["vod_id"], "vod_offset": it.get("start", 0), "channel": it.get("channel")}
-        p["origin"] = {"kind": it["kind"], "key": it["key"], "label": label, "time": _t.time()}
+        p["origin"] = {"kind": it["kind"], "key": it["key"], "label": label, "time": _t.time(),
+                       "by": it.get("by", ""), "views": it.get("views", ""), "created": it.get("created"),
+                       "game": it.get("game", "")}
         if opts.get("accounts"):
             p["autopost"] = {"accounts": list(opts["accounts"]), "gap": int(opts.get("gap") or 0),
                              "review": bool(opts.get("review"))}

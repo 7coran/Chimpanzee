@@ -36,11 +36,6 @@ MODELS = {
                    ("Felix", M), ("Gary", M), ("Hugo", M), ("Ian", M), ("Joel", M)],
         "blurb": "newest Supertonic: reads tricky text better, 31 languages",
     },
-    "kitten8": {
-        "label": "Kitten 2 Mini", "type": "Offline (Kitten)", "archive": "kitten-mini-en-v0_8", "mb": 68, "year": 2026,
-        "voices": [("Kai", M), ("Kim", F), ("Lou", M), ("Liv", F), ("Ned", M), ("Nia", F), ("Oli", M), ("Ora", F)],
-        "blurb": "bigger, more natural Kitten",
-    },
     "kitten": {
         "label": "Kitten", "type": "Offline (Kitten)", "archive": "kitten-nano-en-v0_2-fp16", "mb": 27, "year": 2025,
         "voices": [("Jack", M), ("Jill", F), ("Kurt", M), ("Kate", F), ("Liam", M), ("Lily", F), ("Mark", M),
@@ -225,7 +220,7 @@ class SherpaVoices:
                     duration_predictor=p("duration_predictor.int8.onnx"), text_encoder=p("text_encoder.int8.onnx"),
                     vector_estimator=p("vector_estimator.int8.onnx"), vocoder=p("vocoder.int8.onnx"),
                     tts_json=p("tts.json"), unicode_indexer=p("unicode_indexer.bin"), voice_style=p("voice.bin"))
-            elif key in ("kitten", "kitten8"):
+            elif key == "kitten":
                 model = next((f for f in ("model.fp16.onnx", "model.int8.onnx", "model.onnx") if os.path.exists(p(f))),
                              "model.onnx")
                 m.kitten = so.OfflineTtsKittenModelConfig(model=p(model), voices=p("voices.bin"),

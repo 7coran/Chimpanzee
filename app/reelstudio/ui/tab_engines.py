@@ -7,8 +7,12 @@ from .. import envs, transcribe
 from ..engines.registry import ENGINES, GROUPS, LANGS, engines, group_of
 from . import theme
 
-TIERS = [("recommended", "Speech engine")]
-KEYS = [("huggingface", "Hugging Face token", "Needed for pyannote. If you already signed in with huggingface-cli, that token is used automatically")]
+TIERS = [("best", "Best in our test (used unless you pick another)"), ("tested", "Also tested - ranked best first"),
+         ("cloud", "Cloud (needs an API key)")]
+RANK = ["cohere2", "qwen3", "moss", "parakeet_cpu", "whisper", "parakeet"]
+KEYS = [("huggingface", "Hugging Face token", "Needed for pyannote. If you already signed in with huggingface-cli, that token is used automatically"),
+        ("elevenlabs", "ElevenLabs", ""), ("assemblyai", "AssemblyAI", ""), ("deepgram", "Deepgram", ""),
+        ("openai", "OpenAI", ""), ("groq", "Groq", "")]
 
 
 class EnginesTab:
@@ -27,10 +31,11 @@ class EnginesTab:
         ttk.Label(left, text="Speech to text", style="Title.TLabel").pack(fill="x")
         tw = ttk.Frame(left)
         tw.pack(fill="both", expand=True, pady=(4, 0))
-        self.tree = ttk.Treeview(tw, columns=("status", "words", "spk"), show="tree headings", height=12)
+        self.tree = ttk.Treeview(tw, columns=("test", "status", "words", "spk"), show="tree headings", height=12)
         self.tree.heading("#0", text="Engine")
-        self.tree.column("#0", width=330)
-        for c, t, w in (("status", "Status", 150), ("words", "Word timing", 110), ("spk", "Speakers", 90)):
+        self.tree.column("#0", width=300)
+        for c, t, w in (("test", "Our test", 380), ("status", "Status", 120), ("words", "Word timing", 95),
+                        ("spk", "Speakers", 75)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w)
         self.tree.pack(fill="both", expand=True)
@@ -66,7 +71,8 @@ class EnginesTab:
         self.step_rows = {}
         r = 0
         for key, label, kind, var in (("diar_engine", "Who's speaking", "diar", self.diar_var),
-                                      ("separator", "Isolate voices first", "sep", self.sep_var)):
+                                      ("separator", "Isolate voices first", "sep", self.sep_var),
+                                      ("aligner", "Re-time every word", "align", self.align_var)):
             ttk.Label(steps, text=label).grid(row=r, column=0, sticky="w", pady=3)
             opts = {"none": "Off"}
             opts.update({k: v["name"] for k, v in engines(kind).items()})
@@ -134,7 +140,7 @@ class EnginesTab:
         self.logbox = tk.Text(lf, height=6, width=60, wrap="none", font=("Consolas", 8))
         theme.style_text(self.logbox)
         self.logbox.pack(fill="both", expand=True)
-        self.selected = "cohere2"
+        self.selected = s.get("asr_engine") or "cohere2"
         self.refresh()
         self.app.root.after(1500, self._gpu)
 
@@ -165,14 +171,15 @@ class EnginesTab:
         self.tree.delete(*self.tree.get_children())
         for tier, label in TIERS:
             node = self.tree.insert("", "end", iid="tier-" + tier, text=label, open=True)
-            for eid, e in engines("asr").items():
+            for eid, e in sorted(engines("asr").items(), key=lambda kv: RANK.index(kv[0]) if kv[0] in RANK else 99):
                 if e.get("tier") != tier:
                     continue
                 name = ("✓ " if eid == cur else "    ") + e["name"]
                 words = {"native": "Built in", "aligner": "Aligner", "segments": "Lines only",
                          "mixed": "Depends"}.get(e.get("words"), "")
                 self.tree.insert(node, "end", iid=eid, text=name,
-                                 values=(self._status(eid), words, "Yes" if e.get("speakers") else "—"))
+                                 values=((e.get("tested") or "").split(":")[0], self._status(eid), words,
+                                         "Yes" if e.get("speakers") else "—"))
         if self.tree.exists(sel):
             self.tree.selection_set(sel)
             self.tree.see(sel)
@@ -208,7 +215,7 @@ class EnginesTab:
         e = ENGINES[eid]
         s = self.app.settings
         self.d_name.configure(text=e["name"])
-        self.d_notes.configure(text=e.get("notes", ""))
+        self.d_notes.configure(text=(f"Our test: {e['tested']}\n\n" if e.get("tested") else "") + e.get("notes", ""))
         models = e.get("models") or {}
         self.model_cb.configure(values=list(models.values()))
         chosen = (s.get("asr_model") or {}).get(eid) or e.get("default_model")

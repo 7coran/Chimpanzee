@@ -279,6 +279,7 @@ DEFAULT_SETTINGS = {
     "x_name_once": False,    # don't repeat the name if the same viewer talks twice in a row
     "x_log": True,           # remember what was read (Reel Studio captions it in clips)
     "even_volume": True,     # same loudness for every voice, and no dead air before/after
+    "hotkeys": {"skip": ["Ctrl", "Alt", "S"], "pause": ["Ctrl", "Alt", "P"], "clear": []},
 }
 
 # "Add common chat slang" in the word swaps window
@@ -1799,6 +1800,8 @@ class App:
         if not self.embedded:
             root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.apply_experimental()
+        self.hotkeys = None
+        self.apply_hotkeys()
         if self.s.get("auto_connect") and self.s.get("channel"):
             root.after(300, self.toggle_connect)
         root.after(600, self.maybe_run_setup)
@@ -1989,8 +1992,13 @@ class App:
         self.pause_btn.pack(side="left")
         Tip(self.pause_btn, "Stop reading chat for now (mods can type !tts off / !tts on)")
         skip_btn = ttk.Button(controls, text="⏭  Skip", width=10, command=self.skip)
-        skip_btn.pack(side="left", padx=6)
+        skip_btn.pack(side="left", padx=(6, 0))
         Tip(skip_btn, "Skip the message being read (mods can type !skip)")
+        self.hotkey_var = tk.StringVar()
+        hk = ttk.Label(controls, textvariable=self.hotkey_var, style="Hotkey.TLabel", cursor="hand2")
+        hk.pack(side="left", padx=(2, 6))
+        hk.bind("<Button-1>", lambda e: self.open_hotkeys())
+        Tip(hk, "Keyboard shortcuts that work anywhere, even in a game. Click to change them.")
         clear_btn = ttk.Button(controls, text="Clear queue", command=self.clear_queue)
         clear_btn.pack(side="left")
         Tip(clear_btn, "Throw away the messages waiting to be read")
@@ -3886,6 +3894,8 @@ class App:
             self.chat.stop()
         if self.speaker.gate:
             self.speaker.gate.stop()
+        if getattr(self, "hotkeys", None):
+            self.hotkeys.stop()
         self.speaker.shutdown()
 
     def on_close(self):
@@ -3921,6 +3931,82 @@ class App:
         if hasattr(self, "mic_state"):
             self.mic_state.set("" if not gate else ("● you're talking" if gate.talking() else "○ quiet"))
         self.root.after(250, self.update_mic_meter)
+
+    def apply_hotkeys(self):
+        from . import hotkeys as hk
+        combos = dict(DEFAULT_SETTINGS["hotkeys"], **(self.s.get("hotkeys") or {}))
+        if self.hotkeys is None:
+            def hit(action):
+                fn = {"skip": self.skip, "pause": self.toggle_pause, "clear": self.clear_queue}.get(action)
+                if fn:
+                    self.events.put(("call", fn))
+            self.hotkeys = hk.Hotkeys(hit)
+        self.hotkeys.set(combos)
+        text = hk.describe(combos.get("skip"))
+        self.hotkey_var.set(f"⌨ {text}" if combos.get("skip") else "⌨ Set a hotkey")
+        for a in self.hotkeys.failed:
+            self.log(f"The hotkey {hk.describe(combos[a])} is already used by another program - pick another "
+                     "(click ⌨ next to Skip).", "sys")
+
+    def open_hotkeys(self):
+        from . import hotkeys as hk
+        combos = dict(DEFAULT_SETTINGS["hotkeys"], **(self.s.get("hotkeys") or {}))
+        win = tk.Toplevel(self.root)
+        win.title("Hotkeys - Chat TTS")
+        win.transient(self.root.winfo_toplevel())
+        win.resizable(False, False)
+        f = ttk.Frame(win, padding=14)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Shortcuts that work anywhere - even while a game is in front.",
+                  font=("Segoe UI", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(f, foreground="#8a8a8a", text="Click a box, then press the keys (e.g. Ctrl + Alt + S). "
+                                                "Backspace clears it.").grid(row=1, column=0, columnspan=3,
+                                                                             sticky="w", pady=(2, 10))
+        boxes = {}
+        for r, (action, label) in enumerate(hk.ACTIONS, start=2):
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=4, padx=(0, 12))
+            var = tk.StringVar(value=hk.describe(combos.get(action)))
+            e = ttk.Entry(f, textvariable=var, width=22, justify="center")
+            e.grid(row=r, column=1, sticky="w")
+            e.combo = list(combos.get(action) or [])
+
+            def key(ev, e=e, var=var):
+                ks = ev.keysym
+                if ks in ("Control_L", "Control_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R", "Win_L", "Win_R",
+                          "Super_L", "Super_R", "Meta_L", "Meta_R"):
+                    return "break"
+                if ks in ("BackSpace", "Escape"):
+                    e.combo = []
+                    var.set(hk.describe([]))
+                    return "break"
+                if not hk.vk_of(ks):
+                    return "break"
+                mods = []
+                if ev.state & 0x4:
+                    mods.append("Ctrl")
+                if ev.state & (0x20000 if IS_WINDOWS else 0x8):
+                    mods.append("Alt")
+                if ev.state & 0x1:
+                    mods.append("Shift")
+                if not mods and not (ks.startswith("F") and ks[1:].isdigit()):
+                    var.set("add Ctrl, Alt or Shift")
+                    return "break"
+                e.combo = mods + [ks.upper() if len(ks) == 1 else ks]
+                var.set(hk.describe(e.combo))
+                return "break"
+            e.bind("<KeyPress>", key)
+            boxes[action] = e
+        b = ttk.Frame(f)
+        b.grid(row=10, column=0, columnspan=3, sticky="e", pady=(12, 0))
+
+        def save():
+            self.s["hotkeys"] = {a: list(e.combo) for a, e in boxes.items()}
+            self.save()
+            self.apply_hotkeys()
+            win.destroy()
+        ttk.Button(b, text="Cancel", command=win.destroy).pack(side="right")
+        ttk.Button(b, text="Save", style="Accent.TButton", command=save).pack(side="right", padx=6)
+        self.dark_title_bar(win)
 
     def px(self, w, h):
         """Window size that stays the same on high-DPI screens (Tk sizes are in real pixels)."""

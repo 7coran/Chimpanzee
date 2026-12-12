@@ -21,6 +21,15 @@ class SettingsTab:
             r += 1
             return r - 1
 
+        rr = row("I use Reel Studio as")
+        roles = {"streamer": "The streamer (Chat TTS + my own clips)", "clipper": "A clipper (I clip someone's streams)"}
+        self.role = tk.StringVar(value=roles.get(s.get("role") or "streamer"))
+        cb = ttk.Combobox(f, textvariable=self.role, values=list(roles.values()), state="readonly", width=40)
+        cb.grid(row=rr, column=1, sticky="w", padx=8)
+        cb.bind("<<ComboboxSelected>>", lambda e: (s.set("role", next(k for k, v in roles.items()
+                                                                      if v == self.role.get())),
+                                                    app._layout_tabs()))
+
         rr = row("Appearance")
         from .theme import NAMES as names
         self.theme = tk.StringVar(value=names.get(s.get("theme"), names["system"]))
