@@ -27,7 +27,7 @@ class CustomVoices:
         win = tk.Toplevel(app.root)
         self.win = win
         win.title("Custom voices - Chat TTS")
-        win.geometry("640x540")
+        win.geometry(app.px(640, 540))
         win.transient(app.root.winfo_toplevel())
         f = ttk.Frame(win, padding=14)
         f.pack(fill="both", expand=True)

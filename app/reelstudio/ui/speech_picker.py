@@ -14,23 +14,12 @@ from .tooltip import tip
 # comparison run on real clips from the channel (Dec 2026, RTX 4060 laptop).
 CHOICES = [
     ("cohere2", "CohereLabs/cohere-transcribe-2.0", "Cohere Transcribe 2 — most accurate",
-     "Got the most words right in our test, with tight word timing. Needs an NVIDIA card. "
-     "About 20 seconds for a 1-minute clip."),
-    ("qwen3", "Qwen/Qwen3-ASR-1.7B", "Qwen3 — very accurate, slower",
-     "Almost as accurate, and the best timing in our test, but takes about twice as long as Cohere "
-     "(about 45 seconds a minute). Needs an NVIDIA card."),
-    ("moss", "OpenMOSS-Team/MOSS-Transcribe-Diarize", "MOSS — also works out who's talking",
-     "Accurate, and tells voices apart by itself instead of using a separate step. Experimental. "
-     "About 25 seconds a minute on an NVIDIA card."),
-    ("parakeet_cpu", "parakeet-v2-int8", "Parakeet (no graphics card needed)",
-     "Runs on any PC's processor and is the fastest (about 6 seconds a minute). Makes a few more "
-     "mistakes than the top three. English only."),
-    ("whisper", "large-v3", "Whisper large-v3 — many languages",
-     "Handles 99 languages. Words are good but its timing is the loosest, so word-by-word captions "
-     "can lag behind the voice."),
+     "Won our test on the channel's clips: most words right and tight word timing. About 20 seconds "
+     "for a 1-minute clip on an NVIDIA card (6 GB+)."),
+    ("cohere2", "CohereLabs/cohere-transcribe-2.0-nano", "Cohere Transcribe 2 Nano — lighter",
+     "Smaller version for graphics cards with under 6 GB, or no NVIDIA card. A little less accurate."),
 ]
-NOT_RECOMMENDED = ("Not recommended after testing: Whisper turbo (skipped half a clip), Parakeet on the "
-                   "graphics card (added words nobody said) and Parakeet v3 (dropped sentences).")
+NOT_RECOMMENDED = "Cohere is the only speech engine: it beat the others in testing."
 
 WHO = [("sherpa", "Quick (no account needed)",
         "Good for a streamer plus one or two friends. Runs on the processor."),
@@ -62,11 +51,8 @@ class SpeechPicker(ttk.LabelFrame):
             row=2, column=1, columnspan=3, sticky="w", padx=8, pady=(2, 6))
         b = ttk.Frame(self)
         b.grid(row=3, column=1, columnspan=3, sticky="w", padx=8)
-        bt = ttk.Button(b, text="Compare them on my clips…", command=app.compare_engines)
-        bt.pack(side="left")
-        tip(bt, "Runs several engines on the same clips and makes one video with all their captions playing "
-                "together, so you can see which is best for your voice and games.")
-        ttk.Button(b, text="All engine options", command=lambda: app.show_tab("engines")).pack(side="left", padx=6)
+        ttk.Button(b, text="More options (voice isolation, language)", command=lambda: app.show_tab("engines")).pack(
+            side="left")
 
         ttk.Label(self, text="Who's talking").grid(row=4, column=0, sticky="nw", pady=(10, 2))
         self.who = tk.StringVar()
@@ -85,7 +71,7 @@ class SpeechPicker(ttk.LabelFrame):
 
     def _current(self):
         s = self.app.settings
-        eid = s.get("asr_engine")
+        eid = "cohere2"
         model = (s.get("asr_model") or {}).get(eid)
         for c in CHOICES:
             if c[0] == eid and (model in (None, "", c[1])):

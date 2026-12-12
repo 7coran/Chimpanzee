@@ -1396,7 +1396,7 @@ class WordSwapsWindow(tk.Toplevel):
         self.app = app
         self.title("Say these differently - Chat TTS")
         self.transient(app.root)
-        self.geometry("620x560")
+        self.geometry(app.px(620, 560))
         self.minsize(520, 460)
         f = ttk.Frame(self, padding=14)
         f.pack(fill="both", expand=True)
@@ -1583,7 +1583,7 @@ class SetupWizard(tk.Toplevel):
         self.title("Welcome to Chat TTS")
         self.transient(app.root)
         self.resizable(False, False)
-        self.geometry("620x580")
+        self.geometry(app.px(620, 580))
         self.channel_var = tk.StringVar(value=app.s.get("channel", ""))
         default = app.s.get("default_voice")
         self.voice_var = tk.StringVar(value=default if default in app.data["pack"] else next(iter(app.data["pack"])))
@@ -1904,6 +1904,22 @@ class App:
         self.status_var = tk.StringVar(value="Not connected")
         ttk.Label(top, textvariable=self.status_var).pack(side="left")
         Tip(channel_entry, "Your Twitch channel name - the bit after twitch.tv/")
+        if self.embedded:  # the clips viewers make, gathered for review
+            review = ttk.Button(top, text="Review stream clips…", command=self.host.review_stream_clips)
+            review.pack(side="right")
+            Tip(review, "The clips viewers made during your streams: watch the reels, tick the good ones, post them")
+            grab = ttk.Button(top, text="Get this stream's clips now", command=lambda: self.host.stream_watch.collect_now(
+                self.channel_var.get().strip() or self.s.get("channel")))
+            grab.pack(side="right", padx=6)
+            Tip(grab, "While connected, Reel Studio does this by itself when your stream ends. This button grabs "
+                      "the clips made so far (or from your last stream) right now.")
+            self.collect_var = tk.BooleanVar(value=bool(self.host.settings.get("collect_stream_clips", True)))
+            cc = ttk.Checkbutton(top, text="Gather clips when my stream ends", variable=self.collect_var,
+                                 command=lambda: self.host.settings.set("collect_stream_clips",
+                                                                        bool(self.collect_var.get())))
+            cc.pack(side="right", padx=6)
+            Tip(cc, "Checks every 2 minutes whether you're live. When the stream ends it downloads the clips viewers "
+                    "made, makes their reels (nothing is posted) and opens them for you to review.")
 
         controls = ttk.Frame(tab)
         controls.pack(fill="x", pady=(12, 6))
@@ -2083,7 +2099,7 @@ class App:
         win = tk.Toplevel(self.root)
         win.withdraw()
         win.title("Add voices - Chat TTS")
-        win.geometry("1100x640")
+        win.geometry(self.px(1100, 640))
         win.minsize(780, 480)
         win.protocol("WM_DELETE_WINDOW", win.withdraw)
         self.library_win = win
@@ -2780,6 +2796,11 @@ class App:
         self.chat = TwitchChat(ch, self.events)
         self.chat.start()
         self.connect_btn.config(text="Disconnect")
+        if self.embedded:  # Reel Studio gathers the clips viewers make, for review when the stream ends
+            try:
+                self.host.stream_watch.watch(ch)
+            except Exception:
+                pass
 
     def set_status(self, text):
         self.status_var.set(text)
@@ -3724,7 +3745,7 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("Test voices - Chat TTS")
         win.transient(self.root)
-        win.geometry("700x460")
+        win.geometry(self.px(700, 460))
         f = ttk.Frame(win, padding=14)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="Testing each kind of voice - you should hear each one.",
@@ -3835,6 +3856,14 @@ class App:
         if hasattr(self, "mic_state"):
             self.mic_state.set("" if not gate else ("● you're talking" if gate.talking() else "○ quiet"))
         self.root.after(250, self.update_mic_meter)
+
+    def px(self, w, h):
+        """Window size that stays the same on high-DPI screens (Tk sizes are in real pixels)."""
+        try:
+            f = max(1.0, float(self.root.tk.call("tk", "scaling")) / 1.3333)
+        except Exception:
+            f = 1.0
+        return f"{int(w * f)}x{int(h * f)}"
 
     def open_bench(self):
         from .bench import BenchWindow

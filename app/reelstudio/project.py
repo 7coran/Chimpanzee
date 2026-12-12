@@ -31,7 +31,7 @@ def new_project(src, settings):
             "face_track": None, "face_follow": False, "face_manual": False, "game_manual": False,
             "face_index": 0, "auto": True,
         },
-        "cover_old_captions": True,
+        "cover_old_captions": False,  # captions already in the clip are left alone (never blurred)
         "edit": {k: v for k, v in (settings.get("default_edit") or {}).items() if k != "auto_cold_open"},
         "analysis": None,
         "transcript": None,
@@ -69,6 +69,9 @@ def load_all():
             for k in ("face", "captions", "render"):
                 if st.get(k) in ("running", "queued"):
                     st[k] = "failed" if k != "face" else "pending"
+            if not d.get("old_captions_v2"):  # 1.5: burned-in captions are no longer blurred or cropped out
+                d["cover_old_captions"] = False
+                d["old_captions_v2"] = True
             out.append(d)
     out.sort(key=lambda d: d.get("added", 0))
     return out
@@ -157,7 +160,7 @@ def region_box(rect, aspect, sw, sh):
 
 def lay_avoid(proj):
     """Captions already burned into the clip (to keep out of the crops and blur over)."""
-    if not proj.get("cover_old_captions", True):
+    if not proj.get("cover_old_captions", False):
         return None
     if proj.get("cover_rect"):
         return proj["cover_rect"]

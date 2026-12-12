@@ -55,8 +55,7 @@ FIRST RUN
    (about 150 MB, once). Then the app opens and offers to download FFmpeg (about
    150 MB, once).
 3. The first import asks to install the speech engine for captions
-   (Parakeet int8, about 1.5 GB, once). Other engines are under Tools ->
-   Transcription engines.
+   (Cohere Transcribe 2, about 4.5 GB, once).
 
 
 THE QUICK WAY: HOME TAB
@@ -153,9 +152,8 @@ Reel Studio looks at each clip and picks a layout by itself:
     (A vertical clip cut down from a stream recording often has the facecam cropped
     off. For the best reel, add the original landscape recording instead.)
 Captions that are already burned into a clip (like the purple-highlight ones) are
-found automatically: the crops avoid them where possible, anything left is blurred,
-and the new captions go over the top. You'll see them as a red box on the Edit tab
-(drag it if it's off; untick "Hide captions that are already in the clip" to keep them).
+left as they are - never blurred. They show as a red box on the Edit tab; tick "Keep
+captions that are already in the clip out of the crop" to zoom slightly past them.
 
 Edit tab (double-click a clip)
   Source clip   Yellow box = face, blue box = gameplay. Drag to move, drag a corner
@@ -223,58 +221,27 @@ appear, animation, speaker colours, swear-word hiding and more. "Use for new cli
 makes it the default.
 
 
-SPEECH ENGINES
---------------
-Settings -> Captions explains each choice in a sentence:
-  Cohere Transcribe 2   most accurate in testing, tight timing. NVIDIA card.
-                        About 20 s for a 1-minute clip.
-  Qwen3                 almost as accurate, best timing, about twice as slow.
-  MOSS                  accurate, and works out who's talking by itself. Experimental.
-  Parakeet              no graphics card needed, fastest, a few more mistakes.
-  Whisper large-v3      99 languages, but looser word timing.
+SPEECH ENGINE
+-------------
+Captions are made by Cohere Transcribe 2 - it beat every other engine on the channel's
+clips (most words right, tight timing). About 20 s for a 1-minute clip on an NVIDIA
+card. Settings -> Captions: full model, or Nano for cards under 6 GB / no NVIDIA card.
+It installs once (about 4.5 GB) the first time captions are made.
 "Who's talking": Quick (no account) or pyannote (best with several people; press
-"Hugging Face sign-in..." - three steps with a button each, and a Check button that
-tells you if it worked).
-The full list of engines is under Tools -> Transcription engines.
-Not sure which is best for your voice and games? Tools -> "Compare speech engines..."
-(also in Settings). Tick a few clips with lots of talking and the engines to try
-("Install the ticked ones" downloads any that are missing). Each engine captions the
-same clips, and you get a report: every transcript side by side, words each one
-missed or made up, how well the word timings line up, speed, and a 20-second sample
-video from each. "Use ... from now on" switches to the winner. Compare 3 or more
-engines so there's a majority vote.
+"Hugging Face sign-in..." - three steps with a button each, and a Check button).
+Tools -> Transcription engines: voice isolation (pulls voices out of loud game audio
+first - slower, helps chaotic clips) and language.
 
-Each local engine installs into its own folder the first time you use it.
 
-  Parakeet int8            Runs on the processor, no graphics card needed. A 30-second
-                           clip takes a few seconds. English (v2) or 25 languages (v3).
-  Whisper large-v3 turbo   Safe all-rounder, 99 languages. "Names and game words" helps.
-  Parakeet v2 / v3         Very fast, tight word timings, rarely invents words.
-                           v2 = English, v3 = 25 European languages.
-  Cohere Transcribe 2      NEW (7 Dec 2026). Most accurate open model, 14 languages.
-                           Needs a free Hugging Face token (see below).
-  Qwen3-ASR                Strong on fast or slurred speech, 52 languages.
-  MOSS-Transcribe-Diarize  EXPERIMENTAL. Writes the words and works out who's speaking
-                           in one go. Turn on "Re-time every word" with it.
-  Cloud engines            ElevenLabs Scribe v2 (also tags [laughter]), AssemblyAI,
-                           Deepgram Nova-3, OpenAI, Groq. Paste an API key under Keys.
-
-Extra steps
-  Who's speaking       Quick (no account) or pyannote Community-1 (best; needs the
-                       Hugging Face token and you must accept the model's terms once at
-                       huggingface.co/pyannote/speaker-diarization-community-1).
-  Isolate voices first Pulls voices out of loud game audio/music before transcribing.
-                       Slower, but a big help for chaotic clips.
-  Re-time every word   Qwen3 ForcedAligner re-times each word against the audio.
-
-Hugging Face token: make a free account at huggingface.co, then Settings ->
-Access Tokens -> Create (Read). Paste it under Keys (only pyannote needs it; open its
-page while logged in and accept its terms).
-
-Disk space: Whisper and Parakeet are about 1.5 GB each. The PyTorch engines (Cohere,
-Qwen, MOSS, pyannote, voice isolation) are about 4-5 GB each, but they share
-downloads, so adding a second one costs much less. Models download the first time an
-engine runs.
+CLIPS VIEWERS MAKE DURING YOUR STREAM
+-------------------------------------
+While Chat TTS is connected, Reel Studio checks every 2 minutes whether you're live.
+When the stream ends it downloads the clips viewers made during it, makes their reels
+(nothing is posted) and opens "Clips from your stream": watch each reel, tick the good
+ones, tick the accounts, press "Post ticked". "Remove the unticked clips" tidies up.
+Chat TTS -> Live: "Get this stream's clips now" grabs them any time (mid-stream too),
+"Review stream clips..." reopens the list, and "Gather clips when my stream ends" turns
+it off. If Reel Studio was closed before the stream ended, it catches up next time.
 
 
 ACCOUNTS AND POSTING

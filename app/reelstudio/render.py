@@ -77,17 +77,8 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
     face_panel = p["face"]
     game_panel = p["game"]
     gb = lay.get("game_box")
-    # blur over captions that were already burned into the clip
+    # captions already burned into the clip are left as they are (never blurred)
     cover = projmod.lay_avoid(project)
-    if cover:
-        x, y, w, h = (int(v) for v in cover)
-        w, h = max(8, w - w % 2), max(8, h - h % 2)
-        sw2, sh2 = max(2, w // 8), max(2, h // 8)
-        chains.append(head + ",split=2[cvbase][cvsrc]")
-        chains.append(f"[cvsrc]crop={w}:{h}:{x}:{y},scale={sw2}:{sh2}:flags=area,boxblur=1:1,"
-                      f"scale={w}:{h}:flags=bicubic,eq=brightness=-0.12:saturation=0.25[cvb]")
-        chains.append(f"[cvbase][cvb]overlay={x}:{y}[src0]")
-        head = "[src0]null"
     if face_panel and game_panel:
         chains.append(head + ",split=2[fsrc][gsrc]")
     elif face_panel:

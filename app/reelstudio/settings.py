@@ -24,7 +24,7 @@ DEFAULTS = {
     "default_caption_pos": "split",
     "default_edit": {},
     # speech
-    "asr_engine": "parakeet_cpu",
+    "asr_engine": "cohere2",
     "asr_model": {},              # engine id -> model choice
     "diar_engine": "sherpa",
     "separator": "none",
@@ -33,6 +33,9 @@ DEFAULTS = {
     "num_speakers": 0,            # 0 = auto
     "vocabulary": "",
     "api_keys": {},               # name -> key
+    "collect_stream_clips": True,  # gather clips viewers make, for review when the stream ends
+    "stream_watch": {},
+    "stream_sessions": [],
     "chat_tts": True,             # chat read out by a TTS app: label those lines from the chat replay
     "device": "auto",             # auto / cuda / cpu
     # posting
@@ -110,6 +113,9 @@ class Settings:
             key = existing_hf_token()
         return key
 
+    def save(self):
+        save_json(paths.SETTINGS_FILE, self.data)
+
 
 def existing_hf_token():
     """A Hugging Face token already on this PC (HF_TOKEN, or from 'huggingface-cli login'
@@ -131,6 +137,3 @@ def existing_hf_token():
         except OSError:
             pass
     return ""
-
-    def save(self):
-        save_json(paths.SETTINGS_FILE, self.data)

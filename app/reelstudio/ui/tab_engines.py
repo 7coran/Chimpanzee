@@ -7,11 +7,8 @@ from .. import envs, transcribe
 from ..engines.registry import ENGINES, GROUPS, LANGS, engines, group_of
 from . import theme
 
-TIERS = [("recommended", "Recommended"), ("new", "New in 2026"), ("experimental", "Experimental"),
-         ("cloud", "Cloud (needs an API key)")]
-KEYS = [("huggingface", "Hugging Face token", "Needed for pyannote. If you already signed in with huggingface-cli, that token is used automatically"),
-        ("elevenlabs", "ElevenLabs", ""), ("assemblyai", "AssemblyAI", ""), ("deepgram", "Deepgram", ""),
-        ("openai", "OpenAI", ""), ("groq", "Groq", "")]
+TIERS = [("recommended", "Speech engine")]
+KEYS = [("huggingface", "Hugging Face token", "Needed for pyannote. If you already signed in with huggingface-cli, that token is used automatically")]
 
 
 class EnginesTab:
@@ -69,8 +66,7 @@ class EnginesTab:
         self.step_rows = {}
         r = 0
         for key, label, kind, var in (("diar_engine", "Who's speaking", "diar", self.diar_var),
-                                      ("separator", "Isolate voices first", "sep", self.sep_var),
-                                      ("aligner", "Re-time every word", "align", self.align_var)):
+                                      ("separator", "Isolate voices first", "sep", self.sep_var)):
             ttk.Label(steps, text=label).grid(row=r, column=0, sticky="w", pady=3)
             opts = {"none": "Off"}
             opts.update({k: v["name"] for k, v in engines(kind).items()})
@@ -138,7 +134,7 @@ class EnginesTab:
         self.logbox = tk.Text(lf, height=6, width=60, wrap="none", font=("Consolas", 8))
         theme.style_text(self.logbox)
         self.logbox.pack(fill="both", expand=True)
-        self.selected = s.get("asr_engine", "whisper")
+        self.selected = "cohere2"
         self.refresh()
         self.app.root.after(1500, self._gpu)
 

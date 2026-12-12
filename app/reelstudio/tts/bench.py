@@ -118,7 +118,7 @@ class BenchWindow:
         win = tk.Toplevel(app.root)
         self.win = win
         win.title("Voice speed test - Chat TTS")
-        win.geometry("1180x520")
+        win.geometry(app.px(1180, 520))
         win.transient(app.root.winfo_toplevel())
         f = ttk.Frame(win, padding=12)
         f.pack(fill="both", expand=True)
@@ -237,6 +237,8 @@ class BenchWindow:
         # plain verdict: is this one fine to leave running during a stream?
         if online:
             verdict, tag = "✓ almost no load (uses the internet)", "good"
+        elif label == "Windows":  # made by Windows itself, outside this app, so its CPU isn't counted here
+            verdict, tag = "✓ light (robotic, built into Windows)", "good"
         elif load_talk is None:
             verdict, tag = "", None
         elif first < 1.0 and load_talk < 8:

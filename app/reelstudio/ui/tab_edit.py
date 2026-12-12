@@ -138,8 +138,9 @@ class EditTab:
         ttk.Button(b, text="Reset boxes to automatic", command=self._reset_boxes).pack(side="left", padx=6)
         self.face_lbl = ttk.Label(f, style="Muted.TLabel")
         self.face_lbl.grid(row=r + 1, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
-        self.cover_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f, text="Hide captions that are already in the clip (keep them out of the crop, blur the rest)",
+        self.cover_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text="Keep captions that are already in the clip out of the crop (zooms in a little; "
+                               "they're never blurred)",
                         variable=self.cover_var, command=self._cover_changed).grid(row=r + 2, column=1, columnspan=3,
                                                                                    sticky="w", padx=6, pady=(6, 0))
         self.cover_lbl = ttk.Label(f, style="Muted.TLabel")
@@ -418,8 +419,8 @@ class EditTab:
                                    + (f", {len(segs)} pieces" if len(segs) > 1 else ""))
         except Exception:
             pass
-        self.cover_var.set(bool(p.get("cover_old_captions", True)))
-        cov = projmod.lay_avoid(p) if p.get("cover_old_captions", True) else (p.get("analysis") or {}).get("burned_captions")
+        self.cover_var.set(bool(p.get("cover_old_captions", False)))
+        cov = projmod.lay_avoid(p) if p.get("cover_old_captions", False) else (p.get("analysis") or {}).get("burned_captions")
         self.cover_lbl.configure(text="Captions found in the clip (red box)." if cov else
                                  "No captions found in the clip.")
         # post text
@@ -534,7 +535,7 @@ class EditTab:
                                  fill="#FFFFFF", font=("Tahoma", 8, "bold"))
         cov = projmod.lay_avoid(self.proj)
         if cov:
-            self._draw_box(cov, "#FF4040", "OLD CAPTIONS (hidden)", s, ox, oy)
+            self._draw_box(cov, "#FF4040", "OLD CAPTIONS", s, ox, oy)
         if lay.get("game_box") and lay["type"] != "cam_only":
             self._draw_box(lay["game_box"], GAME_C, "GAMEPLAY", s, ox, oy)
         if lay["type"] != "gameplay_only" and lay.get("face_box"):

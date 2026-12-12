@@ -91,6 +91,8 @@ class App:
             log.error("Chat TTS didn't start:\n%s", traceback.format_exc())
             ttk.Label(self.tts_frame, text=f"Chat TTS couldn't start: {e}\n\nDetails are in the log "
                                            "(Tools → Logs).", justify="left").pack(padx=20, pady=20)
+        from .stream_review import StreamWatcher
+        self.stream_watch = StreamWatcher(self)
         # The main tabs. The rest are under View > Show all tabs.
         self.tabs = {"tts": (self.tts_frame, "Chat TTS"), "home": (self.home.frame, "Home"), "moments": (self.moments.frame, "Find moments"),
                      "clips": (self.clips.frame, "Clips"),
@@ -152,11 +154,6 @@ class App:
 
     def is_dark(self):
         return theme.is_dark(self.settings.get("theme"))
-
-    def compare_engines(self):
-        from .compare_dialog import CompareDialog
-        sel = self.clips.tree.selection() if hasattr(self.clips, "tree") else ()
-        CompareDialog(self, [p for p in sel if p in self.projects])
 
     def open_in_editor(self, pid):
         if pid in self.projects:
@@ -231,11 +228,13 @@ class App:
                                            self._layout_tabs()))
         m.add_cascade(label="View", menu=v, underline=0)
         t = tk.Menu(m, tearoff=0)
-        t.add_command(label="Compare speech engines…", command=self.compare_engines)
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
         t.add_command(label="Transcription engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
         t.add_separator()
+        t.add_command(label="Get this stream's clips now", command=lambda: self.stream_watch.collect_now(
+            self.tts.s.get("channel") if self.tts else None))
+        t.add_command(label="Review clips from my streams…", command=self.review_stream_clips)
         t.add_command(label="Chat TTS: voice speed test…", command=lambda: self.tts and self.tts.open_bench())
         t.add_command(label="Chat TTS: custom voices…", command=lambda: self.tts and self.tts.open_custom_voices())
         t.add_separator()
@@ -516,9 +515,9 @@ class App:
 
     def _check_engines(self):
         s = self.settings
-        asr = ENGINES.get(s.get("asr_engine"), {})
-        ids = [s.get("asr_engine")]
-        for k in ("separator", "diar_engine", "aligner"):
+        asr = ENGINES.get("cohere2", {})
+        ids = ["cohere2"]
+        for k in ("separator", "diar_engine"):
             if k == "diar_engine" and (asr.get("speakers") or int(s.get("num_speakers") or 0) == 1):
                 continue   # the speech engine labels speakers itself / only one person talking
             if s.get(k) not in (None, "none", "auto"):
@@ -794,6 +793,22 @@ class App:
         self.clips.refresh()
         self.home.refresh()
         self.analyse(p["id"], then_pipeline=True)
+
+    def add_for_review(self, path, item, sid):
+        """A clip a viewer made during the stream: make its reel, but only post it once it's ticked."""
+        before = set(self.projects)
+        self._imported(path, item, {"accounts": []})
+        pid = next((p for p in self.projects if p not in before), None)
+        if pid:
+            self.projects[pid]["stream_review"] = sid
+            self.projects[pid]["origin"]["views"] = item.get("views", 0)
+            self.projects[pid]["autopost"] = {"accounts": [], "gap": 0, "review": True, "started": False}
+            self.save_project(self.projects[pid])
+        return pid
+
+    def review_stream_clips(self):
+        from .stream_review import StreamReview
+        StreamReview(self)
 
     def add_imported(self, path, item, post=False):
         """Add a clip that came from the Moments tab, optionally posting it with the
