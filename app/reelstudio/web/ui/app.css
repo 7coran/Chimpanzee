@@ -846,3 +846,44 @@ table.viewers td:last-child select { width: auto; }
 .vi-why { font-size: .9em; margin-top: 3px; line-height: 1.35; color: color-mix(in srgb, var(--fg) 88%, var(--bg));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .said { font-size: .9em; margin: -4px 0 8px; font-style: italic; line-height: 1.4; }
+
+/* ---------------------------------------------------------------- the moving example reel (Look previews) */
+.shot.demo-host { display: flex; align-items: center; justify-content: center; background: transparent; }
+.demo { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.demo-frame { position: relative; overflow: hidden; border-radius: 10px; background: #000; box-shadow: 0 6px 24px rgba(0,0,0,.35); flex: none; }
+.demo-stage { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; transform-origin: 0 0; overflow: hidden; }
+.demo-scene { position: absolute; inset: 0; transform-origin: 50% 45%; }
+.demo-scene > div { position: absolute; overflow: hidden; }
+.demo-scene svg { width: 100%; height: 100%; display: block; }
+.demo-game.fit .blur { position: absolute; inset: -40px; filter: blur(28px) brightness(.8); }
+.demo-game.fit .inner { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); }
+.demo-face.bubble { border-radius: 70px; box-shadow: 0 0 0 10px #fff, 0 12px 40px rgba(0,0,0,.5); }
+.demo-split { position: absolute; left: 0; right: 0; height: 4px; background: rgba(0,0,0,.35); }
+.demo-top { position: absolute; inset: 0; pointer-events: none; }
+.demo-bar { position: absolute; left: 0; top: 0; height: 10px; width: 0; background: #FFD400; }
+.demo-hook { position: absolute; left: 50%; transform: translateX(-50%); font: 64px "Montserrat Black", Impact, sans-serif; text-align: center;
+  padding: 10px 26px; border-radius: 14px; white-space: nowrap; }
+.demo-hook.box { background: #fff; color: #111; }
+.demo-hook.red { background: #E5202E; color: #fff; }
+.demo-hook.bold { font-size: 84px; color: #fff; -webkit-text-stroke: 16px #000; paint-order: stroke fill; }
+.demo-chat { position: absolute; left: 60px; padding: 14px 22px; border-radius: 22px; background: rgba(24,24,27,.92); color: #fff;
+  font: 54px "Poppins SemiBold", "Segoe UI", sans-serif; transition: opacity .25s; }
+.demo-chat b { color: #bf94ff; }
+.demo-caps { position: absolute; inset: 0; pointer-events: none; }
+.demo-cap { position: absolute; left: 50%; text-align: center; line-height: 1.12; white-space: nowrap; }
+.demo-line { display: table; margin: 0 auto; }
+.demo-w { display: inline-block; paint-order: stroke fill; vertical-align: middle; }
+.demo-name { line-height: 1.1; paint-order: stroke fill; margin-bottom: 4px; }
+.demo-cap.anim-pop { animation: dpop .15s ease-out; }
+.demo-cap.anim-bounce { animation: dbounce .2s cubic-bezier(.3,1.6,.6,1); }
+.demo-cap.anim-fade { animation: dfade .09s linear; }
+.demo-cap.anim-slide { animation: dslide .14s ease-out; }
+@keyframes dpop { 0% { scale: .7; } 55% { scale: 1.12; } 100% { scale: 1; } }
+@keyframes dbounce { 0% { scale: .55; } 60% { scale: 1.2; } 100% { scale: 1; } }
+@keyframes dfade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dslide { from { translate: 0 40px; opacity: 0; } to { translate: 0 0; opacity: 1; } }
+.demo-play { position: absolute; right: 8px; bottom: 8px; width: 30px; height: 30px; border-radius: 50%; border: 0; cursor: pointer;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 12px; }
+.demo-play::before { content: "❚❚"; } .demo-play.paused::before { content: "▶"; }
+.demo-badge { position: absolute; left: 8px; top: 18px; font: 700 10px "Segoe UI", sans-serif; letter-spacing: .1em; color: rgba(255,255,255,.75);
+  background: rgba(0,0,0,.45); padding: 2px 7px; border-radius: 99px; }

@@ -1,4 +1,4 @@
-"""Presets A–L: named bundles of the settings that affect how a reel does
+"""Presets A–P: named bundles of the settings that affect how a reel does
 (caption style, hook, cold open, pacing, face size, length, hashtags...).
 
 Each account is given one preset letter. Every clip posted to that account is
@@ -81,6 +81,23 @@ STARTERS = [
             "their own colour, sounds in small brackets (laughing), (explosion). No pauses cut.",
      "settings": _p("story", layout="split_top", ratio=0.4, caption_pos="lower",
                     cut_pauses="off", hook="off")},
+    # Dec 2026: the looks clipping apps (OpusClip, Submagic, StreamLadder, Eklipse) lead with. Their layout advice:
+    # start from a 1/3 face, 2/3 gameplay stack, and keep the words in the middle of the frame.
+    {"letter": "N", "name": "Hormozi", "sites": ["all"],
+     "why": "Two stacked lines of heavy white capitals, the spoken word yellow and the key word green and a bit "
+            "bigger. 1/3 face, 2/3 gameplay, with a progress bar. The most copied caption look right now.",
+     "settings": _p("hormozi", layout="split_top", ratio=0.33, caption_pos="split", progress=True,
+                    hook_style="box", hook="off")},
+    {"letter": "O", "name": "Beast", "sites": ["all"],
+     "why": "Chunky rounded letters two words at a time, bouncing in, yellow on the spoken word and red on the "
+            "big ones, with zoom-ins on the loud moments. Made for reactions.",
+     "settings": _p("mrbeast", layout="split_top", ratio=0.33, zoom="punch", caption_pos="split",
+                    hook_style="red", hook="off")},
+    {"letter": "P", "name": "Gamer Glow", "sites": ["all"],
+     "why": "Tall neon captions that glow cyan, key words in magenta, sliding up. Gameplay fills the screen with "
+            "the streamer in a bubble and a slow push-in. Best for big plays.",
+     "settings": _p("gamer_glow", layout="face_bubble", zoom="push", caption_pos="center", hook_style="box",
+                    hook="off")},
 ]
 
 
@@ -123,8 +140,12 @@ def load():
         used, have = {p["letter"] for p in data}, {p.get("name") for p in data}
         added = False
         for st in STARTERS:
-            if st["name"] not in have and st["letter"] not in used:
-                data.append(dict(st, settings=dict(st["settings"])))
+            if st["name"] in have:
+                continue
+            letter = st["letter"] if st["letter"] not in used else next_letter(data)
+            if letter:   # a letter someone already uses for their own preset is left alone
+                data.append(dict(st, letter=letter, settings=dict(st["settings"]), rev=STARTERS_REV))
+                used.add(letter)
                 added = True
         if added:
             save(data)

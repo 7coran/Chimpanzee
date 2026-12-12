@@ -1515,6 +1515,13 @@ class Handler(BaseHTTPRequestHandler):
             html = (UI_DIR / "index.html").read_text(encoding="utf-8")
             return self._send(200, html, "text/html; charset=utf-8",
                               {"Set-Cookie": f"rs={s.token}; Path=/; HttpOnly; SameSite=Strict"})
+        if path.startswith("/fonts/"):            # the caption fonts, for the in-window caption previews
+            from ..captions import FONT_FILES
+            name = urllib.parse.unquote(path[7:])
+            if name not in FONT_FILES.values():
+                return self._send(404, "not found", "text/plain")
+            return self._send(200, (paths.FONTS_DIR / name).read_bytes(), "font/ttf",
+                              {"Cache-Control": "max-age=86400"})
         if path.startswith("/ui/"):
             f = (UI_DIR / path[4:]).resolve()
             if not str(f).startswith(str(UI_DIR.resolve())) or not f.is_file():
@@ -1535,6 +1542,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
             if path == "/api/home":
                 return self._send(200, s.bridge.call(lambda: home_state(s.app)))
+            if path == "/api/stylebook":
+                from ..captions import FONT_FILES
+                styles = s.bridge.call(lambda: {st["id"]: dict(st) for st in s.app.styles})
+                return self._send(200, {"styles": styles, "fonts": FONT_FILES})
             if path == "/api/looks":
                 return self._send(200, s.bridge.call(lambda: looks_state(s.app)))
             if path == "/api/edit":
