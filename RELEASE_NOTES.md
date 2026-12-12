@@ -8,13 +8,29 @@
 
 **New in this version**
 
-- **Green screen remover (CorridorKey 2.0).** Edit → Layout → Green screen: if your facecam has a green (or blue) screen, it cuts you out and puts you on blurred gameplay, dark or a colour of your choice. It's an optional download (about 8 GB) and needs an NVIDIA RTX 30-series card or newer. CorridorKey is by Corridor Digital, and it's free to use on videos you post.
-- **My clips is split** into *This session* and *History*. A session starts when you open Reel Studio after a 4-hour break, or when you press "Start a new session".
-- **Home** has three columns: Add clips, My clips and a tall player for the vertical reel. Rarely used options sit under "More options".
-- **Edit is easier to read.** Layouts are picture tiles, settings are grouped (Layout, Sizes, Gameplay, Camera, Green screen, Old captions), the timeline is sharper and has a time ruler, caption styles are a grid, and Words shows each line as a card.
-- **Look is tidier:** look cards, dropdowns for long lists, options in two columns.
-- **Upload is a clear 1-2-3:** where new reels go, how they go up, then (optionally) test what works.
-- **Tests now help you choose and download:** every speech engine, who's-talking detector and voice kind has plain advice and a Download or "Use this" button. Who's talking explains briefly why it starts off.
-- **Faster:** light copies and seek-bar pictures of your newest clips are made in quiet moments, so Edit and "Original" open straight away.
-- Fixed: reopening Reel Studio straight after closing it could fall back to the classic window. The new window now waits for the old one to finish closing.
-- **Sharper and cleaner everywhere:** crisp graphs on scaled screens, thin scrollbars, slightly larger text, and players that fit narrow spaces.
+- **Reel Studio is now called Chimpanzee.** Your settings, clips and accounts carry over; folders keep their old names.
+- **Engines** (was Tests): pick and download caption engines, who's-talking detectors and voice packs, each with plain advice and a clearly marked test you can run. Who's talking explains why it's off by default.
+- **Chat TTS:**
+  - Neater settings, plus read-outs for subs, gifted subs, bits and Streamlabs donations.
+  - Copy and paste everyone's voices.
+  - A much fuller Viewers page: temporary mutes, volume per viewer and per voice, trusted viewers, sub-only voices, voice history and chat badges.
+  - Voice categories, My own voices inside the window, and the new Kitten Mini pack.
+- **Find the best** now has an AI rate each candidate moment with a reason (e.g. "AI 9/10: funny fall · chat laughing"), on top of the sound and chat signals.
+- **Review** has a cleaner layout. Clicking the playing clip pauses it, and Space works.
+- **Player:** YouTube-style keys (K, J/L, < > speed, M, F, 0-9), ← → 1 s (Shift 10 s), Shift + mouse wheel volume, and a one-line key guide.
+- **Edit:**
+  - Opens much faster, at the moment you were watching.
+  - Click the picture to play.
+  - Crop boxes resize freely from any edge or corner.
+  - Words is now .srt, with copy and export.
+  - Post text is written by Gemini for free in your choice of style or your own prompt, automatically when reels post by themselves.
+- **Clips from my stream:** no more checking every 2 minutes. It looks at your recent VODs when you ask, when Chat TTS disconnects and when Chimpanzee opens, and treats a stream that crashed and restarted as one.
+- **Clipped by** is filled in again for Twitch clips.
+- **Look for clips** and the A/B test steps open inside the window, and so do messages and questions.
+- **Themes:** Retro and Retro dark (the original look) replace Windows 98. There's also a cuter Pastel paper, plus new Matcha and Ember, and switching is instant.
+- **Settings:**
+  - Sections are listed down the side.
+  - FFmpeg details are shown.
+  - Updates are checked in place, and the GitHub icon turns green or orange.
+  - Backup is now Import and Export, with keys and tokens left out so the file is safe to share.
+- The starting screen has a few one-liners while it loads.
