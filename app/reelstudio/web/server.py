@@ -1118,7 +1118,11 @@ class Handler(BaseHTTPRequestHandler):
                 ch = q.get("channel", [""])[0] or s.bridge.call(lambda: s.app.home.channel.get())
                 if not ch.strip():
                     return self._send(200, {"vods": [], "channel": ""})
-                vods = importer.list_vods(ch, hours=24 * 60, limit=20)
+                try:
+                    vods = importer.list_vods(ch, hours=24 * 60, limit=20)
+                except Exception as e:
+                    log.warning("stream list: %s", e)
+                    return self._send(200, {"vods": [], "channel": ch, "error": "Couldn't reach Twitch - try ↻ in a moment."})
                 for v in vods:
                     v["scanned"] = importer.vod_scanned(v)
                 return self._send(200, {"vods": vods, "channel": importer.channel_name(ch)})

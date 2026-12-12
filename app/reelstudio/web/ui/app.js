@@ -266,14 +266,14 @@ PAGES.home = (el) => {
   get("/api/home").then((x) => { HS = x; drawGet(); loadStreams(); });
 
   // ---- whole streams
-  let VODS = [], pick = null;
+  let VODS = [], pick = null, vodErr = "";
   async function loadStreams() {
     fill(streams, h("h3", {}, "Whole streams", h("span", { class: "grow" }), h("button", { class: "ghost small", onclick: loadStreams }, "↻")),
       h("div", { class: "muted small" }, "Loading the channel's streams…"));
     try {
       const r = await get("/api/streams?channel=" + encodeURIComponent(HS ? HS.channel : ""));
-      VODS = r.vods || [];
-    } catch (e) { VODS = []; }
+      VODS = r.vods || []; vodErr = r.error || "";
+    } catch (e) { VODS = []; vodErr = "Couldn't reach Twitch - try ↻ in a moment."; }
     drawStreams();
   }
   const hm = (s) => { s = Math.round(s || 0); const hh = Math.floor(s / 3600), mm = Math.round((s % 3600) / 60); return hh ? `${hh} h ${mm} min` : `${mm} min`; };
@@ -284,7 +284,7 @@ PAGES.home = (el) => {
   }
   function drawStreams() {
     const list = h("div", { class: "vods" });
-    if (!VODS.length) list.append(h("div", { class: "muted small" }, HS && HS.channel ? "No streams found for this channel (VODs may be turned off)." : "Type a Twitch channel above to see its streams."));
+    if (!VODS.length) list.append(h("div", { class: "muted small" }, vodErr ? vodErr : HS && HS.channel ? "No streams found for this channel (VODs may be turned off)." : "Type a Twitch channel above to see its streams."));
     for (const v of VODS) {
       const row = h("div", { class: "vod" + (pick && pick.id === v.id ? " sel" : ""), onclick: () => { pick = v; drawStreams(); }, ondblclick: async () => { if (await listenOk(v, "Reviewing it")) act("streams.review", { vod: v, tab: "best" }); } },
         h("div", { class: "t", title: v.title }, v.title || "Stream"),
