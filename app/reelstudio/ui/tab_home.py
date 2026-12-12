@@ -46,12 +46,12 @@ class HomeTab:
 
         # ---- paste any link
         pl = ttk.Frame(f)
-        pl.pack(fill="x", pady=(0, 10))
+        pl.pack(fill="x", pady=(0, 2))
         self._link_row = pl
         f.after(1500, self._status_vis)
         ttk.Label(pl, text="Paste a link", style="Head.TLabel").pack(side="left")
         self.link = tk.StringVar()
-        le = ttk.Entry(pl, textvariable=self.link, width=70)
+        le = ttk.Entry(pl, textvariable=self.link, width=30)
         le.pack(side="left", padx=8, fill="x", expand=True)
         le.bind("<Return>", lambda e: self._go_link())
         b = ttk.Button(pl, text="Get it", style="Accent.TButton", command=self._go_link)
@@ -59,10 +59,17 @@ class HomeTab:
         tip(le, "A clip link (twitch.tv/…/clip/…) gets that clip. A stream link (twitch.tv/videos/…) opens that "
                 "stream: make reels from its best moments, a highlights video, or download it. A channel link "
                 "shows its clips.")
-        ttk.Label(pl, style="Muted.TLabel", text="clip, stream (VOD) or channel").pack(side="left", padx=8)
+        ttk.Label(f, style="Muted.TLabel", text="a clip, a whole stream (VOD) or a channel").pack(anchor="w",
+                                                                                         pady=(0, 8))
 
         # ---- 1. where clips come from
-        src = ttk.LabelFrame(f, text=" Get clips from ", padding=10)
+        self.left_nb = ttk.Notebook(f)
+        self.left_nb.pack(fill="both", expand=True)
+        cf = ttk.Frame(self.left_nb, padding=(6, 8, 6, 6))
+        wf = ttk.Frame(self.left_nb, padding=(6, 8, 6, 6))
+        self.left_nb.add(cf, text="  Clips  ")
+        self.left_nb.add(wf, text="  Whole streams  ")
+        src = ttk.LabelFrame(cf, text=" Get clips from ", padding=10)
         src.pack(fill="x")
         r0 = ttk.Frame(src)
         r0.pack(fill="x")
@@ -91,8 +98,7 @@ class HomeTab:
         self.only_me = tk.BooleanVar(value=bool(s.get("only_my_clips")))
         ttk.Checkbutton(rm, text="Only clips I made", variable=self.only_me,
                         command=lambda: s.set("only_my_clips", bool(self.only_me.get()))).pack(side="left")
-        ttk.Label(rm, text="Anything imported before is always skipped.", style="Muted.TLabel").pack(
-            side="left", padx=(16, 0))
+        tip(rm, "Anything got before is always skipped.")
 
         r1 = ttk.Frame(src)
         r1.pack(fill="x", pady=(8, 0))
@@ -108,7 +114,7 @@ class HomeTab:
                 ("scanned", "VODs I opened in Find moments",
                  "Moments from VODs you opened on the Find moments tab (or in the old VOD Scout app).")):
             rb = ttk.Radiobutton(r1, text=text, value=val, variable=self.source, command=self._source_changed)
-            rb.pack(side="left", padx=(0, 16))
+            rb.pack(anchor="w", pady=1)
             tip(rb, help_)
 
         more = ttk.Frame(src)
@@ -126,44 +132,47 @@ class HomeTab:
                         command=toggle_more).pack(side="left")
         if self.more_on.get():
             r2.pack(fill="x", pady=(8, 0))
-        ttk.Label(r2, text="Up to").pack(side="left")
+        r2a, r2b, r2c = ttk.Frame(r2), ttk.Frame(r2), ttk.Frame(r2)
+        for rr in (r2a, r2b, r2c):
+            rr.pack(fill="x", pady=2)
+        ttk.Label(r2a, text="Up to").pack(side="left")
         self.limit = tk.IntVar(value=int(s.get("import_limit") or 10))
-        sp = ttk.Spinbox(r2, from_=1, to=50, textvariable=self.limit, width=4,
+        sp = ttk.Spinbox(r2a, from_=1, to=50, textvariable=self.limit, width=4,
                          command=lambda: s.set("import_limit", self._int(self.limit, 10)))
         sp.pack(side="left", padx=(6, 4))
         sp.bind("<FocusOut>", lambda ev: s.set("import_limit", self._int(self.limit, 10)))
-        ttk.Label(r2, text="new clips per import").pack(side="left", padx=(0, 16))
-        self.views_lbl = ttk.Label(r2, text="Clips with at least")
+        ttk.Label(r2a, text="new clips each time").pack(side="left", padx=(0, 16))
+        self.views_lbl = ttk.Label(r2b, text="Clips with at least")
         self.views_lbl.pack(side="left")
         self.min_views = tk.IntVar(value=int(s.get("import_min_views") or 0))
-        sp = self.views_spin = ttk.Spinbox(r2, from_=0, to=100000, increment=10, textvariable=self.min_views,
+        sp = self.views_spin = ttk.Spinbox(r2b, from_=0, to=100000, increment=10, textvariable=self.min_views,
                                            width=7, command=lambda: s.set("import_min_views",
                                                                           self._int(self.min_views, 0)))
         sp.pack(side="left", padx=(6, 4))
         sp.bind("<FocusOut>", lambda ev: s.set("import_min_views", self._int(self.min_views, 0)))
-        ttk.Label(r2, text="views").pack(side="left", padx=(0, 16))
+        ttk.Label(r2b, text="views").pack(side="left", padx=(0, 16))
         self.top = tk.IntVar(value=int(s.get("vodscout_top") or 5))
-        sp = self.top_spin = ttk.Spinbox(r2, from_=1, to=25, textvariable=self.top, width=4,
+        sp = self.top_spin = ttk.Spinbox(r2c, from_=1, to=25, textvariable=self.top, width=4,
                                          command=lambda: s.set("vodscout_top", self._int(self.top, 5)))
         sp.pack(side="left", padx=(0, 4))
         sp.bind("<FocusOut>", lambda ev: s.set("vodscout_top", self._int(self.top, 5)))
-        self.top_lbl = ttk.Label(r2, text="best moments per stream")
+        self.top_lbl = ttk.Label(r2c, text="best moments per stream")
         self.top_lbl.pack(side="left", padx=(0, 16))
         self.which = tk.StringVar(value={"ticked": "Only ones I ticked",
                                          "top": "Ones I ticked plus the best"}[s.get("vodscout_which") or "ticked"])
-        cb = self.which_cb = ttk.Combobox(r2, textvariable=self.which, state="readonly", width=26,
+        cb = self.which_cb = ttk.Combobox(r2c, textvariable=self.which, state="readonly", width=26,
                                           values=["Only ones I ticked", "Ones I ticked plus the best"])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: (s.set("vodscout_which", "top" if "best" in self.which.get()
                                                           else "ticked"), self._source_changed(False)))
-        self.vs_state = ttk.Label(src, style="Muted.TLabel")
+        self.vs_state = ttk.Label(src, style="Muted.TLabel", wraplength=480, justify="left")
         self.vs_state.pack(anchor="w", pady=(6, 0))
 
         # where to post lives on the Post to tab; these follow it
         self.gap, self.review = app.accounts_tab.gap, app.accounts_tab.review
 
         # ---- buttons
-        pick = ttk.Frame(f)
+        pick = ttk.Frame(cf)
         pick.pack(fill="x", pady=(10, 0))
         self.best = tk.BooleanVar(value=bool(s.get("pick_best", True)))
         cb = ttk.Checkbutton(pick, text="Pick the best ones for me", variable=self.best, command=self._best_changed)
@@ -171,40 +180,40 @@ class HomeTab:
         tip(cb, "Ranks the new clips by how fast their views came in (people sharing them), total views and "
                 "whether the length suits a short (10-45 s), and only gets the top ones - up to the number set "
                 "under More options. Works for the buttons below and for checking by itself.")
-        self.best_note = ttk.Label(pick, style="Muted.TLabel")
-        self.best_note.pack(side="left", padx=8)
-        go = ttk.Frame(f)
+        self.best_note = ttk.Label(cf, style="Muted.TLabel", wraplength=480, justify="left")
+        self.best_note.pack(anchor="w", padx=(22, 0))
+        go = ttk.Frame(cf)
         go.pack(fill="x", pady=(8, 0))
+        go2 = ttk.Frame(cf)
+        go2.pack(fill="x", pady=(6, 0))
         look = ttk.Button(go, text="Look for clips…", style="Big.TButton", command=self.look)
         look.pack(side="left")
         tip(look, "See every clip in the time range - who clipped it, views, length, how long ago - tick the ones "
                   "you want, then get them (and post them) in one go.")
-        self.go_btn = ttk.Button(go, text="Get all new", command=lambda: self.start(bool(self.and_post.get())))
+        self.go_btn = ttk.Button(go, text="⬇ Get all new", command=lambda: self.start(bool(self.and_post.get())))
         self.go_btn.pack(side="left", padx=(8, 0))
         tip(self.go_btn, "Gets the new clips and makes each one into a reel. Tick \"and post them\" to post each to "
                          "every ticked account (Upload) using that account's look; otherwise they wait in My clips.")
         self.and_post = tk.BooleanVar(value=False)
         ttk.Checkbutton(go, text="and post them", variable=self.and_post).pack(side="left", padx=(6, 0))
         self.imp_btn = self.go_btn   # (older code disables both)
-        sc = ttk.Button(go, text="Clips from my stream…", command=lambda: self.app.stream_watch.collect_now(
+        sc = ttk.Button(go2, text="Clips from my stream…", command=lambda: self.app.stream_watch.collect_now(
             self.channel.get().strip() or None))
-        sc.pack(side="left", padx=(16, 0))
+        sc.pack(side="left")
         tip(sc, "The clips viewers made during the channel's current (or last) stream: watch each, keep or skip, "
                 "then post the kept ones.")
-        ttk.Label(go, text="Check by itself").pack(side="left", padx=(24, 6))
+        ttk.Label(go2, text="Check by itself").pack(side="left", padx=(16, 6))
         self.auto = tk.StringVar(value=next((n for n, h in AUTO if h == int(s.get("auto_check_hours") or 0)), "Off"))
-        cb = ttk.Combobox(go, textvariable=self.auto, state="readonly", width=14, values=[n for n, _ in AUTO])
+        cb = ttk.Combobox(go2, textvariable=self.auto, state="readonly", width=12, values=[n for n, _ in AUTO])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", self._auto_changed)
         tip(cb, "While Reel Studio is open, run 'Import and post' by itself this often.")
-        self.next_lbl = ttk.Label(go, style="Muted.TLabel")
+        self.next_lbl = ttk.Label(go2, style="Muted.TLabel")
         self.next_lbl.pack(side="left", padx=8)
 
         # ---- past streams, right here
         from .streams import StreamsPanel
-        sp = ttk.LabelFrame(f, text=" Whole streams ", padding=8)
-        sp.pack(fill="both", expand=True, pady=(14, 0))
-        self.streams_panel = StreamsPanel(sp, app)
+        self.streams_panel = StreamsPanel(wf, app)
         self.streams_panel.frame.pack(fill="both", expand=True)
         app.root.after(1500, self.streams_panel.load)
 
@@ -364,7 +373,7 @@ class HomeTab:
         on = bool(self.best.get())
         self.app.settings.set("pick_best", on)
         n = self._int(self.limit, 10)
-        self.go_btn.configure(text="Get the best" if on else "Get all new")
+        self.go_btn.configure(text="⬇ Get the best" if on else "⬇ Get all new")
         self.best_note.configure(text=f"the top {n} new clips each time, ranked by how fast views came in"
                                  if on else "every new clip with at least the views set under More options")
 

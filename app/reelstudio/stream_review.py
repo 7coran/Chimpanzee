@@ -63,6 +63,68 @@ def _peaks(t, y, n, gap):
     return took
 
 
+def _item(vod, start, end, title, why, score, extra=None):
+    key = f"vodmoment:{vod['id']}:{int(start // 20)}"
+    d = {"kind": "vodmoment", "key": key, "vod_id": vod["id"], "url": vod["url"], "channel": vod["channel"],
+         "start": max(0.0, float(start)), "end": float(end), "name": vod["title"][:40],
+         "title": title, "why": why, "score": float(score), "created": vod.get("created", 0), "views": 0}
+    d.update(extra or {})
+    return d
+
+
+def find_laughs(r, threshold=0.25, gap=30.0, count=10, before=12.0, after=10.0, source="both"):
+    """The biggest laughs: peaks of the laughter curve above threshold, at least gap seconds apart.
+    source: "both" (laughing heard, or chat laughing), "voice" (heard only) or "chat" (chat only)."""
+    t = r["t"]
+    y = {"voice": r["laugh"], "chat": r["fun"]}.get(source, r["curve"])
+    out = []
+    for i in _peaks(t, y, count, gap):
+        if y[i] < threshold:
+            break
+        pk = float(t[i])
+        # how long it lasted: time around the peak above half its height
+        half = y[i] / 2
+        a = i
+        while a > 0 and y[a - 1] >= half:
+            a -= 1
+        b = i
+        while b < len(y) - 1 and y[b + 1] >= half:
+            b += 1
+        span = float(t[b] - t[a]) + 0.5
+        kind = "laughing" if r["laugh"][i] >= r["fun"][i] else "chat laughing"
+        out.append(_item(r["vod"], pk - before, pk + after, f"{r['vod']['title'][:40]} {stamp(pk)}", kind,
+                         float(y[i]), {"peak": pk, "span": span}))
+    return out
+
+
+def rank_tts(r, window=12.0, count=10, query="", threshold=0.05):
+    """TTS messages ranked by the biggest laugh within window seconds after each was read out."""
+    BIN = r["bin"]
+    curve = r["curve"]
+    q = query.strip().lower()
+    scored = []
+    for tm, name, text in r["messages"]:
+        if q and q not in text.lower() and q not in str(name).lower():
+            continue
+        a, b = int((tm + 0.5) / BIN), int((tm + window) / BIN)
+        if a >= len(curve):
+            continue
+        scored.append((float(curve[a:max(a + 1, b)].max()), tm, name, text))
+    scored.sort(key=lambda x: -x[0])
+    out = []
+    for sc, tm, name, text in scored:
+        if sc < threshold:
+            break
+        if any(abs(tm - x["msg_t"]) < 15 for x in out):
+            continue
+        out.append(_item(r["vod"], tm - LEAD, tm + TAIL, text[:40], f"{name}: {text}", sc,
+                         {"msg_t": tm, "msg_name": name, "msg_text": text,
+                          "key": f"vodtts:{r['vod']['id']}:{int(tm)}"}))
+        if len(out) >= count:
+            break
+    return out
+
+
 def analyse(vod, progress=None, cancel=None, count=10):
     from .moments import analysis as A
     p = progress or (lambda f, m: None)
@@ -70,47 +132,15 @@ def analyse(vod, progress=None, cancel=None, count=10):
     p(0.92, "Working out the funniest bits…")
     sig = A.Signals(scan)
     curve, laugh, fun = _laugh_curve(sig)
-    t = sig.t
     best = importer.vod_moments(vod, count=count, length=30, skip_got=False)
-
-    def item(start, end, title, why, score, extra=None):
-        key = f"vodmoment:{vod['id']}:{int(start // 20)}"
-        d = {"kind": "vodmoment", "key": key, "vod_id": vod["id"], "url": vod["url"], "channel": vod["channel"],
-             "start": max(0.0, float(start)), "end": float(end), "name": vod["title"][:40],
-             "title": title, "why": why, "score": float(score), "created": vod.get("created", 0), "views": 0}
-        d.update(extra or {})
-        return d
-
-    laughs = []
-    for i in _peaks(t, curve, count, 30.0):
-        pk = float(t[i])
-        laughs.append(item(pk - 12, pk + 10, f"{vod['title'][:40]} {stamp(pk)}",
-                           "laughing" if laugh[i] >= fun[i] else "chat laughing", curve[i], {"peak": pk}))
     msgs = tts_messages(vod, scan)
-    scored = []
-    BIN = A.BIN
-    for tm, name, text, src in msgs:
-        a, b = int((tm + 0.5) / BIN), int((tm + 12) / BIN)
-        if a >= len(curve):
-            continue
-        sc = float(curve[a:max(a + 1, b)].max())
-        scored.append((sc, tm, name, text, src))
-    scored.sort(key=lambda x: -x[0])
-    tts = []
-    for sc, tm, name, text, src in scored:
-        if sc < 0.05 and len(tts) >= 3:
-            break   # no laugh after it at all
-        if any(abs(tm - x["msg_t"]) < 20 for x in tts):
-            continue
-        tts.append(item(tm - LEAD, tm + TAIL, f"{text[:40]}", f"{name}: {text}", sc,
-                        {"msg_t": tm, "msg_name": name, "msg_text": text, "msg_src": src,
-                         "key": f"vodtts:{vod['id']}:{int(tm)}"}))
-        if len(tts) >= count:
-            break
+    r = {"vod": vod, "t": sig.t, "curve": curve, "laugh": laugh, "fun": fun, "bin": A.BIN, "best": best,
+         "messages": [(m[0], m[1], m[2]) for m in msgs], "chat": scan.chat,
+         "tts_source": (msgs[0][3] if msgs else ""), "duration": float(scan.duration)}
+    r["laughs"] = find_laughs(r, count=count)
+    r["tts"] = rank_tts(r, count=count)
     p(1.0, "Done")
-    return {"vod": vod, "t": t, "curve": curve, "best": best, "laughs": laughs, "tts": tts,
-            "messages": [(m[0], m[1], m[2]) for m in msgs], "chat": scan.chat,
-            "tts_source": (msgs[0][3] if msgs else ""), "duration": float(scan.duration)}
+    return r
 
 
 def around(review, t0, span=30.0):

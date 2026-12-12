@@ -31,12 +31,10 @@ class ClipsTab:
         more.add_command(label="Make captions again", command=self.transcribe_selected)
         more.add_command(label="Make the reel again", command=self.render_selected)
         more.add_separator()
-        more.add_command(label="Compare all presets (one video)",
-                         command=lambda: [self.app.render_every_preset(p) for p in self._need()[:1]])
-        more.add_command(label="Compare caption styles (one video)",
-                         command=lambda: [self.app.render_every_style(p) for p in self._need()[:1]])
-        more.add_command(label="Compare speeds (one video)",
-                         command=lambda: [self.app.render_every_speed(p) for p in self._need()[:1]])
+        for txt, mode in (("Compare looks on it…", "looks"), ("Compare caption styles on it…", "styles"),
+                          ("Compare speeds on it…", "speeds")):
+            more.add_command(label=txt, command=lambda m=mode: [self.app.compare_window(m, p)
+                                                                for p in self._need()[:1]])
         mb["menu"] = more
         mb.pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="Remove", command=self.remove_selected).pack(side="right")
@@ -52,11 +50,11 @@ class ClipsTab:
         wrap.pack(fill="both", expand=True, pady=(8, 0))
         self.tree = ttk.Treeview(wrap, columns=cols, show="tree headings", selectmode="extended")
         self.tree.heading("#0", text="Clip")
-        self.tree.column("#0", width=330)
-        for c, t, w in (("by", "Clipped by", 120), ("views", "Views", 55), ("len", "Length", 60),
-                        ("made", "Made", 90), ("state", "Where it's at", 260), ("posted", "Posted to", 260)):
+        self.tree.column("#0", width=250, stretch=True)
+        for c, t, w in (("by", "Clipped by", 95), ("views", "Views", 48), ("len", "Length", 52),
+                        ("made", "Made", 70), ("state", "Where it's at", 150), ("posted", "Posted to", 110)):
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w")
+            self.tree.column(c, width=w, anchor="w", stretch=c in ("state", "posted"))
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -69,6 +67,9 @@ class ClipsTab:
         self.tree.bind("<ButtonRelease-1>", self._click, add="+")
         self.tree.bind("<Motion>", self._motion, add="+")
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_in_player())
+        self.tree.bind("<space>", lambda e: (self.app.watch.toggle(), "break")[1] if hasattr(self.app, "watch")
+                       else None)
         self.tree.bind("<Button-3>", self._menu)
         self.empty = ttk.Label(self.frame, style="Empty.TLabel", justify="center",
                                text="Drop gaming clips here, or click 'Add clips…'.\n\n"
@@ -111,12 +112,10 @@ class ClipsTab:
             sub.add_command(label=presets.label(pr), command=lambda l=pr["letter"]: self.app.use_look(
                 self.selected(), l))
         m.add_cascade(label="Use a preset's look", menu=sub)
-        m.add_command(label="Compare all caption styles (one video)",
-                      command=lambda: [self.app.render_every_style(p) for p in self._need()[:1]])
-        m.add_command(label="Compare all presets (one video)",
-                      command=lambda: [self.app.render_every_preset(p) for p in self._need()[:1]])
-        m.add_command(label="Compare speeds (one video)",
-                      command=lambda: [self.app.render_every_speed(p) for p in self._need()[:1]])
+        for txt, mode in (("Compare looks on it…", "looks"), ("Compare caption styles on it…", "styles"),
+                          ("Compare speeds on it…", "speeds")):
+            m.add_command(label=txt, command=lambda md=mode: [self.app.compare_window(md, p)
+                                                              for p in self._need()[:1]])
         m.add_command(label="Post…", command=self.post_selected)
         m.add_command(label="A/B test this clip…", command=lambda: (self.app.show_tab("ab"),
                                                                    self.app.ab_tab.quick_test(
@@ -375,8 +374,17 @@ class ClipsTab:
         from .dialogs import PostDialog
         PostDialog(self.app, sel)
 
+    def _show_in_player(self):
+        sel = [p for p in self.tree.selection() if p in self.app.projects]
+        if sel and hasattr(self.app, "watch"):
+            self.app.watch_clip(sel[0])
+
     def play_selected(self):
         for pid in self._need()[:1]:
+            if hasattr(self.app, "watch"):
+                self.app.watch_clip(pid)
+                self.app.watch.play()
+                return
             out = self.app.projects[pid].get("output")
             if out and Path(out).exists():
                 open_path(out)

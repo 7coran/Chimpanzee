@@ -1,4 +1,5 @@
 """Main window: holds the clips, settings and background jobs, and wires the tabs."""
+import os
 import sys
 import tkinter as tk
 from pathlib import Path
@@ -75,21 +76,49 @@ class App:
         self.nb = ttk.Notebook(top)
         self.nb.pack(fill="both", expand=True)
         self.clips_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
-        self.activity = ttk.Frame(top)   # above every tab, so progress is always in view
-        self.act_lbl = ttk.Label(self.activity, style="Bold.TLabel")
+        # what's happening now, above every tab, so progress is always in view
+        self.activity = ttk.LabelFrame(top, padding=(10, 4, 10, 6))
+        arow = ttk.Frame(self.activity)
+        arow.pack(fill="x")
+        self.act_icon = ttk.Label(arow, style="Head.TLabel", width=3)
+        self.act_icon.pack(side="left")
+        self.act_lbl = ttk.Label(arow, style="Bold.TLabel")
         self.act_lbl.pack(side="left")
-        self.act_bar = ttk.Progressbar(self.activity, mode="determinate", maximum=1.0, length=260)
-        self.act_bar.pack(side="left", padx=10)
-        self.act_more = ttk.Label(self.activity, style="Muted.TLabel")
-        self.act_more.pack(side="left")
-        ttk.Button(self.activity, text="Cancel", command=lambda: self._cancel_shown()).pack(side="right")
+        ttk.Button(arow, text="Cancel", command=lambda: self._cancel_shown()).pack(side="right")
+        self.act_more = ttk.Label(arow, style="Muted.TLabel")
+        self.act_more.pack(side="right", padx=10)
+        self.act_pct = ttk.Label(arow, style="Head.TLabel")
+        self.act_pct.pack(side="right", padx=(10, 0))
+        brow = ttk.Frame(self.activity)
+        brow.pack(fill="x", pady=(3, 0))
+        self.act_bar = ttk.Progressbar(brow, mode="determinate", maximum=1.0)
+        self.act_bar.pack(side="left", fill="x", expand=True)
+        self.act_msg = ttk.Label(self.activity, style="Muted.TLabel")
+        self.act_msg.pack(anchor="w", pady=(2, 0))
         self.cnb = ttk.Notebook(self.clips_box)
         self.cnb.pack(fill="both", expand=True)
         self.settings_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
         self.snb = ttk.Notebook(self.settings_box)
         self.snb.pack(fill="both", expand=True)
         self.presets_tab = None
-        self.clips = ClipsTab(self.cnb, self)
+        # Home: getting clips on the left; your clips (top right) and a player (bottom right) beside it
+        self.home_box = ttk.Frame(self.cnb, padding=(6, 6, 6, 4))
+        self.home_pane = ttk.PanedWindow(self.home_box, orient="horizontal")
+        self.home_pane.pack(fill="both", expand=True)
+        self.home_left = ttk.LabelFrame(self.home_pane, text=" Get clips ", padding=(6, 2, 6, 6))
+        rpane = self.home_right = ttk.PanedWindow(self.home_pane, orient="vertical")
+        self.home_pane.add(self.home_left, weight=2)
+        self.home_pane.add(rpane, weight=3)
+        clips_lf = ttk.LabelFrame(rpane, text=" My clips ", padding=(4, 2, 4, 4))
+        watch_lf = ttk.LabelFrame(rpane, text=" Watch ", padding=(8, 4, 8, 6))
+        rpane.add(clips_lf, weight=3)
+        rpane.add(watch_lf, weight=2)
+        self.clips = ClipsTab(clips_lf, self)
+        self.clips.frame.pack(fill="both", expand=True)
+        from .player_panel import PlayerPanel
+        self.watch = PlayerPanel(watch_lf, self, box=240)
+        self.watch.frame.pack(fill="both", expand=True)
+        self.watch_side = None
         self.edit = EditTab(self.cnb, self)
         # Presets and caption styles are opened from where they're used (Upload, Edit, Tools), not tabs
         self.windows = {"presets": self._tool_window("Presets", (1180, 820)),
@@ -118,7 +147,10 @@ class App:
         self.windows["moments"] = self._tool_window("Find moments in a stream", (1400, 900))
         self.moments = MomentsApp(self, self.windows["moments"])
         self.moments.frame.pack(fill="both", expand=True)
-        self.home = HomeTab(self.cnb, self)
+        self.home = HomeTab(self.home_left, self)
+        self.home.frame.configure(padding=0)
+        self.home.frame.pack(fill="both", expand=True)
+        self.home_box.bind("<Map>", lambda e: self._size_home(), add="+")
         self.tts_frame = ttk.Frame(self.nb, padding=(6, 2, 6, 6))
         self.tts = None
         try:
@@ -138,10 +170,9 @@ class App:
         # Clips sub-tabs, in the order you'd use them: get clips, look them over, upload
         from .tab_look import LookTab
         self.look = LookTab(self.cnb, self)
-        self.tabs = {"home": (self.home.frame, "Get clips", self.cnb),
-                     "clips": (self.clips.frame, "My clips", self.cnb),
+        self.tabs = {"look": (self.look.frame, "Look", self.cnb),
+                     "home": (self.home_box, "Home", self.cnb),
                      "edit": (self.edit.frame, "Edit", self.cnb),
-                     "look": (self.look.frame, "Look", self.cnb),
                      "upload": (self.upload_box, "Upload", self.cnb),
                      "settings": (self.settings_tab.frame, "General", self.snb),
                      "engines": (self.engines.frame, "Speech engines", self.snb)}
@@ -150,7 +181,7 @@ class App:
         self.advanced = ("edit",)
         self._layout_tabs()
         self._guides()
-        self.cnb.select(self.home.frame)
+        self.cnb.select(self.home_box)   # Look is first in the row, but Home is where you start
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=4, pady=(2, 4))
         self.status_var = tk.StringVar(value="Ready")
@@ -204,14 +235,43 @@ class App:
             self.nb.select(cur)
 
     # a quiet line under each Clips tab: what this step is for, and a link to the next one
-    GUIDE = {"home": ("Step 1 · Pull clips from Twitch. Each one becomes a reel with captions.", "clips"),
-             "clips": ("Step 2 · Every reel you've got, newest first. Double-click to edit; right-click to play, "
-                       "post or compare presets.", "look"),
-             "look": ("Step 3 · How your reels look. Set it once.", "upload"),
-             "upload": ("Step 4 · Tick where reels go and the preset each account uses. Test two versions "
+    GUIDE = {"look": ("How every new reel looks. Set it once, then get clips on Home.", "home"),
+             "home": ("Get clips on the left - each becomes a reel in My clips. Click one to watch it; "
+                      "double-click to edit it.", "upload"),
+             "upload": ("Tick where reels go and the look each account uses. Test two versions "
                         "below.", None),
 }
-    ALIASES = {"accounts": "upload", "ab": "upload", "recent": "clips"}
+    ALIASES = {"accounts": "upload", "ab": "upload", "recent": "home", "clips": "home"}
+
+    def _size_home(self):
+        if getattr(self, "_home_sized", False):
+            return
+        self._home_sized = True
+
+        def go():
+            W, H = self.home_pane.winfo_width(), self.home_right.winfo_height()
+            self.home_pane.sashpos(0, max(520, int(W * 0.42)))
+            self.home_right.sashpos(0, max(200, int(H * 0.52)))
+        self.root.after(80, go)
+
+    def watch_clip(self, pid):
+        """Show a clip in Home's player: its reel if it's made, otherwise the clip itself."""
+        p = self.projects.get(pid)
+        if not p:
+            return
+        out = p.get("output")
+        o = p.get("origin") or {}
+        dur = float((p.get("info") or {}).get("duration") or 0)
+        bits = [f"clipped by {o['by']}" if o.get("by") else "", f"{o['views']} views" if o.get("views") else "",
+                f"{int(dur)} s"]
+        if out and os.path.exists(out):
+            self.watch.load(out, p.get("title") or p["name"], " · ".join(b for b in bits if b) + " · the reel",
+                            aspect=9 / 16)
+        else:
+            info = p.get("info") or {}
+            self.watch.load(p.get("source"), p.get("title") or p["name"],
+                            " · ".join(b for b in bits if b) + " · reel not made yet, this is the clip",
+                            aspect=(info.get("width") or 16) / max(1, info.get("height") or 9))
 
     def _size_upload(self):
         if getattr(self, "_upload_sized", False):
@@ -232,6 +292,8 @@ class App:
     def _guides(self):
         for key, (text, nxt) in self.GUIDE.items():
             frame = self.tabs[key][0]
+            if key == "look" and hasattr(self.look, "guide_parent"):
+                frame = self.look.guide_parent
             bar = ttk.Frame(frame)
             ttk.Label(bar, text=text, style="Muted.TLabel").pack(side="left")
             if nxt:
@@ -477,8 +539,20 @@ class App:
             return
         j = big[0] if big else act[0]
         self._shown_job = j
-        pct = f" {int(j.progress * 100)}%" if j.progress else ""
-        self.act_lbl.configure(text=f"{j.title[:70]}: {(j.message or '')[:70]}{pct}")
+        import time as _t
+        icon = {"import": "⬇", "render": "🎬", "speech": "💬", "analyse": "👂", "install": "📦", "post": "📤"}
+        self.act_icon.configure(text=icon.get(j.lane, "•"))
+        self.act_lbl.configure(text=j.title[:90])
+        took = _t.time() - j.started if j.started else 0
+        when = ""
+        if took > 3:
+            when = f" · {int(took // 60)}:{int(took % 60):02d} so far"
+            if 0.05 < j.progress < 0.98 and took > 8:
+                left = took * (1 - j.progress) / j.progress
+                when += f", about {int(left // 60)}:{int(left % 60):02d} left" if left >= 60 else \
+                    f", about {max(5, int(round(left / 5)) * 5)} s left"
+        self.act_msg.configure(text=f"{(j.message or 'Starting…')[:110]}{when}")
+        self.act_pct.configure(text=f"{int(j.progress * 100)}%" if j.progress else "")
         if j.progress:
             if str(self.act_bar.cget("mode")) != "determinate":
                 self.act_bar.stop()
@@ -488,7 +562,7 @@ class App:
             self.act_bar.configure(mode="indeterminate")
             self.act_bar.start(12)
         waiting = len(act) - 1
-        self.act_more.configure(text=f"+ {waiting} more waiting or running" if waiting > 0 else "")
+        self.act_more.configure(text=f"then {waiting} more" if waiting > 0 else "")
         if not self.activity.winfo_ismapped():
             self.activity.pack(fill="x", pady=(0, 4), before=self.nb)
 
@@ -893,19 +967,12 @@ class App:
         SpeakerTest(self)
 
     def compare_looks(self, styles=False):
-        """Every preset (or caption style, or "speeds") side by side on the clip selected in My clips (or the
-        newest ready one)."""
-        sel = [p for p in self.clips.selected() if (self.projects[p].get("status") or {}).get("captions") == "done"]
-        if not sel:
-            ready = [p for p in self.projects.values() if (p.get("status") or {}).get("captions") == "done"]
-            ready.sort(key=lambda p: -((p.get("origin") or {}).get("time") or 0))
-            sel = [ready[0]["id"]] if ready else []
-        if not sel:
-            messagebox.showinfo(APP_NAME, "Get a clip first - the comparison is made from one of your clips.")
-            return
-        {True: self.render_every_style, False: self.render_every_preset,
-         "speeds": self.render_every_speed}[styles](sel[0])
-        self.status(f"Making '{self.projects[sel[0]]['name']}' side by side - it opens when it's done")
+        """Looks (or caption styles, or speeds) side by side on a clip, in the Compare window."""
+        self.compare_window("styles" if styles is True else "speeds" if styles == "speeds" else "looks")
+
+    def compare_window(self, mode="looks", pid=None):
+        from .compare import CompareWindow
+        CompareWindow(self, mode, pid)
 
     def use_look(self, pids, letter):
         """Right-click → Use a preset's look: apply it to the clips and make their reels again."""

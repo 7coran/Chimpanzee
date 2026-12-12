@@ -50,9 +50,9 @@ class VodReview:
 
         bot = ttk.Frame(f)
         bot.pack(side="bottom", fill="x", pady=(10, 0))
-        ttk.Button(bot, text="Make them separate reels", style="Accent.TButton", command=self.separate
+        ttk.Button(bot, text="⬇ Make them separate reels…", style="Accent.TButton", command=self.separate
                    ).pack(side="left")
-        ttk.Button(bot, text="🎬 Render them together (one 16:9 video)", command=self.together
+        ttk.Button(bot, text="🎬 Render them together (one 16:9 video)…", command=self.together
                    ).pack(side="left", padx=8)
         self.keep_order = tk.BooleanVar(value=False)
         ttk.Checkbutton(bot, text="in this order (not stream order)", variable=self.keep_order).pack(side="left")
@@ -71,7 +71,10 @@ class VodReview:
         for key, name in TABS:
             fr = ttk.Frame(self.nb, padding=4)
             self.nb.add(fr, text=name)
-            cols = (("use", "Use", 44), ("time", "At", 70), ("score", "Laugh", 70), ("what", "What", 420))
+            if key in ("laughs", "tts"):
+                self._controls(fr, key)
+            cols = (("use", "Use", 44), ("time", "At", 70), ("score", "Laugh", 70), ("len", "Lasted", 56),
+                    ("what", "What", 380))
             t = ttk.Treeview(fr, columns=[c for c, _, _ in cols], show="headings", selectmode="browse")
             for c, h, wd in cols:
                 t.heading(c, text=h)
@@ -104,17 +107,18 @@ class VodReview:
         self.zoom.pack(fill="x", pady=(6, 4))
         ttk.Label(right, style="Muted.TLabel", text="Laughter 30 s either side - purple ticks are TTS messages"
                   ).pack(anchor="w")
-        self.PW, self.PH = int(432 * k), int(243 * k)
-        self.screen = tk.Canvas(right, width=self.PW, height=self.PH, bg="black", highlightthickness=0)
-        self.screen.pack(pady=(8, 4), anchor="w")
-        self.player = Player(self.screen, (self.PW, self.PH), on_time=self._time, on_end=self._ended)
+        from .player_panel import PlayerPanel
+        self.panel = PlayerPanel(right, app, box=int(400 * k), title=False, on_end=self._ended,
+                                 on_empty_click=self.preview, on_time=self._time)
+        self.panel.frame.pack(fill="x", pady=(8, 4))
+        self.panel.stage.configure(height=int(225 * k))
+        self.panel.empty("Click to watch this part of the stream\n(it's fetched from Twitch first)")
+        self.player = self.panel.player
         tr = ttk.Frame(right)
         tr.pack(fill="x")
-        self.play_btn = ttk.Button(tr, text="▶ Watch this one", command=self.preview)
-        self.play_btn.pack(side="left")
-        ttk.Button(tr, text="Open on Twitch here", command=self.twitch).pack(side="left", padx=6)
+        ttk.Button(tr, text="Open on Twitch here", command=self.twitch).pack(side="left")
         self.now = ttk.Label(tr, style="Muted.TLabel", text="")
-        self.now.pack(side="left", padx=6)
+        self.now.pack(side="left", padx=8)
         ttk.Label(right, text="Messages around it", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
         self.around = tk.Listbox(right, height=8, activestyle="none", bg="#1b1c21", fg="#d8d8de",
                                  highlightthickness=0, borderwidth=0)
@@ -124,6 +128,100 @@ class VodReview:
         self.start_tab = tab
         self.count = count
         self.analyse()
+
+    # ------------------------------------------------------------------ narrower / broader searching
+    def _controls(self, fr, key):
+        box = ttk.LabelFrame(fr, text=" Search ", padding=(8, 2, 8, 6))
+        box.pack(side="top", fill="x", pady=(0, 6))
+        v = self.knobs = getattr(self, "knobs", {})
+        r1 = ttk.Frame(box)
+        r1.pack(fill="x", pady=2)
+        ttk.Label(r1, text="Laughs").pack(side="left")
+        v[key + "_thr"] = tk.DoubleVar(value=0.25 if key == "laughs" else 0.05)
+        ttk.Label(r1, text="small ones too", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+        ttk.Scale(r1, from_=0.0, to=0.9, variable=v[key + "_thr"], length=160,
+                  command=lambda e, k=key: self._knob(k)).pack(side="left")
+        ttk.Label(r1, text="only big ones", style="Muted.TLabel").pack(side="left", padx=(4, 14))
+        ttk.Label(r1, text="Show up to").pack(side="left")
+        v[key + "_n"] = tk.IntVar(value=10 if key == "laughs" else 5)
+        ttk.Spinbox(r1, from_=1, to=50, width=4, textvariable=v[key + "_n"],
+                    command=lambda k=key: self._knob(k)).pack(side="left", padx=4)
+        r2 = ttk.Frame(box)
+        r2.pack(fill="x", pady=2)
+        if key == "laughs":
+            ttk.Label(r2, text="Heard").pack(side="left")
+            v["src"] = tk.StringVar(value="both")
+            for val, txt in (("both", "anywhere"), ("voice", "on stream"), ("chat", "in chat (lol, KEKW…)")):
+                ttk.Radiobutton(r2, text=txt, value=val, variable=v["src"], style="Toolbutton",
+                                command=lambda: self._knob("laughs")).pack(side="left", padx=(6, 0))
+            ttk.Label(r2, text="  at least").pack(side="left", padx=(10, 0))
+            v["gap"] = tk.IntVar(value=30)
+            ttk.Spinbox(r2, from_=5, to=600, increment=5, width=4, textvariable=v["gap"],
+                        command=lambda: self._knob("laughs")).pack(side="left", padx=4)
+            ttk.Label(r2, text="s apart").pack(side="left")
+            r3 = ttk.Frame(box)
+            r3.pack(fill="x", pady=2)
+            ttk.Label(r3, text="Each clip starts").pack(side="left")
+            v["before"] = tk.IntVar(value=12)
+            ttk.Spinbox(r3, from_=2, to=60, width=4, textvariable=v["before"],
+                        command=lambda: self._knob("laughs")).pack(side="left", padx=4)
+            ttk.Label(r3, text="s before the laugh and ends").pack(side="left")
+            v["after"] = tk.IntVar(value=10)
+            ttk.Spinbox(r3, from_=2, to=60, width=4, textvariable=v["after"],
+                        command=lambda: self._knob("laughs")).pack(side="left", padx=4)
+            ttk.Label(r3, text="s after").pack(side="left")
+        else:
+            ttk.Label(r2, text="Message has").pack(side="left")
+            v["q"] = tk.StringVar()
+            e = ttk.Entry(r2, textvariable=v["q"], width=18)
+            e.pack(side="left", padx=6)
+            v["q"].trace_add("write", lambda *a: self._knob("tts"))
+            ttk.Label(r2, text="Laugh counts if within").pack(side="left", padx=(10, 0))
+            v["win"] = tk.IntVar(value=12)
+            ttk.Spinbox(r2, from_=3, to=40, width=4, textvariable=v["win"],
+                        command=lambda: self._knob("tts")).pack(side="left", padx=4)
+            ttk.Label(r2, text="s after it's read out").pack(side="left")
+        self.found_lbl = getattr(self, "found_lbl", {})
+        self.found_lbl[key] = ttk.Label(box, style="Muted.TLabel", text="")
+        self.found_lbl[key].pack(anchor="w")
+
+    def _knob(self, key):
+        if getattr(self, "_knob_after", None):
+            self.win.after_cancel(self._knob_after)
+        self._knob_after = self.win.after(250, lambda: self._research(key))
+
+    def _research(self, key):
+        r = self.review
+        if not r:
+            return
+        v = self.knobs
+
+        def num(name, d):
+            try:
+                return float(v[name].get())
+            except (tk.TclError, ValueError):
+                return d
+        if key == "laughs":
+            new = stream_review.find_laughs(r, threshold=num("laughs_thr", 0.25), gap=num("gap", 30),
+                                            count=int(num("laughs_n", 10)), before=num("before", 12),
+                                            after=num("after", 10), source=v["src"].get())
+        else:
+            new = stream_review.rank_tts(r, window=num("win", 12), count=int(num("tts_n", 5)),
+                                         query=v["q"].get(), threshold=num("tts_thr", 0.05))
+        gone = {x["key"] for x in self.lists[key] if not x["use"]}
+        self.lists[key] = [dict(x, use=x["key"] not in gone) for x in new]
+        self.fill(key)
+        self.draw_graph()
+        self._found(key)
+
+    def _found(self, key):
+        if key in getattr(self, "found_lbl", {}):
+            n = len(self.lists[key])
+            extra = ""
+            if key == "tts" and self.review:
+                extra = f" (of {len(self.review['messages'])} TTS messages in the stream)"
+            self.found_lbl[key].configure(text=f"{n} found{extra}" if n else
+                                          "Nothing found - slide towards \"small ones too\" or widen the search")
 
     # ------------------------------------------------------------------ data
     def analyse(self):
@@ -150,6 +248,7 @@ class VodReview:
                                       "that ran TTS during it."))
             for key, _ in TABS:
                 self.fill(key)
+                self._found(key)
             self.nb.select([k for k, _ in TABS].index(self.start_tab))
             self.draw_graph()
             self._tab_changed()
@@ -168,7 +267,8 @@ class VodReview:
             what = it.get("why") if key == "tts" else (it.get("why") or "").capitalize() or "-"
             t.insert("", "end", iid=str(i), values=("✓" if it["use"] else "", stream_review.stamp(at),
                                                     "█" * max(1, int(round(it["score"] * 5))) if it["score"] > 0.05
-                                                    else "·", what))
+                                                    else "·", f"{it['span']:.0f} s" if it.get("span") else "",
+                                                    what))
         self._ticks()
 
     def _ticks(self):
@@ -322,6 +422,10 @@ class VodReview:
             if is_tts:
                 self.around.itemconfigure(i, fg="#bf94ff")
         self.now.configure(text="")
+        if it.get("file"):
+            self.panel.load(it["file"], aspect=16 / 9)
+        else:
+            self.panel.empty("Click to watch this part of the stream\n(it's fetched from Twitch first)")
 
     # ------------------------------------------------------------------ watching
     def _fetch(self, items, then, what):
@@ -353,16 +457,13 @@ class VodReview:
         it = self.selected()
         if not it:
             return
-        if self.player.playing:
-            self.player.pause()
-            self.play_btn.configure(text="▶ Watch this one")
+        if self.panel.loaded and self.panel.loaded == it.get("file"):
+            self.panel.toggle()
             return
 
         def go(path):
             self.offsets = None
-            self.player.load(path)
-            self.player.play(0)
-            self.play_btn.configure(text="⏸ Pause")
+            self.panel.load(path, aspect=16 / 9, autoplay=True)
 
         if it.get("file"):
             go(it["file"])
@@ -383,9 +484,7 @@ class VodReview:
                 offs.append((acc, x))
                 acc += x["end"] - x["start"]
             self.offsets = offs
-            self.player.load(path)
-            self.player.play(0)
-            self.play_btn.configure(text="⏸ Pause")
+            self.panel.load(path, aspect=16 / 9, autoplay=True)
 
         self._fetch(items, go, f"Getting {len(items)} moments to watch in a row")
 
@@ -398,7 +497,7 @@ class VodReview:
             self.now.configure(text=stream_review.stamp(self.cur["start"] + t))
 
     def _ended(self):
-        self.play_btn.configure(text="▶ Watch this one")
+        pass
 
     def twitch(self):
         it = self.selected()
@@ -413,9 +512,16 @@ class VodReview:
             messagebox.showinfo("Reel Studio", "Tick at least one.", parent=self.win)
         return items
 
+    def _size_note(self, items):
+        mins = sum(x["end"] - x["start"] for x in items) / 60
+        return f"{len(items)} part(s) of the stream, about {mins:.1f} min of video (roughly {int(mins * 25)} MB)"
+
     def separate(self):
         items = self._ticked()
         if not items:
+            return
+        if not messagebox.askyesno("Reel Studio", f"⬇ Download {self._size_note(items)}, then make each one "
+                                                  "into its own reel?", parent=self.win):
             return
         for x in items:
             x.pop("use", None)
@@ -431,6 +537,10 @@ class VodReview:
     def together(self):
         items = self._ticked()
         if not items or self.app.guard("the video"):
+            return
+        if not messagebox.askyesno("Reel Studio", f"🎬 Render one 16:9 video with subtitles from "
+                                                  f"{self._size_note(items)}?\n\nIt downloads those parts, makes "
+                                                  "their subtitles and joins them - a few minutes.", parent=self.win):
             return
         from .. import highlights
         settings, vod, key = self.app.settings, self.vod, self.key()
@@ -451,7 +561,7 @@ class VodReview:
 
     def close(self):
         try:
-            self.player.close()
+            self.panel.close()
         except Exception:
             pass
         self.win.destroy()

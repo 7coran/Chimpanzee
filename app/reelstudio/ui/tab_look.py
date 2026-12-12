@@ -3,7 +3,7 @@ change anything, see it on demand (on your newest clip, or a sample if you have 
 import copy
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
@@ -40,69 +40,163 @@ FIELDS = [
 ]
 
 
+# what the buttons say (short); the longer words above are their tooltips
+SHORT = {
+    "caption_pos": {"upper": "High", "split": "On the split", "center": "Middle", "lower": "Low"},
+    "layout": {"split_top": "Face on top", "split_bottom": "Game on top", "face_bubble": "Face bubble"},
+    "ratio": {"0.25": "Tiny", "0.33": "Small", "0.4": "2/5", "0.5": "Half", "0.6": "Big"},
+    "game_mode": {"crop": "Zoom to fill", "fit_blur": "Whole picture"},
+    "zoom": {"": "Still", "punch": "Punch-ins", "push": "Slow push-in"},
+    "progress": {"off": "Off", "on": "On"},
+    "hook": {"off": "Off", "title": "On"},
+    "hook_style": {"box": "White box", "bold": "Big outline", "red": "Red box"},
+    "cut_pauses": {"clip": "Keep", "1.0": "Cut long ones", "0.7": "Cut most"},
+    "sounds": {"off": "Off", "on": "On"},
+    "people": {"off": "Same colour", "on": "Own colours"},
+    "speed": {"1.0": "1×", "1.1": "1.1×", "1.2": "1.2×", "1.25": "1.25×"},
+    "chat": {"off": "Off", "on": "On"},
+}
+GROUPS = [
+    ("Captions", ["style_id", "caption_pos", "sounds", "people", "chat"]),
+    ("Layout", ["layout", "ratio", "game_mode"]),
+    ("Extras", ["hook", "hook_style", "progress", "zoom"]),
+    ("Timing", ["cut_pauses", "speed"]),
+]
+LABEL = {"chat": "TTS chat window", "hook": "Title at the start", "hook_style": "Title look",
+         "people": "People talking", "style_id": "Caption style"}
+
+
 class LookTab:
     def __init__(self, parent, app):
         self.app = app
         self.frame = ttk.Frame(parent, padding=10)
         f = self.frame
-        ttk.Label(f, text="Not A/B testing? Set your look here.", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, style="Muted.TLabel", text="Every new reel gets this look. Accounts with their own preset "
-                                                "(Upload) use theirs instead.").pack(anchor="w", pady=(2, 10))
+        head = ttk.Frame(f)
+        head.pack(fill="x")
+        ttk.Label(head, text="Your look", style="Title.TLabel").pack(side="left")
+        ttk.Label(head, style="Muted.TLabel", text="   Every new reel gets the ★ look. Accounts with their own "
+                                                   "look (Upload) use theirs instead.").pack(side="left")
         body = ttk.Frame(f)
-        body.pack(fill="both", expand=True)
-        prev = ttk.LabelFrame(body, text=" On a clip ", padding=8)
-        prev.pack(side="right", fill="y", padx=(12, 0))
-        dia = ttk.LabelFrame(body, text=" Layout (changes as you pick) ", padding=8)
-        dia.pack(side="right", fill="y", padx=(12, 0))
-        self.diagram = tk.Canvas(dia, width=PW, height=PH, highlightthickness=0, bg="#15161a")
+        body.pack(fill="both", expand=True, pady=(8, 0))
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
+
+        # ---- left: the look manager
+        man = ttk.LabelFrame(body, text=" Looks ", padding=8)
+        man.grid(row=0, column=0, sticky="ns")
+        self.looks = ttk.Treeview(man, show="tree", selectmode="browse", height=16)
+        self.looks.column("#0", width=210)
+        self.looks.pack(fill="both", expand=True)
+        self.looks.bind("<<TreeviewSelect>>", lambda e: self._look_picked())
+        for text, cmd, style in (("★ Make it the default", self.make_default, "Accent.TButton"),
+                                 ("Save changes", self.save, None),
+                                 ("Save as a new look…", self.save_new, None),
+                                 ("Rename…", self.rename, None),
+                                 ("Remove…", self.remove, None)):
+            ttk.Button(man, text=text, command=cmd, **({"style": style} if style else {})).pack(fill="x",
+                                                                                              pady=(6, 0))
+        self.saved = ttk.Label(man, style="Muted.TLabel", wraplength=210, justify="left")
+        self.saved.pack(anchor="w", pady=(8, 0))
+        ttk.Separator(man).pack(fill="x", pady=10)
+        ttk.Button(man, text="⚖ Compare on a clip…", command=lambda: app.compare_window()).pack(fill="x")
+        ttk.Label(man, style="Muted.TLabel", wraplength=210, justify="left",
+                  text="See every look, caption style or speed on one of your clips, side by side.").pack(
+            anchor="w", pady=(4, 0))
+
+        # ---- middle: the options, as buttons (scrolls if the window is short)
+        mid = ttk.Frame(body)
+        mid.grid(row=0, column=1, sticky="nsew", padx=12)
+        cv = tk.Canvas(mid, highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(mid, orient="vertical", command=cv.yview)
+        form = ttk.Frame(cv)
+        form.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        wid = cv.create_window((0, 0), window=form, anchor="nw")
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(wid, width=e.width), add="+")
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        cv.bind("<Enter>", lambda e: cv.bind_all("<MouseWheel>", lambda ev: cv.yview_scroll(
+            -1 if ev.delta > 0 else 1, "units")))
+        cv.bind("<Leave>", lambda e: cv.unbind_all("<MouseWheel>"))
+        self._opt_canvas = cv
+        theme.style_text(cv)
+        self.vars, self.maps, self.rows = {}, {}, {}
+        self._fill_styles()
+        for name, keys in GROUPS:
+            g = ttk.LabelFrame(form, text=f" {name} ", padding=(10, 4, 10, 8))
+            g.pack(fill="x", pady=(0, 8))
+            for key in keys:
+                lbl, mp = next((l, m) for k, l, m in FIELDS if k == key)
+                mp = self.maps.get(key) or mp
+                self.maps[key] = mp
+                v = self.vars[key] = tk.StringVar()
+                row = ttk.Frame(g)
+                row.pack(fill="x", pady=3)
+                ttk.Label(row, text=LABEL.get(key, lbl), width=17).pack(side="left", anchor="n", pady=3)
+                opts = ttk.Frame(row)
+                opts.pack(side="left", fill="x", expand=True)
+                self.rows[key] = opts
+                self._buttons(key)
+                if key == "speed":
+                    lk = ttk.Label(row, text="compare", style="Link.TLabel", cursor="hand2")
+                    lk.pack(side="left", padx=(8, 0))
+                    lk.bind("<Button-1>", lambda e: app.compare_window("speeds"))
+                if key == "style_id":
+                    lk = ttk.Label(row, text="compare", style="Link.TLabel", cursor="hand2")
+                    lk.pack(side="left", padx=(8, 0), anchor="n")
+                    lk.bind("<Button-1>", lambda e: app.compare_window("styles"))
+
+        # ---- right: what it looks like
+        right = ttk.LabelFrame(body, text=" What it looks like ", padding=8)
+        right.grid(row=0, column=2, sticky="ns")
+        sw = ttk.Frame(right)
+        sw.pack(fill="x", pady=(0, 6))
+        self.view = tk.StringVar(value="draw")
+        ttk.Radiobutton(sw, text="Drawing", value="draw", variable=self.view, style="Toolbutton",
+                        command=self._switch_view).pack(side="left")
+        ttk.Radiobutton(sw, text="On a clip", value="clip", variable=self.view, style="Toolbutton",
+                        command=self._switch_view).pack(side="left", padx=4)
+        stack = ttk.Frame(right, width=PW, height=PH)
+        stack.pack()
+        stack.pack_propagate(False)
+        self.diagram = tk.Canvas(stack, width=PW, height=PH, highlightthickness=0, bg="#15161a")
+        self.canvas = tk.Canvas(stack, width=PW, height=PH, highlightthickness=0, bg="#15161a")
         self.diagram.pack()
-        ttk.Label(dia, style="Muted.TLabel", wraplength=PW, justify="center",
-                  text="A plain drawing - no video needed.").pack(pady=(6, 0))
-        form = ttk.Frame(body)
-        form.pack(side="left", fill="both", expand=True, anchor="n")
-
-        ttk.Label(form, text="Start from").grid(row=0, column=0, sticky="w", pady=4)
-        self.start = tk.StringVar()
-        self.start_cb = ttk.Combobox(form, textvariable=self.start, state="readonly", width=40)
-        self.start_cb.grid(row=0, column=1, sticky="w", padx=8)
-        self.start_cb.bind("<<ComboboxSelected>>", lambda e: self._start_from())
-        lk = ttk.Label(form, text="compare all", style="Link.TLabel", cursor="hand2")
-        lk.grid(row=0, column=2, sticky="w")
-        lk.bind("<Button-1>", lambda e: app.compare_looks())
-        ttk.Separator(form).grid(row=1, column=0, columnspan=3, sticky="ew", pady=8)
-        self.vars, self.maps, self.boxes = {}, {}, {}
-        for i, (key, label, mp) in enumerate(FIELDS):
-            ttk.Label(form, text=label).grid(row=2 + i, column=0, sticky="w", pady=3)
-            v = tk.StringVar()
-            cb = ttk.Combobox(form, textvariable=v, state="readonly", width=40)
-            cb.grid(row=2 + i, column=1, sticky="w", padx=8)
-            cb.bind("<<ComboboxSelected>>", lambda e: self._changed())
-            self.vars[key], self.maps[key], self.boxes[key] = v, mp, cb
-        lk = ttk.Label(form, text="compare styles", style="Link.TLabel", cursor="hand2")
-        lk.grid(row=2, column=2, sticky="w")
-        lk.bind("<Button-1>", lambda e: app.compare_looks(styles=True))
-        sp = [i for i, (k, _, _) in enumerate(FIELDS) if k == "speed"][0]
-        lk = ttk.Label(form, text="compare speeds", style="Link.TLabel", cursor="hand2")
-        lk.grid(row=2 + sp, column=2, sticky="w")
-        lk.bind("<Button-1>", lambda e: app.compare_looks(styles="speeds"))
-        r = 2 + len(FIELDS)
-        tip(self.boxes["sounds"], "A best guess from the sound: clear for laughing, screaming, explosions and music, "
-                                  "less sure about groans vs sighs. Wordless voice shows as (indistinct). Fix one by "
-                                  "double-clicking it on the editor's timeline.")
-        bb = ttk.Frame(form)
-        bb.grid(row=r + 1, column=0, columnspan=3, sticky="w", pady=(14, 0))
-        ttk.Button(bb, text="Save as my look", style="Accent.TButton", command=self.save).pack(side="left")
-        self.saved = ttk.Label(bb, style="Muted.TLabel")
-        self.saved.pack(side="left", padx=10)
-
-        self.canvas = tk.Canvas(prev, width=PW, height=PH, highlightthickness=0)
-        self.canvas.pack()
-        self.prev_note = ttk.Label(prev, style="Muted.TLabel", wraplength=PW, justify="center")
-        self.prev_note.pack(pady=(6, 4))
-        ttk.Button(prev, text="▶ Show me", command=self.preview).pack(fill="x")
+        self.prev_note = ttk.Label(right, style="Muted.TLabel", wraplength=PW, justify="center")
+        self.prev_note.pack(pady=(6, 0))
         self._tok = 0
         self._sample = None
+        self._img = None
         self.refresh()
+
+    def _buttons(self, key):
+        opts = self.rows[key]
+        for c in opts.winfo_children():
+            c.destroy()
+        mp = self.maps[key]
+        short = SHORT.get(key, {})
+        per = 4 if key == "style_id" else 9
+        for i, (val, words) in enumerate(mp.items()):
+            b = ttk.Radiobutton(opts, text=short.get(val, words), value=words, variable=self.vars[key],
+                                style="Toolbutton", command=self._changed)
+            b.grid(row=i // per, column=i % per, sticky="ew", padx=(0, 4), pady=2)
+            if short.get(val) and short[val] != words:
+                tip(b, words)
+            elif key == "style_id":
+                from ..captions import STYLE_NOTES
+                note = STYLE_NOTES.get(val)
+                if note:
+                    tip(b, note)
+
+    def _switch_view(self):
+        if self.view.get() == "clip":
+            self.diagram.pack_forget()
+            self.canvas.pack()
+            self.preview()
+        else:
+            self.canvas.pack_forget()
+            self.diagram.pack()
+            self.prev_note.configure(text="A plain drawing - it changes as you pick.")
 
     # ------------------------------------------------------------------ values
     def _fill_styles(self):
@@ -110,17 +204,38 @@ class LookTab:
 
     def refresh(self):
         self._fill_styles()
-        items = presets.load()
-        self.start_cb.configure(values=[presets.label(p) for p in items])
-        for key, _, _ in FIELDS:
-            self.boxes[key].configure(values=list(self.maps[key].values()))
-        cur = presets.get(self.app.settings.get("default_preset") or "", items) or (items[0] if items else None)
-        if cur:
-            self.start.set(presets.label(cur))
-            self._load(cur.get("settings") or {})
-        self.diagram.after(50, self.draw)
+        if "style_id" in self.rows:
+            self._buttons("style_id")
+        self._fill_looks()
         theme.style_text(self.canvas)
-        self.prev_note.configure(text="Press Show me to see it on your newest clip.")
+        self.diagram.after(50, self.draw)
+        if self.view.get() == "draw":
+            self.prev_note.configure(text="A plain drawing - it changes as you pick.")
+
+    def _fill_looks(self, select=None):
+        items = presets.load()
+        default = self.app.settings.get("default_preset") or ""
+        self.looks.delete(*self.looks.get_children())
+        for p in items:
+            self.looks.insert("", "end", iid=p["letter"], text=("★ " if p["letter"] == default else "    ") +
+                              presets.label(p))
+        want = select or default or (items[0]["letter"] if items else None)
+        if want and self.looks.exists(want):
+            self.looks.selection_set(want)
+            self.looks.see(want)
+
+    def current(self):
+        sel = self.looks.selection()
+        return presets.get(sel[0]) if sel else None
+
+    def _look_picked(self):
+        p = self.current()
+        if p:
+            self._load(p.get("settings") or {})
+            self.saved.configure(text=(p.get("why") or "")[:160])
+            self.draw()
+            if self.view.get() == "clip":
+                self.preview()
 
     def _load(self, s):
         s = dict(sticky.DEFAULT, **s)
@@ -163,15 +278,13 @@ class LookTab:
             s[key] = k
         return s
 
-    def _start_from(self):
-        p = next((x for x in presets.load() if presets.label(x) == self.start.get()), None)
-        if p:
-            self._load(p.get("settings") or {})
-            self._changed()
-
     def _changed(self):
-        self.saved.configure(text="not saved yet")
+        self.saved.configure(text="Changes not saved yet.")
         self.draw()
+        if self.view.get() == "clip":
+            if getattr(self, "_prev_after", None):
+                self.frame.after_cancel(self._prev_after)
+            self._prev_after = self.frame.after(500, self.preview)
 
     # ------------------------------------------------------------------ plain diagram (no video)
     def draw(self):
@@ -265,24 +378,93 @@ class LookTab:
                           font=("Segoe UI", 7))
 
     def save(self):
+        """Save the options to the look picked on the left."""
+        p = self.current()
+        if not p:
+            return self.save_new()
         items = presets.load()
-        mine = next((p for p in items if p["name"] == MY_LOOK), None)
-        if not mine:
-            try:
-                mine = presets.new(items, MY_LOOK)
-            except RuntimeError as e:
-                self.saved.configure(text=str(e))
-                return
-            items = presets.load()
-            mine = next(p for p in items if p["name"] == MY_LOOK)
-        mine["settings"] = self.values()
-        mine["why"] = "Your own look, set on the Look tab."
-        presets.save([p for p in items if p["letter"] != mine["letter"]] + [mine])
-        self.app.settings.set("default_preset", mine["letter"])
-        self.app.accounts_tab.refresh()
-        self.start_cb.configure(values=[presets.label(p) for p in presets.load()])
-        self.start.set(presets.label(mine))
-        self.saved.configure(text=f"Saved as {mine['letter']} · {MY_LOOK} - new reels use it")
+        for x in items:
+            if x["letter"] == p["letter"]:
+                x["settings"] = dict(x.get("settings") or {}, **self.values())
+                x["edited"] = True
+        presets.save(items)
+        self._after_change(p["letter"], f"Saved {presets.label(p)}.")
+
+    def save_new(self):
+        from .dialogs import ask_text
+        name = ask_text(self.app.root, "New look", "Call it:", MY_LOOK)
+        if not name or not name.strip():
+            return
+        items = presets.load()
+        try:
+            p = presets.new(items, name.strip()[:40], settings=self.values())
+        except RuntimeError as e:
+            self.saved.configure(text=str(e) + " Remove one first.")
+            return
+        items = presets.load()
+        for x in items:
+            if x["letter"] == p["letter"]:
+                x["why"] = "Your own look, made on the Look tab."
+                x["edited"] = True
+        presets.save(items)
+        self._after_change(p["letter"], f"Saved as {p['letter']} · {p['name']}. Press ★ to make new reels use "
+                                        "it.")
+
+    def make_default(self):
+        p = self.current()
+        if not p:
+            return
+        if self.saved.cget("text") == "Changes not saved yet." and messagebox.askyesno(
+                "Reel Studio", "Save your changes to this look first?"):
+            self.save()
+        self.app.settings.set("default_preset", p["letter"])
+        self._after_change(p["letter"], f"★ New reels now use {presets.label(p)}.")
+
+    def rename(self):
+        from .dialogs import ask_text
+        p = self.current()
+        if not p:
+            return
+        name = ask_text(self.app.root, "Rename look", "New name:", p["name"])
+        if not name or not name.strip():
+            return
+        items = presets.load()
+        for x in items:
+            if x["letter"] == p["letter"]:
+                x["name"] = name.strip()[:40]
+                x["edited"] = True
+        presets.save(items)
+        self._after_change(p["letter"], "Renamed.")
+
+    def remove(self):
+        p = self.current()
+        if not p:
+            return
+        users = [a["label"] for a in self.app.accounts if a.get("preset") == p["letter"]]
+        if not messagebox.askyesno("Reel Studio", f"Remove the look {presets.label(p)}?" +
+                                   (f"\n\nThese accounts use it and will go back to the default look: "
+                                    f"{', '.join(users)}" if users else "")):
+            return
+        items = [x for x in presets.load() if x["letter"] != p["letter"]]
+        presets.save(items)
+        for a in self.app.accounts:
+            if a.get("preset") == p["letter"]:
+                a["preset"] = None
+        if users:
+            from ..upload import browser as ub
+            ub.save_accounts(self.app.accounts)
+        if self.app.settings.get("default_preset") == p["letter"]:
+            self.app.settings.set("default_preset", items[0]["letter"] if items else "")
+        self._after_change(None, f"Removed {p['name']}.")
+
+    def _after_change(self, letter, note):
+        self._fill_looks(select=letter)
+        self.saved.configure(text=note)
+        try:
+            self.app.accounts_tab.refresh()
+            self.app.accounts_changed()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ preview
     def _base(self):
@@ -364,4 +546,4 @@ class LookTab:
         self._img = ImageTk.PhotoImage(img)
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self._img, anchor="nw")
-        self.prev_note.configure(text=f"On {what}. Change anything and press Show me again.")
+        self.prev_note.configure(text=f"On {what}. It updates as you change things.")

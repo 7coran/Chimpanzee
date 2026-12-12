@@ -10,7 +10,6 @@ from .. import importer, stream_clips as sc
 from ..upload import browser as ub
 from ..util import log
 from .dialogs import _center
-from .player import Player
 
 
 class StreamWatcher:
@@ -239,16 +238,14 @@ class StreamReview:
                         ).pack(side="left")
         ttk.Radiobutton(sw, text="The original clip", value="orig", variable=self.view, command=self._reload
                         ).pack(side="left", padx=(10, 0))
+        from .player_panel import PlayerPanel
         self.BOX = int(420 * k)
-        self.screen = tk.Canvas(right, width=self.BOX, height=self.BOX, bg="black", highlightthickness=0)
-        self.screen.pack(anchor="w", pady=6)
-        self.player = Player(self.screen, (self.BOX, self.BOX), on_time=self._time, on_end=self._ended)
-        tr = ttk.Frame(right)
-        tr.pack(fill="x")
-        self.play_btn = ttk.Button(tr, text="▶ Play", width=9, command=self.toggle_play)
-        self.play_btn.pack(side="left")
-        self.time_lbl = ttk.Label(tr, style="Muted.TLabel", text="")
-        self.time_lbl.pack(side="left", padx=8)
+        self.panel = PlayerPanel(right, app, box=self.BOX, title=False)
+        self.panel.stage.configure(height=self.BOX)
+        self.panel.frame.pack(fill="x", pady=6)
+        self.player = self.panel.player
+        self.time_lbl = ttk.Label(right, style="Muted.TLabel", text="")
+        self.time_lbl.pack(anchor="w")
         kb = ttk.Frame(right)
         kb.pack(fill="x", pady=(8, 0))
         ttk.Button(kb, text="✓ Keep  (K)", style="Accent.TButton", command=lambda: self.decide(True)
@@ -383,7 +380,7 @@ class StreamReview:
         self.tree.selection_set(kids[j])
         self.tree.see(kids[j])
         if autoplay:
-            self.win.after(150, lambda: self.player.video and self.player.play(0))
+            self.win.after(150, self.panel.play)
 
     def _all(self, on):
         self.ticked = set(self.sess["pids"]) if on else set()
@@ -425,42 +422,16 @@ class StreamReview:
             return
         if self.loaded == (p["id"], path):
             return
-        self.player.stop()
-        if reel:
-            w, h = int(self.BOX * 9 / 16), self.BOX
-        else:
-            info = p.get("info") or {}
-            ar = (info.get("width") or 16) / max(1, info.get("height") or 9)
-            w, h = (self.BOX, int(self.BOX / ar)) if ar >= 1 else (int(self.BOX * ar), self.BOX)
-        self.player.size = (w, h)
-        self.screen.configure(width=w, height=h)
-        try:
-            self.player.load(path)
-            self.loaded = (p["id"], path)
-        except Exception as e:
-            self.time_lbl.configure(text=f"can't play it: {e}")
+        info = p.get("info") or {}
+        ar = 9 / 16 if reel else (info.get("width") or 16) / max(1, info.get("height") or 9)
+        if not self.panel.load(path, aspect=ar):
             return
-        self.screen.delete("all")
-        self.screen.create_text(w / 2, h / 2, text="▶  Space to play", fill="#cccccc", font=("Segoe UI", 12))
-        note = "" if reel or self.view.get() == "orig" else "  · reel not ready, showing the clip"
-        self.time_lbl.configure(text=f"0:00 / {int(self.player.duration)} s{note}")
-        self.play_btn.configure(text="▶ Play")
+        self.loaded = (p["id"], path)
+        self.time_lbl.configure(text="" if reel or self.view.get() == "orig" else
+                                "Reel not ready yet - showing the clip")
 
     def toggle_play(self):
-        if not self.player.video:
-            return
-        if self.player.playing:
-            self.player.pause()
-            self.play_btn.configure(text="▶ Play")
-        else:
-            self.player.play(self.player.now() if 0 < self.player.now() < self.player.duration - 0.3 else 0)
-            self.play_btn.configure(text="⏸ Pause")
-
-    def _time(self, t):
-        self.time_lbl.configure(text=f"{int(t // 60)}:{int(t % 60):02d} / {int(self.player.duration)} s")
-
-    def _ended(self):
-        self.play_btn.configure(text="▶ Play")
+        self.panel.toggle()
 
     def play(self, reel=True):
         self.view.set("reel" if reel else "orig")
@@ -470,7 +441,7 @@ class StreamReview:
     def edit(self):
         pid = self._sel()
         if pid in self.app.projects:
-            self.player.stop()
+            self.panel.stop()
             self.app.edit.load(pid)
             self.app.show_tab("edit")
 
@@ -565,7 +536,7 @@ class StreamReview:
                                                   "The downloaded files stay in the Imported clips folder.",
                                    parent=self.win):
             return
-        self.player.stop()
+        self.panel.stop()
         self.loaded = None
         self.app.remove_clips(gone)
         self.sess["pids"] = [p for p in self.sess["pids"] if p not in gone]
@@ -577,7 +548,7 @@ class StreamReview:
     def close(self):
         self._store()
         try:
-            self.player.close()
+            self.panel.close()
         except Exception:
             pass
         self.win.destroy()

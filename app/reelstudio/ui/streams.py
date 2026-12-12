@@ -31,32 +31,39 @@ class StreamsPanel:
         top.pack(fill="x")
         self.title = ttk.Label(top, text="Past streams", style="Head.TLabel")
         self.title.pack(side="left")
-        ttk.Label(top, style="Muted.TLabel",
-                  text="  ★ finds the best moments from the sound and chat (no video download) and makes reels"
-                  ).pack(side="left")
+        ttk.Label(f, style="Muted.TLabel", wraplength=int(470 * k), justify="left",
+                  text="Pick one, then review it (its laughs, TTS and best moments) or let it find the best "
+                       "moments and make reels. Only the stream's sound is downloaded for that.").pack(
+            anchor="w", pady=(2, 0))
         ttk.Button(top, text="Refresh", command=self.load).pack(side="right")
-        cols = (("title", "Stream", 460), ("when", "When", 110), ("len", "Length", 80), ("state", "", 170))
+        cols = (("title", "Stream", 250), ("when", "When", 90), ("len", "Length", 60), ("state", "", 90))
         self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=6 if embedded else 12,
                                  selectmode="browse")
         for c, t, w in cols:
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=int(w * k), anchor="w")
+            self.tree.column(c, width=int(w * k), anchor="w", stretch=c == "title")
         self.tree.pack(fill="both", expand=True, pady=(4, 0))
-        self.tree.bind("<Double-1>", lambda e: self.find())
+        self.tree.bind("<Double-1>", lambda e: self.review("best"))   # (it asks before downloading anything)
+        a2 = ttk.Frame(f)
+        a2.pack(fill="x", pady=(8, 0))
         a = ttk.Frame(f)
-        a.pack(fill="x", pady=(8, 0))
+        a.pack(fill="x", pady=(6, 0))
         ttk.Button(a, text="★ Find the best moments", style="Accent.TButton", command=self.find).pack(side="left")
         ttk.Label(a, text="how many").pack(side="left", padx=(10, 4))
         self.count = tk.IntVar(value=int(app.settings.get("vodscout_top") or 5))
         ttk.Spinbox(a, from_=1, to=30, textvariable=self.count, width=3).pack(side="left")
         self.post = tk.BooleanVar(value=False)
         ttk.Checkbutton(a, text="and post them", variable=self.post).pack(side="left", padx=(12, 0))
-        ttk.Button(a, text="Watch on Twitch", command=self.watch).pack(side="right")
-        ttk.Button(a, text="Download whole stream", command=self.download).pack(side="right", padx=6)
-        tb = ttk.Button(a, text="😂 Laughs & TTS", command=lambda: self.review("tts"))
-        tb.pack(side="right", padx=(0, 6))
-        hb = ttk.Button(a, text="🎬 Review & highlights", command=lambda: self.review("best"))
-        hb.pack(side="right", padx=(0, 6))
+        hb = ttk.Button(a2, text="Review it", command=lambda: self.review("best"))
+        hb.pack(side="left")
+        tb = ttk.Button(a2, text="😂 Laughs & TTS", command=lambda: self.review("tts"))
+        tb.pack(side="left", padx=6)
+        mb = ttk.Menubutton(a2, text="More ▾")
+        m = tk.Menu(mb, tearoff=0)
+        m.add_command(label="Open it on Twitch", command=self.watch)
+        m.add_command(label="⬇ Download the whole stream (big)…", command=self.download)
+        mb["menu"] = m
+        mb.pack(side="left")
         from .tooltip import tip
         tip(hb, "See the stream's best moments over a graph of its laughter. Watch them one by one or all in a "
                 "row, remove the bad ones, then make separate reels or one widescreen video with subtitles.")
@@ -87,7 +94,7 @@ class StreamsPanel:
                 self.channel = ""
         if not self.channel:
             self.title.configure(text="Past streams")
-            self.msg.configure(text="Type the Twitch channel above to see its past streams.")
+            self.msg.configure(text="Type the Twitch channel on the Clips tab to see its past streams here.")
             return
         self.title.configure(text=f"Past streams on {self.channel}")
         self.msg.configure(text="Looking…")
@@ -127,9 +134,23 @@ class StreamsPanel:
             messagebox.showinfo("Reel Studio", "Pick a stream first.", parent=self.win)
         return v
 
+    def confirm_listen(self, v, what):
+        """Listening to a stream downloads its whole sound the first time: say so and ask."""
+        if importer.vod_scanned(v):
+            return True
+        hrs = (v.get("duration") or 0) / 3600
+        return messagebox.askyesno(
+            "Reel Studio", f"{what} needs to listen to the whole stream first.\n\n"
+                           f"\"{v['title'][:60]}\" is {_hm(v.get('duration') or 0)} long, so that's about "
+                           f"{max(10, int(hrs * 75))} MB of sound to download and a few minutes of listening "
+                           "(the video isn't downloaded). It only happens once per stream.\n\nGo ahead?",
+            parent=self.win)
+
     def find(self):
         v = self._sel()
         if not v:
+            return
+        if not self.confirm_listen(v, "Finding the best moments"):
             return
         try:
             n = max(1, min(20, int(self.count.get())))
@@ -206,6 +227,8 @@ class StreamsPanel:
             n = max(3, min(30, int(self.count.get())))
         except Exception:
             n = 10
+        if not self.confirm_listen(v, "Reviewing it"):
+            return
         from .vod_review import VodReview
         VodReview(self.app, v, tab=tab, count=max(n, 10 if tab != "tts" else 5))
 

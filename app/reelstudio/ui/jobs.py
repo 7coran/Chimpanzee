@@ -17,10 +17,14 @@ class Job:
         self.on_done, self.on_error = on_done, on_error
         self.progress, self.message, self.status = 0.0, "Waiting…", "queued"
         self.cancel = CancelToken()
+        self.started = None      # when it began running (for "x s so far, about y left")
         self.result = None
         self.error = ""
 
     def update(self, frac=None, msg=None):
+        if self.started is None:
+            import time
+            self.started = time.time()
         if frac is not None:
             self.progress = max(0.0, min(1.0, float(frac)))
         if msg:

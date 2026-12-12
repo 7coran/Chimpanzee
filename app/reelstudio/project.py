@@ -254,7 +254,7 @@ def auto_layout(proj):
     elif not main:
         lay["type"] = "gameplay_only"
         proj["caption_pos"] = "lower"
-    elif a.get("cam_rect") or any(r.get("pickable") for r in a.get("regions") or []):
+    elif a.get("cam_rect") or any(r.get("pickable") and not r.get("static") for r in a.get("regions") or []):
         lay["type"] = "split_top"
         proj["caption_pos"] = "split"
     elif main["box"][3] > sh * 0.16:
@@ -265,7 +265,7 @@ def auto_layout(proj):
         lay["type"] = "split_top"
         proj["caption_pos"] = "split"
     # several panels next to the webcam: show the best one in the bottom pane
-    picks = [i for i, r in enumerate(a.get("regions") or []) if r.get("pickable")]
+    picks = [i for i, r in enumerate(a.get("regions") or []) if r.get("pickable") and not r.get("static")]
     lay["game_region"] = picks[0] if (picks and lay["type"] != "gameplay_only" and sw / sh >= 0.8) else None
     return proj
 

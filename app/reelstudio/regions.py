@@ -161,11 +161,24 @@ def find_regions(colors, grays, sw, sh, faces=None):
         a = r["rect"][2] / max(1, r["rect"][3])
         return a > 3.2 or a < 0.3      # thin strips (chat boxes, banners) are rarely what you want
 
-    out.sort(key=lambda r: (odd_shape(r), rank[r["kind"]], -r["motion"], -(r["rect"][2] * r["rect"][3])))
+    # a panel that barely changes while the rest of the picture moves (a browser left open on one page) is
+    # not what people are watching: it goes after the moving ones and isn't picked by itself
+    whole = float(np.mean(var))
+    moving = [r for r in out if r["kind"] != "cam" and r["motion"] >= max(6.0, 0.6 * whole)]
+    for r in out:
+        r["static"] = bool(moving) and r["kind"] != "cam" and r not in moving
+    if moving:
+        out.sort(key=lambda r: (odd_shape(r), r["static"], rank[r["kind"]], -r["motion"],
+                                -(r["rect"][2] * r["rect"][3])))
+    else:
+        # nothing really moves (a still scene with a page or picture on it): the biggest panel - the whole
+        # scene - shows more than any one window inside it
+        out.sort(key=lambda r: (odd_shape(r), r["kind"] == "cam", -(r["rect"][2] * r["rect"][3])))
     for i, r in enumerate(out):
         x, y, rw, rh = r["rect"]
         where = ("top" if y + rh / 2 < sh * 0.4 else "bottom" if y + rh / 2 > sh * 0.6 else "middle") + "-" + \
                 ("left" if x + rw / 2 < sw * 0.4 else "right" if x + rw / 2 > sw * 0.6 else "centre")
-        r["label"] = f"{i + 1}. {KINDS[r['kind']]} ({where.replace('middle-centre', 'centre')})"
+        r["label"] = f"{i + 1}. {KINDS[r['kind']]} ({where.replace('middle-centre', 'centre')})" + \
+            (" - not moving" if r.get("static") else "")
         r["pickable"] = r["kind"] != "cam" and not odd_shape(r) and rw * rh >= sw * sh * 0.12
     return out

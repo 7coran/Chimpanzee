@@ -133,6 +133,7 @@ def _apply_classic(root, style, p, dark):
                     focusthickness=1, anchor="center")
     style.map("TButton", relief=[("pressed", "sunken")], background=[("active", p["bg"]), ("disabled", p["bg"])],
               foreground=[("disabled", p["dark"] if not dark else "#7a7a7a")])
+    _toolbutton(style, dict(p, border=p.get("border", p["dark"]), field=p.get("field", p["bg"])))
     style.configure("TEntry", fieldbackground=p["field"], foreground=p["fg"], relief="sunken", borderwidth=2,
                     padding=2)
     style.map("TEntry", fieldbackground=[("readonly", p["bg"]), ("disabled", p["bg"])])
@@ -192,6 +193,15 @@ def _apply_classic(root, style, p, dark):
     return p
 
 
+def _toolbutton(style, p):
+    """Option buttons (the picked one filled in) and a thicker progress bar."""
+    style.configure("Toolbutton", padding=(10, 4), background=p["field"], foreground=p["fg"], relief="flat",
+                    borderwidth=1, anchor="center")
+    style.map("Toolbutton", background=[("selected", p["select"]), ("active", p["border"])],
+              foreground=[("selected", p["selectfg"])], relief=[("selected", "flat")])
+    style.configure("Horizontal.TProgressbar", thickness=12)
+
+
 def _configure_clam(style, p):
     style.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"],
                     bordercolor=p["border"], lightcolor=p["bg"], darkcolor=p["bg"], troughcolor=p["trough"],
@@ -199,6 +209,7 @@ def _configure_clam(style, p):
     style.configure("TButton", padding=(10, 4), background=p["field"])
     style.map("TButton", background=[("active", p["select"]), ("disabled", p["bg"])],
               foreground=[("active", p["selectfg"]), ("disabled", p["muted"])])
+    _toolbutton(style, p)
     style.configure("TEntry", fieldbackground=p["field"], foreground=p["fg"])
     style.configure("TCombobox", fieldbackground=p["field"], foreground=p["fg"], arrowcolor=p["fg"],
                     background=p["field"])
