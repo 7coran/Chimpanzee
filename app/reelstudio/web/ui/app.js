@@ -2792,6 +2792,8 @@ PAGES["settings.general"] = (el) => {
       h("div", { class: "card" }, h("h3", {}, "Chimpanzee"),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Version"), ST.version, h("a", { onclick: () => act("app.github"), style: { marginLeft: "auto" } }, "GitHub")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("update_check", "Tell me when there's an update")),
+        h("div", { class: "row" }, h("label", { class: "lbl" }, "Guide"), h("a", { onclick: () => startTour() }, "Take the tour"),
+          h("span", { class: "muted" }, "·"), h("a", { onclick: () => firstStart({ again: true }) }, "First-start steps")),
         h("div", { class: "row", style: { marginTop: "12px" } },
           h("button", { class: "btn", onclick: () => go("settings", "upkeep") }, "Backup (import / export)…"),
           h("button", { class: "btn", onclick: () => go("settings", "upkeep") }, "Folders & tools…"))));
@@ -3410,6 +3412,194 @@ function drawGhDot(r) {
   gh.title = !r ? "Chimpanzee on GitHub" : r.version ? `Chimpanzee ${r.version} is out (you have ${r.current})` : `Up to date (${r.current}) - Chimpanzee on GitHub`;
 }
 
+// ------------------------------------------------------------------------------------------- first start + tour
+// The first start (welcome, Twitch channel, tools) and a short tour with pictures. The engine keeps
+// settings.onboarding; anyone below the current steps (new or old users) gets them once (web/onboard_web.py).
+const TOUR = [
+  { img: "home", title: "Get the best clips", text: "Type a channel or paste a link, then Get the best 10 - captions and reels are made by themselves.", go: ["clips", "home"], spot: ".getcard .getrow" },
+  { img: "review", title: "Keep or skip", text: "After a stream, watch each clip viewers made: keep it or skip it, and swap the face and game boxes if they're the wrong way round.", go: ["clips", "review"], spot: ".rinfo" },
+  { img: "editor", title: "Boxes and live preview", text: "Drag the yellow, blue and green boxes onto the face, game and chat. The reel preview beside it follows along.", go: ["clips", "edit"], spot: ".esrc .srcbox" },
+  { img: "look", title: "Pick your style", text: "A look is a caption style, a layout and a few extras. Make your own, or start from one of ours.", go: ["clips", "look"], spot: ".look .card.opts" },
+  { img: "upload", title: "Accounts post by themselves", text: "Add YouTube, TikTok, Instagram or Facebook once. New reels go up on their own, each account in its own look.", go: ["clips", "upload"], spot: ".upload > .card" },
+  { img: "tts", title: "Voices for your viewers", text: "Connect to your channel and chat is read aloud. Viewers pick their own voice by typing !voice 3.", go: ["tts"], spot: ".ttop" },
+  { img: "keys", title: "Keys and help", text: "Press ? in the Editor for every key and mouse move. You can replay this tour from Settings → General.", go: ["clips", "edit"], spot: ".keysbtn" },
+];
+const guideImg = (name) => "/ui/guide/" + name + ".webp";
+
+/** the shell both use: a card in the middle with progress dots; keys are the caller's */
+function onbShell(cls) {
+  const back = h("div", { class: "onb-back" });
+  const box = h("div", { class: "onb card " + cls, role: "dialog", "aria-modal": "true" });
+  back.append(box); document.body.append(back);
+  return { back, box, close: () => back.remove() };
+}
+const onbDots = (n, at, jump) => h("div", { class: "onb-dots" }, Array.from({ length: n }, (_, i) =>
+  h("button", { class: "onb-dot" + (i === at ? " on" : i < at ? " done" : ""), title: `${i + 1} of ${n}`, "aria-label": `Step ${i + 1} of ${n}`, onclick: jump ? () => jump(i) : null })));
+
+let onbOpen = false;
+async function firstStart(opts = {}) {
+  if (onbOpen) return;
+  const I = await act("onboard.state").catch(() => null);
+  if (!I || (!I.need && !opts.again)) return;
+  onbOpen = true;
+  const old = !!(I.channel || (S.snap && S.snap.projects.length));
+  const sh = onbShell("onb-setup");
+  let step = 0, T = I, busyMsg = "";
+  const chan = h("input", { type: "text", class: "onb-input", value: I.channel || "", placeholder: "e.g. shroud", spellcheck: "false", autocomplete: "off" });
+  chan.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); next(); } });
+  const err = h("div", { class: "onb-err" });
+  const unsnap = onSnap(() => step === 2 && drawTools());
+  const toolsBox = h("div", { class: "onb-tools" });
+  function drawTools() {
+    const jobs = (S.snap && S.snap.jobs) || [];
+    fill(toolsBox, T.tools.map((t) => {
+      const j = jobs.find((x) => x.title === t.job);
+      if (t.busy && !j) { t.busy = false; refresh(); }                       // finished (or stopped): ask again
+      const st = t.ready ? h("span", { class: "onb-ok" }, "✓ Ready")
+        : j ? h("span", { class: "onb-prog" }, h("span", { class: "bar" + (j.progress > 0.001 ? "" : " spin") }, h("div", { style: { width: Math.round(j.progress * 100) + "%" } })),
+          h("span", { class: "muted small" }, j.progress > 0.001 ? Math.round(j.progress * 100) + "%" : j.status === "running" ? "working…" : "waiting"))
+        : h("span", { class: "muted small" }, t.size);
+      return h("div", { class: "onb-tool" + (t.ready ? " ready" : "") }, h("div", {}, h("b", {}, t.name), h("div", { class: "muted small" }, t.what)), st);
+    }));
+  }
+  async function refresh() { const r = await act("onboard.state").catch(() => null); if (r) { T = r; if (step === 2) draw(); } }
+  const needs = () => T.tools.filter((t) => !t.ready);
+  function draw() {
+    const body = [];
+    if (step === 0) body.push(h("img", { class: "onb-logo", src: "/ui/logo.png", alt: "" }),
+      h("h2", {}, old ? "Welcome back to Chimpanzee" : "Welcome to Chimpanzee"),
+      h("p", { class: "onb-lead" }, "It reads your Twitch chat aloud, and turns clips into captioned vertical reels that post themselves."),
+      old ? h("p", { class: "muted small" }, "Getting started is quicker now: two checks and a short tour. Your clips, looks, voices and accounts stay as they are.") : h("p", { class: "muted small" }, "Two quick steps and a short tour. Everything can be skipped."));
+    else if (step === 1) body.push(h("h2", {}, "Your Twitch channel"),
+      h("p", { class: "onb-lead" }, "Chat TTS reads its chat, and Clips gets clips from it."),
+      h("div", { class: "onb-field" }, h("span", { class: "onb-pre" }, "twitch.tv/"), chan), err,
+      h("p", { class: "muted small" }, "Optional - leave it empty and add it later on Chat TTS or Clips → Home."));
+    else {
+      const left = needs();
+      body.push(h("h2", {}, "Tools"),
+        h("p", { class: "onb-lead" }, left.length ? "Making reels needs these. They download once." : "Everything's already here."), toolsBox,
+        left.length && left.every((t) => t.busy) ? h("p", { class: "muted small" }, "They keep downloading in the background - carry on, the bar at the top shows how it's going.")
+          : left.length ? h("p", { class: "muted small" }, "Chat TTS works without them. You can get them later in Settings too.") : null,
+        busyMsg ? h("p", { class: "onb-err" }, busyMsg) : null);
+      drawTools();
+    }
+    const left = step === 2 ? needs() : [];
+    const get = left.some((t) => !t.busy);
+    fill(sh.box, onbDots(3, step, (i) => { step = i; draw(); }), h("div", { class: "onb-body" + (step === 0 ? " center" : "") }, body),
+      h("div", { class: "onb-foot" },
+        step === 0 ? h("button", { class: "ghost", onclick: skip, title: "Skip the setup and the tour (Esc)" }, "Skip setup")
+          : step === 1 ? h("button", { class: "ghost", onclick: () => { err.textContent = ""; step++; draw(); }, title: "Leave the channel for now" }, "Skip") : null,
+        h("span", { class: "grow" }),
+        step ? h("button", { class: "btn", onclick: () => { step--; draw(); } }, "Back") : null,
+        get ? h("button", { class: "btn primary", onclick: getTools }, "Get them") : null,
+        h("button", { class: get ? "btn" : "btn primary", onclick: next }, step === 0 ? "Let's go" : step === 2 ? (get ? "Later" : "Next") : "Next")));
+    const f = step === 1 ? chan : sh.box.querySelector(".onb-foot .primary");
+    if (f) f.focus();
+  }
+  async function getTools() {
+    const r = await act("onboard.tools").catch(() => null);
+    if (r) { T = r; busyMsg = ""; draw(); }
+  }
+  async function next() {
+    if (step === 1) {
+      err.textContent = "";
+      const v = chan.value.trim();
+      if (v) {                         // same rule as the engine's (onboard_web): a name, @name or a twitch.tv link
+        const m = v.match(/twitch\.tv\/([A-Za-z0-9_]+)/), name = (m ? m[1] : v.replace(/\/+$/, "").replace(/^[@#]/, "")).toLowerCase();
+        if (!/^[a-z0-9_]{3,25}$/.test(name)) { err.textContent = "That doesn't look like a Twitch channel name - check the spelling, or leave it empty."; chan.focus(); return; }
+        const r = await act("onboard.channel", { channel: name }).catch(() => null);
+        if (!r) { chan.focus(); return; }
+        T = r; chan.value = name;
+      }
+    }
+    if (step < 2) { step++; draw(); return; }
+    finish(true);
+  }
+  function skip() { finish(false); }
+  async function finish(tour) {
+    document.removeEventListener("keydown", keys, true); unsnap(); sh.close(); onbOpen = false;
+    await act("onboard.done").catch(() => null);
+    if (tour) { go("clips", "home"); setTimeout(() => startTour(), 250); }
+    else toast("The tour is in Settings → General whenever you want it.", 4500);
+  }
+  const keys = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); skip(); }
+    else if (e.target !== chan && e.key === "ArrowRight") { e.preventDefault(); next(); }
+    else if (e.target !== chan && e.key === "ArrowLeft" && step) { e.preventDefault(); step--; draw(); }
+  };
+  document.addEventListener("keydown", keys, true);
+  draw();
+}
+
+let tourOpen = false;
+function startTour(at = 0) {
+  if (tourOpen) return;
+  tourOpen = true;
+  const sh = onbShell("onb-tour");
+  let i = at, spot = null;
+  function draw() {
+    const c = TOUR[i], last = i === TOUR.length - 1;
+    fill(sh.box, h("div", { class: "onb-pic" }, h("img", { src: guideImg(c.img), alt: c.title, draggable: "false" })),
+      h("div", { class: "onb-body" }, h("h2", {}, c.title), h("p", { class: "onb-lead" }, c.text)),
+      onbDots(TOUR.length, i, (k) => { i = k; draw(); }),
+      h("div", { class: "onb-foot" },
+        h("button", { class: "ghost", onclick: close, title: "Close the tour (Esc)" }, "Skip tour"),
+        h("span", { class: "grow" }),
+        i ? h("button", { class: "btn", onclick: () => move(-1) }, "Back") : null,
+        h("button", { class: "btn", onclick: showMe, title: "Go there and point it out" }, "Show me"),
+        h("button", { class: "btn primary", onclick: () => (last ? close() : move(1)) }, last ? "Done" : "Next")));
+    sh.box.querySelector(".onb-foot .primary").focus();
+    const n = TOUR[i + 1]; if (n) new Image().src = guideImg(n.img);          // the next picture, ready before it's needed
+  }
+  function move(d) { const k = i + d; if (k < 0 || k >= TOUR.length) return; i = k; if (spot) unspot(); draw(); }
+  function close() { if (spot) unspot(); document.removeEventListener("keydown", keys, true); sh.close(); tourOpen = false; }
+  function unspot() { spot.stop(); spot = null; sh.back.classList.remove("hidden"); }
+  async function showMe() {
+    const c = TOUR[i];
+    go(...c.go);
+    sh.back.classList.add("hidden");
+    spot = spotlight(c, i, { back: () => { unspot(); draw(); }, next: () => (i === TOUR.length - 1 ? close() : move(1)), close });
+  }
+  const keys = (e) => {
+    if (spot && e.key !== "Escape") return;            // pointing at the page: its own keys work as normal
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); if (spot) { unspot(); draw(); } else close(); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); e.stopImmediatePropagation(); if (i === TOUR.length - 1) { if (!spot) close(); } else move(1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); e.stopImmediatePropagation(); move(-1); }
+  };
+  document.addEventListener("keydown", keys, true);
+  draw();
+}
+
+/** a ring round the real control (the page stays usable) and a small note beside it */
+function spotlight(c, i, on) {
+  const ring = h("div", { class: "tour-ring" });
+  const note = h("div", { class: "tour-note card" }, h("div", { class: "row tour-nhead" }, h("b", {}, c.title), h("span", { class: "grow" }), h("span", { class: "muted small" }, `${i + 1} / ${TOUR.length}`)),
+    h("div", { class: "small" }, c.text),
+    h("div", { class: "row" }, h("button", { class: "ghost small", onclick: () => on.close() }, "End tour"), h("span", { class: "grow" }),
+      h("button", { class: "btn small", onclick: () => on.back() }, "Back to the tour"),
+      h("button", { class: "btn small primary", onclick: () => on.next() }, i === TOUR.length - 1 ? "Done" : "Next")));
+  document.body.append(ring, note);
+  let raf = 0, t0 = performance.now(), el = null, scrolled = false;
+  const fallback = () => document.querySelector(`#subTabs [data-k="${c.go.join(".")}"]`) || [...document.querySelectorAll("#mainTabs .tab")].find((b) => b.classList.contains("on"));
+  function place() {
+    if (!el || !el.isConnected) { el = document.querySelector(c.spot); if (!el && performance.now() - t0 > 1500) el = fallback(); }
+    if (el && el.isConnected) {
+      if (!scrolled) { el.scrollIntoView({ block: "nearest" }); scrolled = true; }
+      const r = el.getBoundingClientRect(), p = 6, W = innerWidth, H = innerHeight;
+      const x = Math.max(4, r.left - p), y = Math.max(4, r.top - p), w = Math.min(W - 8, r.right + p) - x, hh = Math.min(H - 8, r.bottom + p) - y;
+      Object.assign(ring.style, { left: x + "px", top: y + "px", width: w + "px", height: hh + "px", opacity: 1 });
+      const nw = note.offsetWidth, nh = note.offsetHeight;
+      let ny = y + hh + 12 + nh < H ? y + hh + 12 : y - nh - 12 > 0 ? y - nh - 12 : H - nh - 16;
+      let nx = Math.min(Math.max(12, x), W - nw - 12);
+      if (ny < y + hh && ny + nh > y && nx < x + w && nx + nw > x) { nx = W - nw - 16; ny = H - nh - 40; }   // tall target: a corner
+      Object.assign(note.style, { left: nx + "px", top: ny + "px", opacity: 1 });
+    }
+    raf = requestAnimationFrame(place);
+  }
+  place();
+  return { stop: () => { cancelAnimationFrame(raf); ring.remove(); note.remove(); } };
+}
+
 // ------------------------------------------------------------------------------------------- start
 $("#ghLink").onclick = () => act("app.github");
 $("#updateNote").onclick = async () => {
@@ -3428,3 +3618,4 @@ document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,t
 drawTabs();
 render();
 poll();
+setTimeout(() => firstStart(), 700);            // the first-start steps + tour, once (see firstStart)
