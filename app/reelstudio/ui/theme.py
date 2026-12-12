@@ -24,7 +24,7 @@ CLASSIC_DARK = {"bg": "#3c3c3c", "fg": "#eaeaea", "field": "#1e1e1e", "muted": "
 
 current = dict(LIGHT)
 
-# four very different looks: colour, type and spacing all change
+# the newer looks: colour, type and spacing all change
 NEON = {"bg": "#0b0b14", "fg": "#e8f7ff", "field": "#15152b", "muted": "#8289bd", "canvas": "#05050a",
         "select": "#ff2a6d", "selectfg": "#ffffff", "border": "#2e2e5c", "accent": "#05d9e8",
         "ok": "#39ff88", "warn": "#ffe600", "bad": "#ff3860", "trough": "#1b1b36",
@@ -33,20 +33,30 @@ PURPLE = {"bg": "#1c0f30", "fg": "#f3eaff", "field": "#2b1a47", "muted": "#b9a3d
           "select": "#9146ff", "selectfg": "#ffffff", "border": "#4b2f78", "accent": "#c9a6ff",
           "ok": "#7ef0b0", "warn": "#ffd36b", "bad": "#ff7a9a", "trough": "#2b1a47",
           "dark": True, "font": ("Segoe UI Semibold", "DejaVu Sans"), "size": 10, "row": 30, "pad": (14, 6)}
-PAPER = {"bg": "#f3ead6", "fg": "#2b2118", "field": "#fbf6ea", "muted": "#7a6a55", "canvas": "#2b2118",
-         "select": "#b8322a", "selectfg": "#fff8ec", "border": "#c9b994", "accent": "#b8322a",
-         "ok": "#2e7d32", "warn": "#a86200", "bad": "#b71c1c", "trough": "#e6d9bb",
-         "dark": False, "font": ("Georgia", "DejaVu Serif"), "size": 10, "row": 30, "pad": (14, 6)}
-TERMINAL = {"bg": "#000000", "fg": "#39ff6a", "field": "#071208", "muted": "#1fa045", "canvas": "#000000",
-            "select": "#39ff6a", "selectfg": "#000000", "border": "#1c5a2b", "accent": "#a8ffbf",
-            "ok": "#39ff6a", "warn": "#ffd400", "bad": "#ff4d4d", "trough": "#0b1f0f",
-            "dark": True, "font": ("Consolas", "DejaVu Sans Mono"), "size": 10, "row": 26, "pad": (8, 4)}
-EXTRA = {"neon": NEON, "purple": PURPLE, "paper": PAPER, "terminal": TERMINAL}
+# Paper: soft pastel notebook paper - rounded, friendly, a little doodly
+PAPER = {"bg": "#fbf4ea", "fg": "#3b3045", "field": "#fffdf8", "muted": "#8a7f93", "canvas": "#3b3045",
+         "select": "#ff8fab", "selectfg": "#ffffff", "border": "#ecdcc8", "accent": "#7c9cff",
+         "ok": "#4caf7d", "warn": "#e8973a", "bad": "#e5566f", "trough": "#f3e6d6",
+         "dark": False, "font": ("Segoe UI", "DejaVu Sans"), "webfont": ["Nunito", "Quicksand", "Segoe UI"],
+         "size": 10, "row": 30, "pad": (14, 6)}
+# Matcha: calm sage and oat - soft, cosy, light
+MATCHA = {"bg": "#eef0e4", "fg": "#2f3a2b", "field": "#fafbf3", "muted": "#6f7b66", "canvas": "#2f3a2b",
+          "select": "#5f8a4a", "selectfg": "#ffffff", "border": "#d3d9c2", "accent": "#7a9e5a",
+          "ok": "#3f8f4a", "warn": "#b7791f", "bad": "#c2453c", "trough": "#e1e6d2",
+          "dark": False, "font": ("Segoe UI", "DejaVu Sans"), "size": 10, "row": 30, "pad": (14, 6)}
+# Ember: charcoal with warm amber light, chunky and glowing
+EMBER = {"bg": "#16120f", "fg": "#f6e9dc", "field": "#221b16", "muted": "#a8917d", "canvas": "#0d0a08",
+         "select": "#ff7a1a", "selectfg": "#1a0f06", "border": "#3a2e25", "accent": "#ffb347",
+         "ok": "#9bd16a", "warn": "#ffcf4a", "bad": "#ff5c4d", "trough": "#2a211b",
+         "dark": True, "font": ("Bahnschrift", "DejaVu Sans"), "size": 10, "row": 30, "pad": (14, 6)}
+EXTRA = {"neon": NEON, "purple": PURPLE, "paper": PAPER, "matcha": MATCHA, "ember": EMBER}
 
 NAMES = {"system": "System (follow Windows)", "light": "Light", "dark": "Dark",
-         "neon": "Neon (cyberpunk)", "purple": "Purple (stream night)", "paper": "Paper (warm, serif)",
-         "terminal": "Terminal (green on black)",
-         "classic": "Windows 98", "classic_dark": "Windows 98 dark"}
+         "classic": "Retro", "classic_dark": "Retro dark",
+         "neon": "Neon arcade", "purple": "Stream night", "paper": "Pastel paper",
+         "matcha": "Matcha", "ember": "Ember"}
+# looks that were renamed or replaced: a saved old one opens as the closest new one
+RENAMED = {"terminal": "ember"}
 
 
 def windows_dark():
@@ -63,6 +73,7 @@ def windows_dark():
 
 
 def resolve(mode):
+    mode = RENAMED.get(mode, mode)
     if mode in (None, "", "system"):
         return "dark" if windows_dark() else "light"
     return mode if mode in NAMES else "light"
@@ -121,6 +132,17 @@ def _readable_fonts(root, pal=None):
             f.configure(size=size, weight=weight, **({"family": fam} if fam else {}))
     except Exception:
         pass
+
+
+def palette(mode):
+    m = resolve(mode)
+    return {"classic": CLASSIC, "classic_dark": CLASSIC_DARK, "dark": DARK, "light": LIGHT}.get(m) or EXTRA.get(m) or LIGHT
+
+
+def set_current(mode):
+    """Just the colours (what the new window and renders read) - no Tk restyling, so it's instant."""
+    current.clear()
+    current.update(palette(mode))
 
 
 def apply(root, mode="system"):

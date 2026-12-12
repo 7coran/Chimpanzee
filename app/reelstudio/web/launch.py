@@ -73,6 +73,8 @@ def start(app):
 
     def classic():
         root.protocol("WM_DELETE_WINDOW", lambda: app._on_close(ask=True))
+        if getattr(app, "_tk_theme_stale", False):
+            app.retheme(full=True)
         root.deiconify()
 
     def closed(code, ran):
