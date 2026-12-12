@@ -21,7 +21,7 @@ CHOICES = [
 ]
 NOT_RECOMMENDED = ""
 
-WHO = [("pyannote", "pyannote — best at telling voices apart (recommended)",
+WHO = [("pyannote", "pyannote — best at telling voices apart",
         "The best open model for who's talking, even with people talking over each other. Uses your graphics "
         "card. Needs a free Hugging Face sign-in and its terms accepted once (Settings → Speech engines)."),
        ("sherpa", "Quick (no account needed)",

@@ -502,17 +502,30 @@ class App:
         self.jobs.submit("install", "Downloading FFmpeg", work, on_done=done,
                          on_error=lambda j, e: self.error("Couldn't download FFmpeg", e))
 
-    def backup_settings(self):
-        """One zip of everything you've set up: settings, looks, caption styles, accounts list, clip projects
-        and Chat TTS's voices and viewers (not videos, engines or browser sign-ins)."""
+    SECRET_KEYS = ("api_keys", "token", "oauth", "secret", "password", "cookie", "refresh", "client_id")
+
+    @classmethod
+    def _strip_secrets(cls, d):
+        """The same data without keys, tokens or passwords - so an export is safe to share."""
+        if isinstance(d, dict):
+            return {k: cls._strip_secrets(v) for k, v in d.items()
+                    if not any(w in str(k).lower() for w in cls.SECRET_KEYS)}
+        if isinstance(d, list):
+            return [cls._strip_secrets(x) for x in d]
+        return d
+
+    def backup_settings(self, out=None):
+        """Export: one zip of everything you've set up - settings, looks, caption styles, accounts list, clip
+        projects and Chat TTS's voices and viewers (not videos, engines, browser sign-ins, or any keys/tokens)."""
+        import json as _json
         import time as _t
         import zipfile
         from tkinter import filedialog
-        out = filedialog.asksaveasfilename(title="Back up Reel Studio's settings", defaultextension=".zip",
-                                           initialfile=f"Reel Studio settings {_t.strftime('%Y-%m-%d')}.zip",
-                                           filetypes=[("Zip", "*.zip")])
+        out = out or filedialog.asksaveasfilename(title="Export Reel Studio's settings", defaultextension=".zip",
+                                                  initialfile=f"Reel Studio settings {_t.strftime('%Y-%m-%d')}.zip",
+                                                  filetypes=[("Zip", "*.zip")])
         if not out:
-            return
+            return None
         self.settings.save()
         from .. import paths as P
         from ..tts import chat_tts
@@ -521,34 +534,72 @@ class App:
             for root, base in ((P.CONFIG_DIR, "config"), (chat_tts.DATA_DIR, "chat_tts")):
                 root = Path(root)
                 for f in root.rglob("*"):
-                    if f.is_file() and "backups" not in f.parts and f.suffix.lower() in (".json", ".jsonl",
-                                                                                        ".txt", ".ini"):
-                        if f.stat().st_size < 50_000_000:
-                            z.write(f, f"{base}/{f.relative_to(root).as_posix()}")
+                    if not (f.is_file() and "backups" not in f.parts and "profiles" not in f.parts
+                            and f.suffix.lower() in (".json", ".jsonl", ".txt", ".ini") and f.stat().st_size < 50_000_000):
+                        continue
+                    if any(w in f.name.lower() for w in ("token", "secret", "cookie", "auth")):
+                        continue
+                    arc = f"{base}/{f.relative_to(root).as_posix()}"
+                    if f.suffix.lower() == ".json":
+                        try:
+                            data = _json.loads(f.read_text(encoding="utf-8"))
+                            z.writestr(arc, _json.dumps(self._strip_secrets(data), indent=1))
                             n += 1
-        messagebox.showinfo(APP_NAME, f"Backed up {n} files to:\n{out}")
+                            continue
+                        except Exception:
+                            pass
+                    z.write(f, arc)
+                    n += 1
+        return {"path": out, "n": n}
 
-    def restore_settings(self):
+    def restore_settings(self, src=None):
+        """Import an export. Your own keys and sign-ins here are kept (exports never contain them)."""
+        import json as _json
         import zipfile
         from tkinter import filedialog
-        src = filedialog.askopenfilename(title="Restore Reel Studio's settings", filetypes=[("Zip", "*.zip")])
-        if not src or not messagebox.askyesno(APP_NAME, "Replace your current settings, looks, accounts list and "
-                                                        "Chat TTS voices with the ones in this backup?\n\n"
-                                                        "Reel Studio closes afterwards - open it again."):
-            return
+        src = src or filedialog.askopenfilename(title="Import Reel Studio's settings", filetypes=[("Zip", "*.zip")])
+        if not src:
+            return None
         from .. import paths as P
         from ..tts import chat_tts
         dest = {"config": Path(P.CONFIG_DIR), "chat_tts": Path(chat_tts.DATA_DIR)}
+
+        def keep_secrets(old, new):
+            if isinstance(old, dict) and isinstance(new, dict):
+                out = dict(new)
+                for k, v in old.items():
+                    if any(w in str(k).lower() for w in self.SECRET_KEYS):
+                        out[k] = v
+                    elif k in new:
+                        out[k] = keep_secrets(v, new[k])
+                return out
+            return new
         with zipfile.ZipFile(src) as z:
             for name in z.namelist():
                 base, _, rest = name.partition("/")
-                if base in dest and rest and ".." not in rest:
-                    target = dest[base] / rest
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with z.open(name) as fsrc, open(target, "wb") as fdst:
-                        fdst.write(fsrc.read())
+                if base not in dest or not rest or ".." in rest:
+                    continue
+                target = dest[base] / rest
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = z.read(name)
+                if target.suffix.lower() == ".json" and target.exists():
+                    try:
+                        merged = keep_secrets(_json.loads(target.read_text(encoding="utf-8")), _json.loads(data))
+                        data = _json.dumps(merged, indent=1).encode("utf-8")
+                    except Exception:
+                        pass
+                target.write_bytes(data)
         self._restored = True
-        self.root.after(200, self.quit_now)
+        try:                                   # open again by itself a few seconds after closing
+            import subprocess
+            exe = P.APP_ROOT.parent / "Reel Studio.exe"
+            if P.IS_WINDOWS and exe.exists():
+                subprocess.Popen(f'cmd /c timeout /t 4 /nobreak >nul & start "" "{exe}"', shell=True,
+                                 creationflags=0x08000000)
+        except Exception:
+            pass
+        self.root.after(300, self.quit_now)
+        return {"path": src}
 
     def quit_now(self):
         """Close without asking (the update has already asked)."""
@@ -1358,6 +1409,39 @@ class App:
                                work, None, done, fail)
         self.home.import_started(job)
 
+    def fill_clippers(self, pids=None):
+        """Who made each Twitch clip (and its game), asked from Twitch one clip at a time in the background -
+        the quick clip list sometimes leaves it out."""
+        import threading
+        import time as _t
+        todo = [p for p in self.projects.values() if (pids is None or p["id"] in pids)
+                and (p.get("origin") or {}).get("kind") == "twitch" and not (p.get("origin") or {}).get("by")
+                and (p.get("twitch") or {}).get("slug") and not (p.get("origin") or {}).get("by_checked")]
+        if not todo:
+            return
+
+        from .. import importer
+
+        def work():
+            for p in todo:
+                try:
+                    d = importer.clip_details(p["twitch"]["slug"])
+                except Exception as e:
+                    log.info("clip details: %s", e)
+                    return
+                def put(p=p, d=d):
+                    o = p.setdefault("origin", {})
+                    o["by_checked"] = _t.time()
+                    o["by"] = d.get("by") or o.get("by", "")
+                    o["game"] = o.get("game") or d.get("game", "")
+                    if d.get("views"):
+                        o["views"] = d["views"]
+                    self.save_project(p)
+                    self.project_changed(p["id"])
+                self.jobs.call(put)
+                _t.sleep(0.3)
+        threading.Thread(target=work, daemon=True).start()
+
     def _import_note(self, text):
         self.home.detail.configure(text=text)
 
@@ -1393,6 +1477,8 @@ class App:
             from .. import sticky
             sticky.use_look(p, self.settings.get("default_preset"))
         self.save_project(p)
+        if it["kind"] == "twitch" and not p["origin"].get("by"):
+            self.fill_clippers([p["id"]])
         self.home.run_pids.append(p["id"])
         self.clips.refresh()
         self.home.refresh()
@@ -1429,6 +1515,27 @@ class App:
         import time as _t
         p = self.projects[pid]
         ap = p["autopost"]
+        if not p.get("ai_text_done") and not (p.get("caption_text") or "").strip():
+            if ap.get("writing"):
+                return            # already being written - posting carries on when it's done
+            # posting by itself: Gemini writes the title, caption and hashtags first
+            ap["writing"] = True
+            import threading
+            from .. import ai_text
+
+            def work():
+                res, who = ai_text.write(p, self.settings.get("post_style"), self.settings.get("post_prompt") or "")
+
+                def done():
+                    p["ai_text_done"] = True
+                    p["title"] = res.get("title") or p.get("title")
+                    p["caption_text"] = res.get("caption", "")
+                    p["hashtags"] = res.get("hashtags", "") or p.get("hashtags", "")
+                    self.save_project(p)
+                    self._autopost(pid)
+                self.jobs.call(done)
+            threading.Thread(target=work, daemon=True).start()
+            return
         ap["started"] = True
         now = _t.time()
         gap = int(ap.get("gap") or 0) * 60

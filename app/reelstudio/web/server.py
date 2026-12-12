@@ -94,7 +94,8 @@ def project_row(app, p):
     except Exception:
         group = ""
     return {"id": p["id"], "name": p.get("name"), "title": p.get("title") or p.get("name"),
-            "by": o.get("by") or "", "views": o.get("views") or "", "game": o.get("game") or "",
+            "by": o.get("by") or ("stream moment" if o.get("kind") in ("vodmoment", "moment") else ""),
+            "views": o.get("views") or "", "game": o.get("game") or "",
             "dur": float(info.get("duration") or 0), "made": _ago(o.get("created")),
             "added": p.get("added") or (o.get("time") or 0),
             "state": text, "tag": tag, "posted": posted, "done": done, "group": group,
@@ -133,7 +134,8 @@ def snapshot(app):
             "session_start": float(app.settings.get("session_start") or 0),
             "status": app.status_var.get() if getattr(app, "status_var", None) else "",
             "update": (app.corner.info or {}).get("version") if getattr(app, "corner", None) and
-            app.corner.info else ""}
+            app.corner.info else "",
+            "update_checked": bool(getattr(getattr(app, "corner", None), "checked", False))}
 
 
 def home_state(app):
@@ -455,27 +457,17 @@ AI_NOTES = {}
 def _write_text(app, pid, bridge):
     from .. import ai_text
     p = app.projects[pid]
-    key = app.settings.api_key("gemini")
     AI_NOTES[pid] = "Writing…"
+    style = app.settings.get("post_style") or ai_text.DEFAULT_PRESET
+    custom = app.settings.get("post_prompt") or ""
 
     def work():
-        res, who, err = None, "", None
-        try:
-            if key:
-                res, who = ai_text.generate(p, key), "Gemini"
-        except Exception as e:
-            err = str(e)
-        if res is None:
-            try:
-                res, who = ai_text.generate_free(p), "a free AI"
-            except Exception as e:
-                err = err or str(e)
-        if res is None:
-            res, who = ai_text.suggest_local(p), ""
+        res, who = ai_text.write(p, style, custom)
 
         def done():
             AI_NOTES[pid] = (f"Written by {who} - change anything you like." if who else
-                             "No AI answered, so this is a simple suggestion from the clip.")
+                             "The AI didn't answer, so this is a simple suggestion from the clip.")
+            p["ai_text_done"] = True
             edit_set(app, pid, {"title": res.get("title", ""), "caption_text": res.get("caption", ""),
                                 "hashtags": res.get("hashtags", "")})
             bridge.bump()
@@ -641,7 +633,7 @@ def tts_action(app, name, a):
         except Exception:
             pass
     elif name == "tts.review":
-        popup(app, lambda: app.stream_watch.collect_now(t.channel_var.get().strip() or t.s.get("channel")))
+        app.stream_watch.collect_now(t.channel_var.get().strip() or t.s.get("channel"))
     elif name in ("tts.library", "tts.hotkeys", "tts.swaps", "tts.custom", "tts.bench"):
         fn = {"tts.library": t.open_library, "tts.hotkeys": t.open_hotkeys, "tts.swaps": t.open_word_swaps,
               "tts.custom": t.open_custom_voices, "tts.bench": t.open_bench}[name]
@@ -736,6 +728,23 @@ def _classic(app, tab=None):
     return True
 
 
+def _check_update(s):
+    from .. import updates
+    try:
+        info = updates.latest()
+    except Exception as e:
+        log.info("update check: %s", e)
+        return None
+    new = updates.newer(info)
+
+    def put():
+        c = s.app.corner
+        c.checked = True
+        c.info = info if new else None
+    s.bridge.call(put)
+    return {"version": info["version"] if new else "", "current": VERSION}
+
+
 def do_action(app, name, a, s_bridge=None):
     pid = a.get("pid")
     p = app.projects.get(pid) if pid else None
@@ -824,6 +833,12 @@ def do_action(app, name, a, s_bridge=None):
         for j in app.jobs.active():
             if j.id == a.get("id"):
                 j.cancel.cancel()
+        return True
+    if name == "jobs.cancel_lane":
+        for j in app.jobs.active(lane=a.get("lane")):
+            j.cancel.cancel()
+            if j.status == "queued":
+                j.status = "cancelled"
         return True
     if name == "look.save":
         from .. import presets
@@ -932,11 +947,9 @@ def do_action(app, name, a, s_bridge=None):
         app.install_all_engines()
         return True
     if name == "app.backup":
-        popup(app, app.backup_settings)
-        return True
+        return app.backup_settings() or False
     if name == "app.restore":
-        popup(app, app.restore_settings)
-        return True
+        return app.restore_settings() or False
     # ---- edit
     if name == "edit.open" and p:
         if app.edit.pid != pid:
@@ -983,6 +996,26 @@ def do_action(app, name, a, s_bridge=None):
         from ..ui.dialogs import PostDialog
         popup(app, lambda: PostDialog(app, [pid]))
         return True
+    if name == "save.text":
+        # a file the page made (e.g. captions as .srt): the normal Windows "Save as" box, then write it
+        from tkinter import filedialog
+        ext = a.get("ext") or ".txt"
+        path = filedialog.asksaveasfilename(title=a.get("title") or "Save", initialfile=a.get("name") or ("file" + ext),
+                                            defaultextension=ext, filetypes=[(ext.upper().strip("."), "*" + ext), ("All files", "*.*")])
+        if not path:
+            return False
+        with open(path, "w", encoding="utf-8", newline="\r\n" if ext == ".srt" else None) as f:
+            f.write(a.get("text") or "")
+        return {"path": path}
+    if name == "post.style":
+        from .. import ai_text
+        if "style" in a:
+            app.settings.set("post_style", a["style"])
+        if "prompt" in a:
+            app.settings.set("post_prompt", a["prompt"])
+        return {"style": app.settings.get("post_style") or ai_text.DEFAULT_PRESET,
+                "prompt": app.settings.get("post_prompt") or "",
+                "presets": [[k, v[0], v[1]] for k, v in ai_text.PRESETS.items()]}
     if name == "edit.write" and p:
         _write_text(app, pid, s_bridge)
         return True
@@ -1434,6 +1467,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "no token"})
         try:
             body = self._json()
+            if u.path == "/api/do" and body.get("action") == "post.make_prompt":
+                from .. import ai_text
+                try:
+                    res = {"prompt": ai_text.make_prompt((body.get("args") or {}).get("idea") or "")}
+                except Exception as e:
+                    res = {"error": str(e)}
+                return self._send(200, {"ok": True, "result": res})
+            if u.path == "/api/do" and body.get("action") == "app.check_update":
+                res = _check_update(s)            # on this thread: a network call mustn't hold up the window
+                s.bridge.bump()
+                return self._send(200, {"ok": True, "result": res})
             if u.path == "/api/do":
                 res = s.bridge.call(lambda: do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge))
                 s.bridge.bump()

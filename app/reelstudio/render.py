@@ -101,7 +101,9 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
         chains.append(f"[g2]scale={gw}:{gh}:force_original_aspect_ratio=decrease:flags=lanczos[gfg]")
         chains.append("[gbg][gfg]overlay=(W-w)/2:(H-h)/2,setsar=1[game]")
     else:
-        chains.append(f"{game_in}crop={cw}:{ch}:{cx}:{cy},scale={gw}:{gh}:flags=lanczos,setsar=1[game]")
+        # a box drawn freely (any shape) fills its panel; the overflow is trimmed evenly
+        chains.append(f"{game_in}crop={cw}:{ch}:{cx}:{cy},scale={gw}:{gh}:force_original_aspect_ratio=increase:"
+                      f"flags=lanczos,crop={gw}:{gh},setsar=1[game]")
     if not game_panel and not face_panel:
         raise RuntimeError("This layout has nothing to show.")
 
@@ -117,7 +119,8 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
                           f"scale={fw}:{fh}:flags=lanczos,setsar=1[face]")
         else:
             bx, by, bw, bh = (int(v) for v in lay["face_box"])
-            chains.append(f"[fsrc]crop={bw}:{bh}:{bx}:{by},scale={fw}:{fh}:flags=lanczos,setsar=1[face]")
+            chains.append(f"[fsrc]crop={bw}:{bh}:{bx}:{by},scale={fw}:{fh}:force_original_aspect_ratio=increase:"
+                          f"flags=lanczos,crop={fw}:{fh},setsar=1[face]")
         if ltype == "cam_only":
             chains.append("[face]null[stack]")
         elif ltype == "split_top":

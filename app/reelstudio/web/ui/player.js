@@ -64,7 +64,9 @@ export class Player {
     this.vol.oninput = () => this.setVolume(+this.vol.value);
     this.fsBtn = btn("⛶", "Full screen (F, or double-click the video)", () => this.fullscreen());
     c.append(this.playBtn, this.backBtn, this.fwdBtn, this.timeEl, seek, this.loopBtn, this.speedSel, this.muteBtn, this.vol, this.fsBtn);
-    root.append(head, stage, c);
+    this.keysEl = $("div", "pkeys", "Space play · ← → 2 s · , . frame · ↑ ↓ or Shift+wheel volume · M mute · F full screen · 0-9 jump");
+    this.keysEl.title = "Keys work after clicking the video. J / L skip 5 s, Shift+← → 10 s, Home / End start / end.";
+    root.append(head, stage, c, this.keysEl);
     host.append(root);
 
     this.setVolume(store.get("volume", 0.8));
@@ -303,6 +305,15 @@ export class Player {
       window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
     });
     this.stage.addEventListener("keydown", (e) => this.key(e));
+    // Shift + mouse wheel over the player: volume (Windows turns Shift+wheel into a sideways scroll)
+    this.root.addEventListener("wheel", (e) => {
+      if (!e.shiftKey) return;
+      e.preventDefault();
+      const d = -(e.deltaY || e.deltaX);
+      this.setVolume(Math.max(0, Math.min(1, this.va.volume + (d > 0 ? 0.05 : -0.05))));
+      if (this.va.muted && d > 0) this.setMuted(false);
+      this._flash(Math.round(this.va.volume * 100) + "%");
+    }, { passive: false });
   }
 
   /** keyboard: Space/K play, J/L ±5 s, ←/→ ±2 s (Shift ±10), , . frame, ↑/↓ volume, M mute, F full screen, 0-9 jump */

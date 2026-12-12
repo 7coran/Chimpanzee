@@ -32,6 +32,17 @@ def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, o
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace", env=env, cwd=str(workdir), creationflags=NO_WINDOW)
     tail = []
+    if cancel:                     # stop straight away on Cancel, even while the engine is quiet
+        import threading
+        import time as _t
+
+        def watch():
+            while proc.poll() is None:
+                if cancel.cancelled:
+                    proc.kill()
+                    return
+                _t.sleep(0.2)
+        threading.Thread(target=watch, daemon=True).start()
     try:
         for line in proc.stdout:
             line = line.rstrip()
@@ -54,6 +65,8 @@ def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, o
                 del tail[:-60]
                 log.info("[%s] %s", eid, line)
         proc.wait()
+        if cancel and cancel.cancelled:
+            raise Cancelled()
     finally:
         if proc.poll() is None:
             proc.kill()

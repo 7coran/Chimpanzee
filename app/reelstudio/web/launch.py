@@ -29,6 +29,10 @@ def start(app):
     url = srv.start(pre.get("port", 0))
     early.note(f"engine ready {time.time() - early.T0:.1f} s after start ({'early window' if pre.get('proc') else 'opening the window now'})")
     app.web = srv
+    try:
+        app.fill_clippers()          # older Twitch clips missing who made them
+    except Exception:
+        pass
     # My clips → "This session": clips added since Reel Studio was last opened after a break of 4 h or more
     now = time.time()
     if now - float(app.settings.get("last_closed") or 0) > 4 * 3600 or not app.settings.get("session_start"):

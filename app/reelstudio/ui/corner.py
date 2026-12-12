@@ -56,6 +56,7 @@ class Corner:
 
     def _checked(self, info, quiet):
         s = self.app.settings
+        self.checked = info is not None
         if updates.newer(info) and (not quiet or info["version"] != s.get("update_skip")):
             self.info = info
             self.upd.configure(text=f"●  {info['version']} available")

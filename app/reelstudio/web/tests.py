@@ -393,7 +393,10 @@ def spk_run(app, pid, people):
     results = []
 
     def work(job, progress):
+        from ..util import Cancelled
         for i, (tid, eid, th, name) in enumerate(todo):
+            if job.cancel.cancelled:
+                raise Cancelled()
             progress(i / len(todo), f"Running {name}…")
             results.append(st.run(p, settings, eid, cancel=job.cancel, threshold=th, test_id=tid, people=people))
         return results

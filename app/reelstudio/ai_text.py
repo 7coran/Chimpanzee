@@ -1,6 +1,6 @@
-"""Post text (title, caption, hashtags) for a clip. Written by a free AI that needs no key or sign-up
-(Pollinations), or by Google's Gemini if you've added a Gemini key; if neither answers, a simple suggestion
-made from the clip itself."""
+"""Post text (title, caption, hashtags) for a clip, written by Gemini through Pollinations' free service -
+no key or sign-up. Three prompt styles to pick from, or your own prompt (which the AI can also write for you).
+If the AI doesn't answer, a simple suggestion is made from the clip itself."""
 import json
 import re
 import urllib.request
@@ -41,18 +41,34 @@ def suggest_local(project):
             "hashtags": " ".join(dict.fromkeys(tags))}
 
 
-def _prompt(project):
+PRESETS = {
+    "funny": ("😂 Funny and punchy",
+              "You write post text for short vertical gaming clips from a Twitch streamer (YouTube Shorts, TikTok, "
+              "Instagram Reels). Write:\n- title: under 60 characters, punchy and funny, makes people want to watch, "
+              "no clickbait lies, no emojis at the start\n- caption: one or two short lines, can quote the funniest "
+              "line\n- hashtags: 4 to 6 relevant hashtags in one string"),
+    "hook": ("🪝 Curiosity hook",
+             "You write post text for short vertical gaming clips. Write:\n- title: under 55 characters that sets up "
+             "what happens without giving away the ending (a question or 'wait for it' style is fine, but stay "
+             "honest)\n- caption: one line that makes people watch to the end\n- hashtags: 4 to 6 hashtags in one "
+             "string, mixing the game with broad ones like #gaming"),
+    "clean": ("🧼 Short and clean",
+              "You write post text for short vertical gaming clips. Keep it minimal and plain: \n- title: under 40 "
+              "characters, describes the moment, no emojis, no hype words\n- caption: a few words, or the clip's "
+              "best quote\n- hashtags: 3 hashtags in one string"),
+}
+DEFAULT_PRESET = "funny"
+
+
+def _prompt(project, style=None, custom=""):
     o = project.get("origin") or {}
-    return (
-        "You write post text for short vertical gaming clips from a Twitch streamer (YouTube Shorts, TikTok, "
-        "Instagram Reels). From the transcript below, write:\n"
-        "- title: under 60 characters, punchy, makes people want to watch, no clickbait lies, no emojis at the "
-        "start\n- caption: one or two short lines for TikTok/Instagram, can quote the funniest line\n"
-        "- hashtags: 4 to 6 relevant hashtags in one string\n"
-        "Reply with JSON only: {\"title\": ..., \"caption\": ..., \"hashtags\": ...}\n\n"
-        f"Clip's current title: {project.get('title') or project.get('name')}\n"
-        f"Game: {o.get('game') or 'unknown'}\n"
-        f"Transcript:\n{_spoken(project)}")
+    head = custom.strip() if style == "custom" and custom.strip() else PRESETS.get(style or DEFAULT_PRESET,
+                                                                                   PRESETS[DEFAULT_PRESET])[1]
+    return (head + "\n\nReply with JSON only: {\"title\": ..., \"caption\": ..., \"hashtags\": ...}\n\n"
+            f"Clip's current title: {project.get('title') or project.get('name')}\n"
+            f"Channel: {(project.get('twitch') or {}).get('channel') or 'unknown'}\n"
+            f"Game: {o.get('game') or 'unknown'}\n"
+            f"Transcript (who said what):\n{_spoken(project)}")
 
 
 def _parse(text):
@@ -66,29 +82,65 @@ def _parse(text):
     return res
 
 
-def generate_free(project, timeout=40):
-    """No key, no sign-up: Pollinations' free text AI. Raises RuntimeError if it doesn't answer."""
-    prompt = _prompt(project)
+MODELS_FREE = ("gemini", "openai")    # Gemini first; another free model if Gemini is busy
+
+
+def _ask(prompt, json_mode=True, timeout=40):
+    """Pollinations' free AI (no key). Gemini, then a fallback model, then the simple GET form."""
+    import urllib.parse
     last = ""
-    body = json.dumps({"model": "openai", "messages": [{"role": "user", "content": prompt}],
-                       "response_format": {"type": "json_object"}, "private": True}).encode()
+    for model in MODELS_FREE:
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}], "private": True}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        try:
+            req = urllib.request.Request("https://text.pollinations.ai/openai", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "ReelStudio"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                d = json.loads(r.read().decode("utf-8"))
+            return d["choices"][0]["message"]["content"], ("Gemini" if model == "gemini" else "a free AI")
+        except Exception as e:
+            last = f"{model}: {e}"
     try:
-        req = urllib.request.Request("https://text.pollinations.ai/openai", data=body,
-                                     headers={"Content-Type": "application/json", "User-Agent": "ReelStudio"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            d = json.loads(r.read().decode("utf-8"))
-        return _parse(d["choices"][0]["message"]["content"])
-    except Exception as e:
-        last = str(e)
-    try:   # the simple form of the same service
-        import urllib.parse
-        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:3500]) + "?json=true&private=true"
-        req = urllib.request.Request(url, headers={"User-Agent": "ReelStudio"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return _parse(r.read().decode("utf-8"))
+        url = ("https://text.pollinations.ai/" + urllib.parse.quote(prompt[:3500]) + "?model=gemini&private=true"
+               + ("&json=true" if json_mode else ""))
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ReelStudio"}),
+                                    timeout=timeout) as r:
+            return r.read().decode("utf-8"), "Gemini"
     except Exception as e:
         last = str(e)
     raise RuntimeError(f"The free AI didn't answer ({last[:120]})")
+
+
+def write(project, style=None, custom=""):
+    """(text dict, who wrote it). Never raises: falls back to a simple suggestion from the clip."""
+    try:
+        text, who = _ask(_prompt(project, style, custom))
+        return _parse(text), who
+    except Exception:
+        try:   # one more go - the free service is sometimes busy for a moment
+            import time
+            time.sleep(4)
+            text, who = _ask(_prompt(project, style, custom))
+            return _parse(text), who
+        except Exception:
+            return suggest_local(project), ""
+
+
+def make_prompt(idea):
+    """Write a custom prompt from a short description of the style you want."""
+    ask = ("Write a prompt for an AI that writes post text (a title, a caption and hashtags) for short vertical "
+           "gaming clips from a Twitch streamer. The style the streamer wants: \"" + idea.strip()[:400] + "\".\n"
+           "The prompt should start 'You write post text for short vertical gaming clips' and list exactly what to "
+           "write for title, caption and hashtags (lengths, tone, emojis or not). Under 90 words. Reply with the "
+           "prompt only, no quotes or explanation.")
+    text, _ = _ask(ask, json_mode=False)
+    return text.strip().strip('"').strip()
+
+
+def generate_free(project, timeout=40):
+    """Older name: the free AI with the default style."""
+    return _parse(_ask(_prompt(project), timeout=timeout)[0])
 
 
 def generate(project, key, timeout=30):

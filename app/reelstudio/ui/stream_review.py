@@ -13,79 +13,107 @@ from .dialogs import _center
 
 
 class StreamWatcher:
-    """Checks every 2 minutes whether the channel is live; when a stream ends, gathers its clips."""
+    """Gathers the clips viewers made during your last stream - when you ask (the button), and once when
+    Chat TTS disconnects or Reel Studio opens after a stream. No checking every few minutes.
+
+    A stream is found from the channel's recent VODs. VODs that follow each other closely (say the stream
+    crashed and came back) count as one stream, so every part's clips are gathered together."""
+
+    JOIN_GAP = 45 * 60      # VODs this close together are one stream
 
     def __init__(self, app):
         self.app = app
         self.channel = None
         self.busy = False
         self.after_id = None
-        st = app.settings.get("stream_watch") or {}
-        if st.get("stream_id"):  # a stream was live when Reel Studio last closed: see if it's over
-            self.watch(st.get("channel"))
+        ch = (app.settings.get("stream_watch") or {}).get("channel") or app.settings.get("twitch_channel")
+        if ch and app.settings.get("collect_stream_clips", True):
+            self.channel = ch.lower()
+            app.root.after(15000, lambda: self.check_once(quiet=True))
 
     def watch(self, channel):
-        if not channel or not self.app.settings.get("collect_stream_clips", True):
-            return
-        self.channel = channel.lower()
-        if self.after_id:
-            self.app.root.after_cancel(self.after_id)
-        self.after_id = self.app.root.after(3000, self.check)
+        """Remember the channel (Chat TTS connected, or typed on Get clips). Nothing runs until it's needed."""
+        if channel:
+            self.channel = channel.lower()
+            st = dict(self.app.settings.get("stream_watch") or {})
+            st["channel"] = self.channel
+            self.app.settings.set("stream_watch", st)
 
-    def check(self):
-        self.after_id = self.app.root.after(sc.CHECK_EVERY * 1000, self.check)
-        if self.busy or not self.channel:
+    def disconnected(self):
+        """Chat TTS disconnected - often the end of a stream. Look once, a couple of minutes later."""
+        if self.channel and self.app.settings.get("collect_stream_clips", True):
+            if self.after_id:
+                self.app.root.after_cancel(self.after_id)
+            self.after_id = self.app.root.after(120_000, lambda: self.check_once(quiet=True))
+
+    def check(self):          # older name
+        self.check_once(quiet=True)
+
+    @classmethod
+    def last_stream(cls, ch):
+        """(started, ended, [vod ids], live) of the channel's latest stream, joining VODs split by a crash."""
+        live = None
+        try:
+            live = sc.live_info(ch)
+        except Exception:
+            pass
+        try:
+            vods = importer.list_vods(ch, hours=72, limit=12)
+        except Exception as e:
+            log.info("stream VOD list: %s", e)
+            vods = []
+        vods = sorted([v for v in vods if v.get("created")], key=lambda v: v["created"])
+        groups = []
+        for v in vods:
+            end = v["created"] + float(v.get("duration") or 0)
+            if groups and v["created"] - groups[-1]["end"] <= cls.JOIN_GAP:
+                groups[-1]["end"] = max(groups[-1]["end"], end)
+                groups[-1]["ids"].append(v["id"])
+            else:
+                groups.append({"start": v["created"], "end": end, "ids": [v["id"]]})
+        if live:
+            if groups and live["started"] - groups[-1]["end"] <= cls.JOIN_GAP + 600:
+                groups[-1]["end"] = time.time()
+            elif not groups or live["started"] > groups[-1]["start"] + 60:
+                groups.append({"start": live["started"], "end": time.time(), "ids": [live["id"]]})
+        if not groups:
+            return None
+        g = groups[-1]
+        return g["start"], g["end"], g["ids"], bool(live)
+
+    def check_once(self, quiet=True):
+        """See if the last stream's clips have been gathered; gather them if not (or always, when asked)."""
+        ch = self.channel
+        if not ch or self.busy:
             return
         self.busy = True
-        ch = self.channel
 
         def work():
             try:
-                info = sc.live_info(ch)
-                self.app.jobs.call(self._seen, ch, info)
-            except Exception as e:
-                log.info("live check failed: %s", e)
+                found = self.last_stream(ch)
             finally:
                 self.busy = False
+            if not found:
+                if not quiet:
+                    self.app.jobs.call(self.app.status, f"No recent streams found for {ch} (are VODs turned on?)")
+                return
+            started, ended, ids, live = found
+            sid = "+".join(ids)
+            done = next((s for s in self.app.settings.get("stream_sessions") or [] if s.get("stream_id") == sid), None)
+            if quiet and (live or (done and done.get("ended", 0) >= ended - 60)):
+                return     # still live, or already gathered
+            self.app.jobs.call(self.collect, ch, started, max(ended, time.time() if live else ended), sid, not live)
         threading.Thread(target=work, daemon=True).start()
-
-    def _seen(self, ch, info):
-        s = self.app.settings
-        st = dict(s.get("stream_watch") or {})
-        if info:
-            if st.get("stream_id") != info["id"]:
-                st = {"channel": ch, "stream_id": info["id"], "started": info["started"]}
-                self.app.status(f"{ch} is live - clips viewers make will be gathered for you to review afterwards.")
-            st["last_live"] = time.time()
-            s.set("stream_watch", st)
-        elif st.get("stream_id") and st.get("channel") == ch:
-            s.set("stream_watch", {})
-            self.collect(ch, st["started"], st.get("last_live") or time.time(), st.get("stream_id"))
 
     def collect_now(self, channel=None):
-        """The button: get the clips made so far in this stream (or the last one, if it's over)."""
+        """The button: gather the clips from the last stream (all of its parts), or the one going on now."""
         ch = (channel or self.channel or "").lower()
         if not ch:
-            messagebox.showinfo("Reel Studio", "Type your Twitch channel on the Chat TTS tab first.")
+            self.app.status("Type your Twitch channel on the Chat TTS tab first.")
             return
-        self.app.status(f"Checking {ch}'s stream…")
-
-        def work():
-            try:
-                info = sc.live_info(ch)
-            except Exception as e:
-                self.app.jobs.call(self.app.error, "Couldn't reach Twitch", e)
-                return
-            st = self.app.settings.get("stream_watch") or {}
-            if info:
-                self.app.jobs.call(self.collect, ch, info["started"], time.time(), info["id"], False)
-            else:
-                last = next((s for s in reversed(self.app.settings.get("stream_sessions") or [])
-                             if s.get("channel") == ch), None)
-                started = st.get("started") or (last or {}).get("started") or time.time() - 12 * 3600
-                self.app.jobs.call(self.collect, ch, started, time.time(), st.get("stream_id") or
-                                   (last or {}).get("stream_id"), True)
-        threading.Thread(target=work, daemon=True).start()
+        self.channel = ch
+        self.app.status(f"Looking at {ch}'s recent streams…")
+        self.check_once(quiet=False)
 
     def collect(self, ch, started, ended, stream_id=None, ended_now=True):
         """List the stream's clips, download them and make the reels (no posting), then open the review."""

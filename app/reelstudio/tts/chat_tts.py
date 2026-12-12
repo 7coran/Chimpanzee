@@ -3016,6 +3016,11 @@ class App:
             self.connect_btn.config(text="Connect")
             self.set_status("Not connected")
             self.log("Disconnected", "sys")
+            if self.embedded:   # often the end of a stream: Reel Studio looks for its clips once
+                try:
+                    self.host.stream_watch.disconnected()
+                except Exception:
+                    pass
             return
         ch = self.channel_var.get().strip().rstrip("/").rsplit("/", 1)[-1].lstrip("#").lower()
         if not re.fullmatch(r"[a-z0-9_]{3,25}", ch):

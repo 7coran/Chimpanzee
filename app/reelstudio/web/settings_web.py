@@ -200,14 +200,53 @@ def upkeep_state(app):
         ff = ffmpeg_tools.ffmpeg()
     except Exception:
         ff = ""
-    return {"ffmpeg": str(ff or ""), "imported": len(importer.load_imported()),
+    return {"ffmpeg": str(ff or ""), "ff": _ff_info(str(ff or "")), "imported": len(importer.load_imported()),
             "folders": {"Videos (reels)": str(app.settings.get("output_dir") or ""), "Settings": str(paths.CONFIG_DIR),
                         "Engines and models": str(paths.LOCAL_DIR), "Logs": str(paths.LOG_DIR)}}
+
+
+FF_INFO = {}
+
+
+def _ff_info(ff):
+    """Version, where it came from, and whether NVIDIA encoding and HEVC clips work (asked once per FFmpeg)."""
+    if not ff:
+        return {}
+    if ff in FF_INFO:
+        return FF_INFO[ff]
+    import re
+    import subprocess
+    from .. import ffmpeg_tools
+    out = {}
+    try:
+        v = subprocess.run([ff, "-hide_banner", "-version"], capture_output=True, text=True, timeout=10,
+                           creationflags=0x08000000 if paths.IS_WINDOWS else 0).stdout
+        first = v.splitlines()[0] if v else ""
+        m = re.search(r"version\s+(\S+)", first)
+        out["version"] = m.group(1) if m else first[:40]
+        m = re.search(r"(20\d\d)-?(\d\d)-?(\d\d)", out["version"])
+        if m:
+            out["date"] = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        d = subprocess.run([ff, "-hide_banner", "-decoders"], capture_output=True, text=True, timeout=10,
+                           creationflags=0x08000000 if paths.IS_WINDOWS else 0).stdout
+        out["hevc"] = " hevc " in d
+    except Exception:
+        pass
+    low = ff.lower()
+    out["source"] = ("Reel Studio's own copy" if str(ffmpeg_tools.FFMPEG_DIR).lower() in low else
+                     "Chocolatey (installed on this PC)" if "chocolatey" in low else "Installed on this PC") + f" - {ff}"
+    try:
+        out["nvenc"] = ffmpeg_tools.encoder_works("h264_nvenc")
+    except Exception:
+        out["nvenc"] = False
+    FF_INFO[ff] = out
+    return out
 
 
 def upkeep_action(app, name, a):
     from ..util import open_path
     if name == "up.ffmpeg":
+        FF_INFO.clear()
         app.download_ffmpeg()
     elif name == "up.forget":
         from .. import importer
