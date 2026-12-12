@@ -12,38 +12,40 @@ LETTERS = "ABCDEFGHIJKL"
 
 # Ready-made recipes, per site. Each one leans on what that site's feed rewards right now: people not
 # swiping away in the first 1-2 seconds, watching to the end (and replaying), and sending it on.
-OLD_STARTERS = {"Cold open + Bold Pop", "Straight in + One Word", "Karaoke, full clip"}
+# Older ready-made sets; if presets.json holds only these, it's swapped for the current set
+OLD_STARTERS = {"Cold open + Bold Pop", "Straight in + One Word", "Karaoke, full clip", "Hook first", "Loop it",
+                "Build-up and payoff", "Fast and loud", "Title card", "Trial reel", "Clean and sendable",
+                "Full context"}
 SITE_NAMES = {"all": "Any site", "youtube": "YouTube Shorts", "tiktok": "TikTok", "instagram": "Instagram",
               "facebook": "Facebook"}
+# Ready-made presets. They all play the clip as it happened with its title on top (no jumping to the best bit
+# first, no fast cutting) and differ in how the captions look, which is what people notice.
+_PLAY = {"hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "clip"}
 STARTERS = [
-    {"letter": "A", "name": "Hook first", "sites": ["all"],
-     "why": "Opens on the funniest moment with a big title, and cuts the pauses. Stops people swiping away.",
-     "settings": {"style_id": "bold_pop", "hook": "title", "cold_open": "auto", "tight": "on", "cut_pauses": "0.7"}},
-    {"letter": "B", "name": "Loop it", "sites": ["youtube"],
-     "why": "Under 30 s and ends right on the last word, so it replays by itself. Replays count as watch time.",
-     "settings": {"style_id": "one_word", "hook": "off", "cold_open": "off", "tight": "on", "cut_pauses": "0.7",
-                  "max_len": 30}},
-    {"letter": "C", "name": "Build-up and payoff", "sites": ["youtube"],
-     "why": "Keeps the whole story with a title up front, so people stay to the punchline.",
-     "settings": {"style_id": "karaoke", "hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "1.0",
-                  "max_len": 58}},
-    {"letter": "D", "name": "Fast and loud", "sites": ["tiktok"],
-     "why": "Big bold captions, opens on the best bit, no dead air, kept short.",
-     "settings": {"style_id": "beast", "hook": "clip", "cold_open": "auto", "tight": "on", "cut_pauses": "0.7",
-                  "max_len": 35}},
-    {"letter": "E", "name": "Title card", "sites": ["tiktok"],
-     "why": "Plays the clip as it happened, with a title that says why to keep watching.",
-     "settings": {"style_id": "condensed", "hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "clip"}},
-    {"letter": "F", "name": "Trial reel", "sites": ["instagram"],
-     "why": "Shown to people who don't follow you first - a safe way to find what works. Short, opens on the best bit.",
-     "settings": {"style_id": "condensed", "hook": "title", "cold_open": "auto", "tight": "on", "cut_pauses": "0.7",
-                  "max_len": 30, "trial": True}},
-    {"letter": "G", "name": "Clean and sendable", "sites": ["instagram"],
-     "why": "Tidy captions and a short title. Instagram pushes reels that people send to friends.",
-     "settings": {"style_id": "minimal", "hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "0.7"}},
-    {"letter": "H", "name": "Full context", "sites": ["facebook"],
-     "why": "The whole moment with easy-to-read captions. Facebook's viewers watch longer, so context wins.",
-     "settings": {"style_id": "karaoke", "hook": "title", "cold_open": "off", "tight": "off", "cut_pauses": "clip"}},
+    {"letter": "A", "name": "Tall Yellow", "sites": ["all"],
+     "why": "Two words at a time in tall letters; the word being said turns yellow. Punchy but easy to follow.",
+     "settings": dict(_PLAY, style_id="condensed")},
+    {"letter": "B", "name": "Karaoke", "sites": ["all"],
+     "why": "Three words at a time; yellow sweeps across each word as it's said, like a sing-along.",
+     "settings": dict(_PLAY, style_id="karaoke")},
+    {"letter": "C", "name": "Subtitles", "sites": ["all"],
+     "why": "Whole sentences in normal case on a dark band, like TV subtitles. Calm and easy to read.",
+     "settings": dict(_PLAY, style_id="subtitle", caption_pos="lower")},
+    {"letter": "D", "name": "Word box", "sites": ["all"],
+     "why": "A purple box jumps to each word as it's said. Clear on busy backgrounds.",
+     "settings": dict(_PLAY, style_id="highlight_box")},
+    {"letter": "E", "name": "Who's talking", "sites": ["all"],
+     "why": "Each person's words in their own colour with their name. Best when two or more people talk.",
+     "settings": dict(_PLAY, style_id="duo_tags")},
+    {"letter": "F", "name": "Reveal", "sites": ["all"],
+     "why": "A full line appears and fills in word by word as it's spoken, in chunky rounded letters.",
+     "settings": dict(_PLAY, style_id="beast")},
+    {"letter": "G", "name": "Comic", "sites": ["all"],
+     "why": "Tilted comic-book lettering with big words picked out in orange. Fun and loud.",
+     "settings": dict(_PLAY, style_id="comic")},
+    {"letter": "H", "name": "Bubble", "sites": ["all"],
+     "why": "Round, bouncy letters with a thick purple edge; the spoken word turns pink.",
+     "settings": dict(_PLAY, style_id="bubble")},
 ]
 
 

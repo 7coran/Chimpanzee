@@ -85,27 +85,35 @@ BUILTIN = [
          speaker_colors="highlight", max_lines=1, soft_shadow=True),
     dict(id="highlight_box", name="Highlight Box (Submagic style)", font="Poppins Black", size=108,
          highlight_style="box", highlight_color="#7B2FF7", outline=7, shadow=3, words_per_caption=3,
-         animation="pop", speaker_colors="highlight", highlight_scale=1.06, max_lines=1, soft_shadow=True),
+         animation="pop", speaker_colors="none", highlight_scale=1.06, max_lines=1, soft_shadow=True),
     dict(id="beast", name="Beast (MrBeast style)", font="Titan One", size=118, mode="reveal",
          highlight_color="#7CFF4F", outline=10, shadow=4, words_per_caption=4, animation="pop",
-         speaker_colors="highlight", max_lines=1, soft_shadow=True),
+         speaker_colors="none", max_lines=1, soft_shadow=True),
     dict(id="one_word", name="One Word (big and punchy)", font="Anton", size=190, mode="single",
          highlight_style="none", outline=11, shadow=5, words_per_caption=1, animation="bounce",
          speaker_colors="text", max_lines=1, emphasis=True, emphasis_color="#FFE600", soft_shadow=True),
     dict(id="condensed", name="Tall Yellow (gaming clip style)", font="Anton", size=150, mode="highlight",
          highlight_color="#FFD60A", highlight_scale=1.1, outline=10, shadow=0, words_per_caption=2,
-         max_chars=14, max_lines=1, animation="pop", speaker_colors="highlight", letter_spacing=1,
+         max_chars=14, max_lines=1, animation="pop", speaker_colors="none", letter_spacing=1,
          soft_shadow=True),
-    dict(id="comic", name="Gaming Comic", font="Bangers", size=140, outline=11, shadow=7,
+    dict(id="comic", name="Gaming Comic", font="Bangers", size=150, text_color="#FFFFFF", outline=11, shadow=7,
          mode="highlight", highlight_color="#FFD400", emphasis=True, emphasis_color="#FF7A00", words_per_caption=3,
-         animation="pop", speaker_colors="text", tilt=3, letter_spacing=2, max_lines=1),
-    dict(id="karaoke", name="Karaoke Fill", font="Poppins Black", size=104, uppercase=True,
+         animation="pop", speaker_colors="none", tilt=3, letter_spacing=2, max_lines=1),
+    dict(id="karaoke", name="Karaoke Fill", font="Poppins Black", size=116, uppercase=True,
          mode="karaoke", highlight_color="#FFE600", outline=8, words_per_caption=3, max_chars=16,
-         max_lines=1, animation="pop", speaker_colors="highlight", soft_shadow=True),
+         max_lines=1, animation="pop", speaker_colors="none", soft_shadow=True),
     dict(id="minimal", name="Clean (modern minimal)", font="Poppins SemiBold", size=96, uppercase=False,
          mode="highlight", highlight_style="none", outline=4, outline_color="#000000", shadow=0,
-         words_per_caption=4, max_chars=22, max_lines=1, animation="fade", speaker_colors="text",
+         words_per_caption=5, max_chars=24, max_lines=1, animation="none", linger=0.6, speaker_colors="text",
          strip_punctuation=True, soft_shadow=True),
+    dict(id="subtitle", name="Subtitles (calm, easy to read)", font="Poppins SemiBold", size=84, uppercase=False,
+         mode="highlight", highlight_style="none", outline=0, shadow=0, box=True, box_color="#000000",
+         box_alpha=0.6, box_text_color="#FFFFFF", words_per_caption=7, max_chars=24, max_lines=2,
+         animation="none", speaker_colors="none", linger=0.6, strip_punctuation=False, soft_shadow=False),
+    dict(id="bubble", name="Bubble (round, playful)", font="Luckiest Guy", size=128, uppercase=True,
+         text_color="#FFFFFF", mode="highlight", highlight_color="#FF5FD2", highlight_scale=1.15,
+         outline=12, outline_color="#2B0A5A", shadow=6, words_per_caption=3, max_chars=15, max_lines=1,
+         animation="bounce", speaker_colors="none", soft_shadow=True),
     dict(id="duo_tags", name="Duo Chat (names + colours)", font="Montserrat ExtraBold", size=100,
          mode="highlight", highlight_color="#FFFFFF", outline=9, words_per_caption=4, max_chars=18,
          animation="pop", speaker_colors="text", speaker_names=True, max_lines=1),
@@ -493,7 +501,8 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
                        f"\\shad0}}")
             add(cs, ce, sh_tags + plain, layer=0)
         name_info = ((speakers or {}).get(spk) or {})
-        named = n_speakers > 1 or not str(name_info.get("name", "Speaker")).startswith("Speaker ")
+        # only real names: "SPEAKER 1" over a caption looks like a bug (rename speakers in Edit → Captions)
+        named = not re.fullmatch(r"(?i)speaker\s*\d*|s\d+", str(name_info.get("name") or spk or "").strip())
         if st.get("speaker_names") and not is_event and named:
             name = name_info.get("name") or spk
             block_h = len(lines) * size * 1.1
