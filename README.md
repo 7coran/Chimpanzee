@@ -9,7 +9,8 @@ Reads your chat aloud, finds the best moments in your streams, and turns them in
 ## What it does
 - **Finds the moments:** pulls your viewers' clips and scans whole streams for the best bits. Chat spikes, laughs, "clip it", fights and AI ratings go into a 0–99 score. Pick 15 s, 1 min or 3 min, or ask for a topic ("the boss fight"). Cuts start and end on full sentences.
 - **Makes the reel:** facecam on top and game below (or any of 16 looks), with word-by-word captions in styles like Hormozi, Beast and Karaoke. Every look previews on an example reel before you use it.
-- **Editor built for speed:** free face/game boxes, a timeline you can split and trim, sound effects, stickers, zoom punches and text pops, or one click of "Auto effects". Jump to the next clip without leaving the editor.
+- **Editor built for speed:** free face, game and chat boxes (found for you) and a live reel preview that plays with the clip. Split and trim on the timeline, then jump to the next clip without leaving the editor.
+- **Review in seconds:** keep or skip each clip, and swap the face and game boxes with one key.
 - **Optional green screen:** CorridorKey 2.0 keys your facecam (one-click download).
 - **Posts it:** to YouTube, TikTok, Instagram and Facebook. You sign in to each site normally, with no API keys. Gemini writes the caption in your chosen style.
 - **Tracks results:** views, likes, shares and retention are read back by themselves every few hours. A/B tests pick their own winner.

@@ -8,16 +8,14 @@
 
 **New in this version**
 
-- **Editor overhaul:**
-  - A timeline with lanes for the clip, the captions and the effects. Zoom, snapping, S to split, Delete to cut, and drag edges to trim.
-  - **Effects:** sounds, stickers, text pops, zoom punches and shakes, your own pictures/GIFs/sounds and your channel's 7TV/BTTV/FFZ emotes. Drag them onto the timeline or the picture.
-  - **Auto effects** (Subtle / Normal / Lots) places them on laughs, shouts and punchlines.
-  - **Batch:** ◀ ▶ moves between clips, **Done → next** (Ctrl+Enter), and **Apply to next…** copies the layout, captions and effects onto the next clips.
-- **Find the best:**
-  - Every moment gets a 0–99 score built from Hook, Payoff, Chat and Audio.
-  - Choose the clip length (15–30 s, 30–60 s, 1–3 min), or search a topic ("About…").
-  - Cuts start and end on whole sentences, and a clip ends before "clip it".
-  - Chat asking to clip it and fights in the game sound both push a moment up.
-  - Overlapping moments are dropped, and Review has **Find again**.
-- **Results tracked by themselves:** views, likes, comments, shares and retention are read from each post every 3 hours and on start, using your normal sign-ins. They show on Home and Upload ("How they're doing"), and A/B tests fill in their own numbers.
-- Example Look preview, and the Hormozi, Beast, Green Box, Gamer Glow and Soft caption styles (from 1.25.1).
+- **Edit:**
+  - The reel preview now plays live alongside the source clip, frame-for-frame with no delay. Box moves show instantly. **Exact preview** still makes the real reel with sound.
+  - **Chat finder:** stream chat is found and boxed in green. "Show chat in the reel" puts it on the reel, where you can drag and resize it. Switch it off per clip, or for every clip in Settings.
+  - Effects are gone, so the editor is simpler.
+- **Review:** swap the face and gameplay boxes without leaving Review, using the little picture chips, **Swap**, or B / G / S. The reel is made again by itself.
+- **Better box detection:** game windows, webcams and side-by-side panels are found more precisely, without black bars.
+- **Title at the start** is now off by default in every ready-made look.
+- **Fixes:**
+  - Opening Chimpanzee twice brings the open window forward instead of starting a second copy.
+  - A renamed clip no longer keeps its old title on the video.
+  - Updates swap in the new window program even while the old one is running.
