@@ -141,10 +141,11 @@ QUALITY = {
     # name: (nvenc cq, x264 crf, max Mbit/s). Twitch clips arrive at well under 1 Mbit/s and every site
     # re-compresses uploads, so past this point extra bits only copy the source's own blockiness.
     # Measured on a real clip: x264 CRF 22 matched the old CRF 18 render (SSIM 0.995, PSNR 46 dB) at half the
-    # size; the graphics-card encoder needs a couple more steps of CQ for the same size.
-    "high": (25, 22, 8),
-    "balanced": (28, 24, 6),
-    "small": (31, 26, 4),
+    # size. On the graphics card, CQ 25 still came out at 53.7 dB against the old CQ 19 render (identical to
+    # the eye; ~45 dB and up can't be told apart), so "high" sits at CQ 29.
+    "high": (29, 22, 6),
+    "balanced": (31, 24, 4),
+    "small": (33, 26, 3),
 }
 TIKTOK_PHONE_LIMIT_MB = 280   # the smallest upload limit of the four sites (TikTok app: 287 MB)
 
@@ -162,7 +163,7 @@ def encoder_args(encoder, quality="high", duration=None):
         # the graphics card does the encoding, leaving the processor free; p5 + lookahead + AQ is close to
         # x264 'slow' quality at a fraction of the time
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(cq), "-b:v", "0",
-                *rate, "-profile:v", "high", "-rc-lookahead", "20", "-bf", "3", "-b_ref_mode", "middle",
+                *rate, "-profile:v", "high", "-rc-lookahead", "20", "-multipass", "qres", "-bf", "3", "-b_ref_mode", "middle",
                 "-spatial-aq", "1", "-temporal-aq", "1", "-g", "120", "-pix_fmt", "yuv420p", *tags]
     # no NVIDIA card: 'fast' is about twice as quick as 'medium' and at CRF 18 looks the same after the
     # sites re-compress it
