@@ -161,7 +161,8 @@ class SherpaVoices:
             for i, (name, gender) in enumerate(info["voices"]):
                 rows.append({"id": f"{SHERPA_PREFIX}{key}:{i}", "name": name, "accent": "English (US)",
                              "locale": "en-US", "gender": gender, "type": info["type"],
-                             "quality": f"{info['label']} {info['year']}", "new": True})
+                             "quality": f"{info['label']} {info['year']}" + (" · recommended" if key == "supertonic"
+                                                                              else ""), "new": True})
         for name, path in self.custom_voices():
             sample = name in POCKET_SAMPLES and path.startswith(self.model_dir("pocket"))
             rows.append({"id": CLONE_PREFIX + name, "name": name.title(),

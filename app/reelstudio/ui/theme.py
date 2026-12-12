@@ -211,7 +211,8 @@ def _configure_clam(style, p):
     style.configure("Treeview.Heading", background=p["bg"], foreground=p["fg"], bordercolor=p["border"])
     style.map("Treeview.Heading", background=[("active", p["field"])])
     style.configure("TCheckbutton", background=p["bg"], foreground=p["fg"], indicatorbackground=p["field"])
-    style.map("TCheckbutton", indicatorbackground=[("selected", p["select"])])
+    style.map("TCheckbutton", indicatorbackground=[("selected", p["select"])], background=[("active", p["bg"])],
+              foreground=[("active", p["fg"])])
     style.configure("TRadiobutton", background=p["bg"], foreground=p["fg"], indicatorbackground=p["field"])
     style.map("TRadiobutton", indicatorbackground=[("selected", p["select"])], background=[("active", p["bg"])])
     style.configure("TLabelframe", background=p["bg"], bordercolor=p["border"])

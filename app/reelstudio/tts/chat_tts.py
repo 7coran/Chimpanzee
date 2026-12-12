@@ -254,6 +254,7 @@ DEFAULT_SETTINGS = {
     "x_dedupe": False,       # skip a message that was just read
     "x_name_once": False,    # don't repeat the name if the same viewer talks twice in a row
     "x_log": True,           # remember what was read (Reel Studio captions it in clips)
+    "even_volume": True,     # same loudness for every voice, and no dead air before/after
 }
 
 # "Add common chat slang" in the word swaps window
@@ -883,6 +884,37 @@ def mci(command):
     return buf.value
 
 
+def tidy_wav(path, target_db=-19.0):
+    """Trim the silence before/after a message and bring it to the same loudness as the others,
+    so a quiet voice isn't drowned out and a loud one doesn't blast. Mono 16-bit wav only."""
+    import numpy as np
+    try:
+        with wave.open(path, "rb") as w:
+            if w.getnchannels() != 1 or w.getsampwidth() != 2:
+                return
+            sr = w.getframerate()
+            a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("float32") / 32768.0
+    except (OSError, wave.Error, EOFError):
+        return
+    if a.size < sr // 10:
+        return
+    loud = np.flatnonzero(np.abs(a) > 0.006)
+    if loud.size:
+        pad = int(0.04 * sr)
+        a = a[max(0, loud[0] - pad):min(a.size, loud[-1] + pad)]
+    voiced = a[np.abs(a) > 0.006]
+    rms = float(np.sqrt(np.mean(np.square(voiced)))) if voiced.size else 0.0
+    if rms > 1e-4:
+        gain = 10 ** ((target_db - 20 * np.log10(rms)) / 20)
+        gain = min(max(gain, 0.3), 4.0, 0.97 / max(1e-6, float(np.max(np.abs(a)))) if a.size else 1.0)
+        a = a * gain
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(a, -1, 1) * 32767).astype("<i2").tobytes())
+
+
 class Speaker:
     """Two workers: one makes audio (getting the next message ready early), one plays it."""
 
@@ -891,6 +923,7 @@ class Speaker:
         self.piper, self.kokoro, self.windows = engines[:3]
         self.sherpa = engines[3] if len(engines) > 3 else None
         self.gate = None          # experimental: MicGate - wait for the streamer to stop talking
+        self.even_volume = True   # same loudness for every voice
         self.speedup = False      # experimental: talk faster when there's a backlog
         self.jobs = queue.PriorityQueue()
         self.ready = queue.Queue(maxsize=2)  # clips made and waiting to play
@@ -1095,6 +1128,8 @@ class Speaker:
                 if e.__class__.__name__ != "NoAudioReceived":
                     self.edge_down_until = time.time() + 60  # stop waiting on it for a minute
                 raise
+        if self.even_volume and path.endswith(".wav"):
+            tidy_wav(path)
         return path
 
     def cached_audio(self, job):
@@ -1905,21 +1940,24 @@ class App:
         ttk.Label(top, textvariable=self.status_var).pack(side="left")
         Tip(channel_entry, "Your Twitch channel name - the bit after twitch.tv/")
         if self.embedded:  # the clips viewers make, gathered for review
-            review = ttk.Button(top, text="Review stream clips…", command=self.host.review_stream_clips)
-            review.pack(side="right")
-            Tip(review, "The clips viewers made during your streams: watch the reels, tick the good ones, post them")
-            grab = ttk.Button(top, text="Get this stream's clips now", command=lambda: self.host.stream_watch.collect_now(
-                self.channel_var.get().strip() or self.s.get("channel")))
-            grab.pack(side="right", padx=6)
-            Tip(grab, "While connected, Reel Studio does this by itself when your stream ends. This button grabs "
-                      "the clips made so far (or from your last stream) right now.")
+            row = ttk.Frame(tab)
+            row.pack(fill="x", pady=(8, 0))
+            ttk.Label(row, text="Clips viewers make").pack(side="left")
             self.collect_var = tk.BooleanVar(value=bool(self.host.settings.get("collect_stream_clips", True)))
-            cc = ttk.Checkbutton(top, text="Gather clips when my stream ends", variable=self.collect_var,
+            cc = ttk.Checkbutton(row, text="Gather them when my stream ends", variable=self.collect_var,
                                  command=lambda: self.host.settings.set("collect_stream_clips",
                                                                         bool(self.collect_var.get())))
-            cc.pack(side="right", padx=6)
+            cc.pack(side="left", padx=(10, 12))
             Tip(cc, "Checks every 2 minutes whether you're live. When the stream ends it downloads the clips viewers "
                     "made, makes their reels (nothing is posted) and opens them for you to review.")
+            review = ttk.Button(row, text="Review stream clips…", command=self.host.review_stream_clips)
+            review.pack(side="left")
+            Tip(review, "The clips viewers made during your streams: watch the reels, tick the good ones, post them")
+            grab = ttk.Button(row, text="Get them now", command=lambda: self.host.stream_watch.collect_now(
+                self.channel_var.get().strip() or self.s.get("channel")))
+            grab.pack(side="left", padx=6)
+            Tip(grab, "While connected, Reel Studio does this by itself when your stream ends. This button grabs "
+                      "the clips made so far (or from your last stream) right now.")
 
         controls = ttk.Frame(tab)
         controls.pack(fill="x", pady=(12, 6))
@@ -2279,6 +2317,9 @@ class App:
               tip="When someone picks a new voice, it says \"bob now sounds like this\" in that voice")
         check(reading, "speak_list", "Read out the voice list when someone types !voice", 4)
         check(reading, "random_for_new", "Give new viewers a random voice", 5)
+        check(reading, "even_volume", "Same volume for every voice, no pause before each message", 8,
+              tip="Evens out loud and quiet voices and trims the silence some voices start with. "
+                  "Microsoft's online voices are already even.")
         field(reading, "max_chars", "Longest message (characters)", 6, spin=(0, 500, 10),
               tip="Longer messages get cut off. 0 = no limit")
         ttk.Label(reading, text="Say these differently").grid(row=7, column=0, sticky="w", pady=4, padx=(0, 10))
@@ -3830,6 +3871,7 @@ class App:
 
     # ----- new bits: experimental, speed test, custom voices ----- #
     def apply_experimental(self):
+        self.speaker.even_volume = bool(self.s.get("even_volume", True))
         self.speaker.speedup = bool(self.s.get("x_speedup"))
         mic = self.s.get("x_mic") or ""
         mic = "" if mic.startswith("Default") else mic

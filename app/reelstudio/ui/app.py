@@ -101,7 +101,7 @@ class App:
                      "ab": (self.ab_tab.frame, "A/B tests"), "styles": (self.style_tab.frame, "Caption styles"),
                      "engines": (self.engines.frame, "Transcription"),
                      "settings": (self.settings_tab.frame, "Settings")}
-        self.advanced = ("styles", "engines")
+        self.advanced = ("moments", "edit", "presets", "ab", "styles", "engines")
         self._layout_tabs()
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=4, pady=(2, 4))
@@ -223,7 +223,7 @@ class App:
                               command=lambda: (self.settings.set("theme", self.theme_var.get()), self.retheme()))
         v.add_separator()
         self.adv_var = tk.BooleanVar(value=bool(self.settings.get("advanced_tabs")))
-        v.add_checkbutton(label="Show all tabs (Caption styles, Transcription)", variable=self.adv_var,
+        v.add_checkbutton(label="Show all tabs (Find moments, Edit, Presets, A/B tests, Caption styles, Transcription)", variable=self.adv_var,
                           command=lambda: (self.settings.set("advanced_tabs", bool(self.adv_var.get())),
                                            self._layout_tabs()))
         m.add_cascade(label="View", menu=v, underline=0)

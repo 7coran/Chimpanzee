@@ -47,8 +47,7 @@ class SpeechPicker(ttk.LabelFrame):
         self.inst_btn = ttk.Button(self, text="Install", command=self._install)
         self.desc = ttk.Label(self, wraplength=620, justify="left")
         self.desc.grid(row=1, column=1, columnspan=3, sticky="w", padx=8, pady=(2, 0))
-        ttk.Label(self, text=NOT_RECOMMENDED, style="Muted.TLabel", wraplength=620, justify="left").grid(
-            row=2, column=1, columnspan=3, sticky="w", padx=8, pady=(2, 6))
+
         b = ttk.Frame(self)
         b.grid(row=3, column=1, columnspan=3, sticky="w", padx=8)
         ttk.Button(b, text="More options (voice isolation, language)", command=lambda: app.show_tab("engines")).pack(

@@ -49,7 +49,7 @@ class HomeTab:
         r0 = ttk.Frame(src)
         r0.pack(fill="x")
         ttk.Label(r0, text="Twitch channel").pack(side="left")
-        self.channel = tk.StringVar(value=s.get("twitch_channel") or "")
+        self.channel = tk.StringVar(value=s.get("twitch_channel") or _tts_channel())
         e = self.channel_entry = ttk.Entry(r0, textvariable=self.channel, width=24)
         e.pack(side="left", padx=(6, 16))
         e.bind("<FocusOut>", lambda ev: self._tidy_channel())
@@ -81,8 +81,21 @@ class HomeTab:
             rb.pack(side="left", padx=(0, 16))
             tip(rb, help_)
 
+        more = ttk.Frame(src)
+        more.pack(fill="x", pady=(6, 0))
+        self.more_on = tk.BooleanVar(value=bool(s.get("home_more")))
         r2 = ttk.Frame(src)
-        r2.pack(fill="x", pady=(8, 0))
+
+        def toggle_more():
+            s.set("home_more", bool(self.more_on.get()))
+            if self.more_on.get():
+                r2.pack(fill="x", pady=(8, 0), after=more)
+            else:
+                r2.pack_forget()
+        ttk.Checkbutton(more, text="More options (how many, minimum views…)", variable=self.more_on,
+                        command=toggle_more).pack(side="left")
+        if self.more_on.get():
+            r2.pack(fill="x", pady=(8, 0))
         ttk.Label(r2, text="Up to").pack(side="left")
         self.limit = tk.IntVar(value=int(s.get("import_limit") or 10))
         sp = ttk.Spinbox(r2, from_=1, to=50, textvariable=self.limit, width=4,
@@ -524,3 +537,12 @@ class HomeTab:
             m.add_separator()
             m.add_command(label="Try the failed posts again", command=lambda: self.app.retry_posts(row))
         m.tk_popup(e.x_root, e.y_root)
+
+
+def _tts_channel():
+    """The channel Chat TTS reads, so it only has to be typed once."""
+    try:
+        from ..tts.chat_tts import load_data
+        return load_data()["settings"].get("channel") or ""
+    except Exception:
+        return ""
