@@ -130,7 +130,8 @@ def refresh_boxes(proj):
         if lay.get("game_manual") and lay.get("game_box"):
             lay["game_box"] = fit_aspect(lay["game_box"], ga, sw, sh, mode="area")
         else:
-            lay["game_box"] = default_game_box(sw, sh, ga, exclude if fa else None)
+            g = (analysis or {}).get("game") or {}
+            lay["game_box"] = default_game_box(sw, sh, ga, exclude if fa else None, g.get("content"), g.get("focus"))
             if avoid:
                 lay["game_box"] = _dodge_game(lay["game_box"], avoid, ga, sw, sh)
     return proj

@@ -105,15 +105,23 @@ def analyse(src, info, progress=None, cancel=None):
         except Exception as e:
             log.warning("Caption search failed: %s", e)
     clusters = _cluster(samples)
+    edges = None
+    if len(colors) >= 4:
+        try:
+            from .regions import Edges
+            edges = Edges(colors)
+        except Exception as e:
+            log.warning("Border search failed: %s", e)
     if not clusters:
+        result["game"] = _game(colors, grays, sw, sh, None, edges)
         try:
             from .regions import find_regions
-            result["regions"] = find_regions(colors, grays, sw, sh, [])
+            result["regions"] = find_regions(colors, grays, sw, sh, [], result["game"], edges)
         except Exception:
             result["regions"] = []
         return result
     total = len(samples)
-    for c in clusters[:3]:
+    for c in clusters[:6]:
         boxes = np.array([d[:4] for _, d in c["hits"]])
         med = np.median(boxes, axis=0)
         centers = boxes[:, :2] + boxes[:, 2:] / 2
@@ -126,21 +134,61 @@ def analyse(src, info, progress=None, cancel=None):
             "track": _track(c["hits"], samples, sw, sh) if spread >= 0.25 else None,
         }
         result["faces"].append(entry)
+    result["faces"] = _merge_faces(result["faces"])[:3]
     result["main"] = result["faces"][0]
     if result["main"]["static"] and gx_frames:
         try:
-            result["cam_rect"] = _find_overlay(result["main"]["box"], gx_frames, gy_frames, grays, sw, sh)
+            from .regions import find_cam
+            result["cam_rect"] = find_cam(colors, result["main"]["box"], sw, sh, edges) if edges else None
         except Exception as e:  # never fatal
-            log.warning("Overlay search failed: %s", e)
+            log.warning("Webcam border search failed: %s", e)
+        if not result["cam_rect"]:
+            try:
+                result["cam_rect"] = _find_overlay(result["main"]["box"], gx_frames, gy_frames, grays, sw, sh)
+            except Exception as e:  # never fatal
+                log.warning("Overlay search failed: %s", e)
+    result["game"] = _game(colors, grays, sw, sh, result["cam_rect"], edges)
     try:
         from .regions import find_regions
-        result["regions"] = find_regions(colors, grays, sw, sh, result["faces"])
+        result["regions"] = find_regions(colors, grays, sw, sh, result["faces"], result["game"], edges,
+                                         result["cam_rect"])
     except Exception as e:
         log.warning("Panel search failed: %s", e)
         result["regions"] = []
     log.info("Face analysis: %d samples, %d clusters, main=%s, cam=%s", total, len(clusters),
              result["main"]["box"], result["cam_rect"])
     return result
+
+
+def _game(colors, grays, sw, sh, cam, edges):
+    """Where the gameplay is (see regions.find_game), or None. Never fatal."""
+    try:
+        from .regions import find_game
+        return find_game(colors, grays, sw, sh, cam, edges)
+    except Exception as e:
+        log.warning("Gameplay search failed: %s", e)
+        return None
+
+
+def _merge_faces(faces):
+    """A face that stays put can be found as several tracks (the detector misses it for a while in between):
+    one face in one place is one entry, so picking 'the other face' never picks the same one again."""
+    out = []
+    for f in faces:
+        same = next((o for o in out if o["static"] and f["static"] and _iou(o["box"], f["box"]) > 0.4), None)
+        if same:
+            same["presence"] = min(1.0, same["presence"] + f["presence"])
+            same["score"] += f["score"]
+        else:
+            out.append(f)
+    return out
+
+
+def _iou(a, b):
+    ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    return inter / max(1e-6, a[2] * a[3] + b[2] * b[3] - inter)
 
 
 def _text_mask(small):

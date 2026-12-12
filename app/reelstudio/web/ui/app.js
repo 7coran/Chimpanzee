@@ -1707,15 +1707,78 @@ PAGES.review = (el) => {
     const player = new Player(right, { emptyText: "Pick a clip to watch it", pageKeys: true });
     const info = h("div", { class: "rinfo" });
     right.append(info);
+    // ---- face / gameplay boxes: what the detector found, swapped with a click (or B / G / S)
+    let B = null, waitReel = null, remakeT = null, remakePid = null;
+    const boxBar = h("div", { class: "boxbar" });
+    const still = h("div", { class: "rstill hidden", title: "Play to watch it with the new boxes", onclick: () => player.play() }, h("img", { alt: "" }), h("span", { class: "rstill-note" }, "New boxes - the reel is being made again"));
+    player.stage.append(still);
+    const hideStill = () => still.classList.add("hidden");
+    player.va.addEventListener("play", () => {
+      if (still.classList.contains("hidden")) return;
+      hideStill();
+      const p = R && R.rows.find((x) => x.id === sel), proj = S.snap && S.snap.projects.find((x) => x.id === sel);
+      if (p && p.stale && proj) playClip(player, proj, { live: true });     // the old reel has the old boxes: preview the new ones
+    });
+    async function loadBoxes(id) { const r = await get("/api/review/boxes?pid=" + id).catch(() => null); if (r && sel === id) { B = r; drawBoxes(); } }
+    function remakeSoon(id, ms = 2500) {
+      if (remakePid && remakePid !== id) remakeNow();
+      clearTimeout(remakeT); remakePid = id;
+      remakeT = setTimeout(remakeNow, ms);
+    }
+    function remakeNow() { clearTimeout(remakeT); const id = remakePid; remakeT = remakePid = null; if (id) act("rs.remake", { pid: id }).catch(() => { }); }
+    async function boxAct(op, which, key) {
+      if (!sel || !B) return;
+      const id = sel, t = player.item ? player.sourceTime() : null;
+      const r = await act("rs.boxes", { pid: id, op, which, key }).catch(() => null);
+      if (!r || sel !== id) return;
+      B = r; drawBoxes();
+      if (!r.stale) { hideStill(); if (remakePid === id) { clearTimeout(remakeT); remakeT = remakePid = null; } }
+      else {                  // the reel was made with the old boxes: show a still with the new ones straight away
+        waitReel = id;
+        player.pause();
+        const at = t != null && isFinite(t) ? t : (R.rows.find((x) => x.id === id) || {}).trim0 || 0;
+        still.querySelector("img").src = withT(`/api/still?pid=${id}&src=${(+at).toFixed(2)}&r=${Date.now()}`);
+        still.classList.remove("hidden");
+        remakeSoon(id);
+      }
+      const nm = (list, k) => ((list || []).find((c) => c.key === k) || {}).label || "";
+      if (op === "swap") toast(r.swapped ? "Swapped the face and gameplay boxes" : "Swapped back");
+      else if (op !== "pick") toast(which === "face" ? `Face: ${nm(r.face, r.face_on)}` : `Gameplay: ${nm(r.game, r.game_on)}`);
+    }
+    function chip(c, which, on) {
+      const k = 30 / Math.max(1, c.rect[3]), w = Math.max(22, Math.min(58, Math.round(c.rect[2] * k)));
+      const fx = (w - c.rect[2] * k) / 2;
+      return h("button", { class: "bchip " + which + (on ? " on" : ""), title: c.label + (on ? " (in use)" : " - click to use it"),
+        style: { width: w + "px", backgroundImage: `url("${frameUrl()}")`, backgroundSize: `${B.w * k}px ${B.h * k}px`, backgroundPosition: `${fx - c.rect[0] * k}px ${-c.rect[1] * k}px` },
+        onclick: (e) => { e.currentTarget.blur(); if (!on) boxAct("pick", which, c.key); } });
+    }
+    function frameUrl() {
+      const p = R && R.rows.find((x) => x.id === sel);
+      const at = p ? Math.round(((p.trim0 || 0) + Math.min(4, (p.dur || 10) * 0.3)) * 10) / 10 : 1;
+      return withT(`/api/frame?pid=${sel}&at=${at}`);
+    }
+    function drawBoxes() {
+      if (!B || B.none || B.pid !== sel || (!B.face.length && !B.game.length)) {
+        fill(boxBar, B && B.looking ? h("span", { class: "muted small" }, "Looking for the face and gameplay…") : null);
+        return;
+      }
+      const group = (which, label, list) => list.length ? h("div", { class: "bgroup" }, h("span", { class: "blbl " + which, title: which === "face" ? "The yellow box - goes in the face part of the reel" : "The blue box - goes in the gameplay part of the reel" }, label),
+        list.map((c) => chip(c, which, c.key === B[which + "_on"])), list.filter((c) => c.key !== "hand").length > 1 ? h("kbd", { title: `${which === "face" ? "B" : "G"} = next one, Shift+${which === "face" ? "B" : "G"} = the one before` }, which === "face" ? "B" : "G") : null) : null;
+      fill(boxBar, group("face", "Face", B.face), group("game", "Game", B.game), h("span", { class: "grow" }),
+        B.swap ? h("button", { class: "ghost small bswap" + (B.swapped ? " on" : ""), title: "Swap the face and gameplay boxes - for when they're the wrong way round (S)", onclick: (e) => { e.currentTarget.blur(); boxAct("swap"); } }, "⇅ Swap", h("kbd", {}, "S")) : null);
+    }
     async function load() { R = await get("/api/review/stream?sid=" + (sid || "")).catch(() => null); if (R) { sid = R.sid; if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id)); draw(); } }
     const ract = async (a, args = {}) => { const r = await act(a, { sid, ...args }); if (r && r.rows) { R = r; draw(); } return r; };
     function pick(id, autoplay, fromClick) {
       if (fromClick && id === sel && player.item) { player.toggle(); return; }    // the one playing: pause / play
+      if (id !== sel) { if (remakePid) remakeNow(); B = null; fill(boxBar); }
       sel = id; const p = R.rows.find((x) => x.id === id); if (!p) return;
+      hideStill(); waitReel = p.stale ? id : null;
       const proj = S.snap && S.snap.projects.find((x) => x.id === id);
       const m = proj ? reelMap(proj) : {};
       player.load({ src: p.reel ? media(p.reel) + "&v=" + Date.now() : "", alt: withT("/proxy.mp4?pid=" + id), title: p.title,
-        sub: [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · ") + (p.reel ? "" : " · reel not made yet"), ...m }, autoplay);
+        sub: [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · ") + (p.reel ? (p.stale ? " · boxes changed - being made again" : "") : " · reel not made yet"), ...m }, autoplay);
+      if (!B || B.pid !== id) loadBoxes(id);
       draw();
     }
     function step(d, autoplay) {
@@ -1755,6 +1818,12 @@ PAGES.review = (el) => {
             h("button", { class: "btn primary", disabled: !R.kept, onclick: async () => { const r = await ract("rs.post", { accounts: [...acc] }); if (r) toast(`Posting ${r.posting} clip(s)`); } }, "📤 Post the kept ones"),
             h("button", { class: "ghost", onclick: async () => { if (!R.skipped) return toast("Nothing skipped yet - press X on the ones you don't want."); if (await ask("Remove the skipped clips?", `${R.skipped} skipped clip(s) are taken off your clip list. The downloaded files stay in the Imported clips folder.`, "Remove")) ract("rs.remove_skipped"); } }, "Remove the skipped ones"))));
       const p = R.rows.find((x) => x.id === sel);
+      if (p) {
+        // the reel was made again (new boxes): play the new one
+        if (waitReel === p.id && p.reel && !p.stale && !p.rendering) { waitReel = null; setTimeout(() => pick(p.id, false)); }
+        else if (p.stale && !p.rendering && p.state === "ready" && remakePid !== p.id) remakeSoon(p.id, 800);
+        if (B && B.pid === p.id && B.looking && p.state !== "being made") loadBoxes(p.id);
+      }
       fill(info, p ? [
         h("div", { class: "row decide" },
           h("button", { class: "btn primary big", onclick: () => decide(true) }, "✓ Keep", h("kbd", {}, "K")),
@@ -1762,11 +1831,12 @@ PAGES.review = (el) => {
           h("button", { class: "ghost", title: "Previous (↑)", onclick: () => step(-1, true) }, "◀"), h("button", { class: "ghost", title: "Next (↓)", onclick: () => step(1, true) }, "▶"),
           h("span", { class: "grow" }),
           h("button", { class: "ghost", title: "Opens at the moment you're watching", onclick: () => editAt(p.id, player) }, "✏ Edit")),
+        boxBar,
         h("div", { class: "row" }, h("span", { class: "muted" }, "Starts or ends too soon?"),
           h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 5, after: 0 }); toast("Getting a longer version from the stream…"); } }, "+5 s before"),
           h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 0, after: 10 }); toast("Getting a longer version from the stream…"); } }, "+10 s after"),
           h("span", { class: "muted small" }, "(from the saved stream, then the reel is made again)")),
-        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · click the playing clip to pause")] : null);
+        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · B face box · G game box · S swap them")] : null);
     }
     const keys = (e) => {
       if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
@@ -1774,12 +1844,14 @@ PAGES.review = (el) => {
       const k = e.key.toLowerCase();
       if (k === "k") { e.preventDefault(); decide(true); } else if (k === "x" || e.key === "Delete") { e.preventDefault(); decide(false); }
       else if (e.key === "ArrowDown") { e.preventDefault(); step(1, true); } else if (e.key === "ArrowUp") { e.preventDefault(); step(-1, true); }
+      else if (k === "b" || k === "g") { e.preventDefault(); if (!e.repeat) boxAct(e.shiftKey ? "prev" : "next", k === "b" ? "face" : "game"); }
+      else if (k === "s") { e.preventDefault(); if (!e.repeat && B && B.swap) boxAct("swap"); }
       else player.key(e);
     };
     document.addEventListener("keydown", keys);
     const off = onSnap(() => load());
     load();
-    return () => { off(); document.removeEventListener("keydown", keys); player.clear(); };
+    return () => { off(); document.removeEventListener("keydown", keys); if (remakePid) remakeNow(); player.clear(); still.remove(); };
   }
 
   // ---- whole streams

@@ -1809,6 +1809,16 @@ class Handler(BaseHTTPRequestHandler):
                 from . import review
                 sid = q.get("sid", [""])[0]
                 return self._send(200, s.bridge.call(lambda: review.stream_state(s.app, sid)))
+            if path == "/api/review/boxes":
+                from . import review
+                pid = q.get("pid", [""])[0]
+                return self._send(200, s.bridge.call(lambda: review.boxes_state(s.app, pid)))
+            if path == "/api/frame":
+                from . import review
+                pid, t = q.get("pid", [""])[0], float(q.get("at", ["0"])[0] or 0)
+                f = review.source_frame(s.app, pid, t)
+                return self._send(200, f.read_bytes(), "image/jpeg", {"Cache-Control": "max-age=3600"}) if f else \
+                    self._send(404, {"error": "no clip"})
             if path == "/api/review/vod":
                 from . import review
                 vid, g = q.get("vid", [""])[0], q.get("graph", [""])[0] == "1"

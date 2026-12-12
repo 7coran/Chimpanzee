@@ -62,13 +62,51 @@ def stream_state(app, sid=None):
                      "game": o.get("game") or "", "dur": float(p["info"].get("duration") or 0), "state": state,
                      "posted": posted, "decision": "keep" if p["id"] in ticked else "skip" if p["id"] in skipped else "",
                      "reel": p["output"] if _ready(p) else "", "w": p["info"].get("width"), "h": p["info"].get("height"),
-                     "trim0": float((p.get("trim") or [0])[0] or 0)})
+                     "trim0": float((p.get("trim") or [0])[0] or 0), "stale": bool(p.get("reel_stale")),
+                     "rendering": st.get("render") in ("queued", "running")})
     out.update(rows=rows, kept=len(ticked & set(sess["pids"])), skipped=len(skipped & set(sess["pids"])),
                label=sc.fmt_session(sess), reviewed=bool(sess.get("reviewed")))
     return out
 
 
+def boxes_state(app, pid):
+    """The face / gameplay boxes Review can swap between, for one clip."""
+    from .. import boxes
+    p = app.projects.get(pid)
+    if not p:
+        return {"none": True}
+    st = p.get("status") or {}
+    return dict(boxes.choices(p), pid=pid, looking=st.get("face") == "running", stale=bool(p.get("reel_stale")))
+
+
+def source_frame(app, pid, t):
+    """One frame of the clip itself (480 px wide, cached): the box choices are cut out of it."""
+    import subprocess
+    from .. import ffmpeg_tools
+    p = app.projects.get(pid)
+    if not p or not Path(str(p.get("source") or "")).exists():
+        return None
+    src = Path(p["source"])
+    t = max(0.0, min(float(t), float(p["info"].get("duration") or 1) - 0.1))
+    out = paths.WORK_DIR / "frames" / f"{pid}-{int(src.stat().st_mtime)}-{t:.1f}.jpg"
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(src),
+           "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(out)]
+    subprocess.run([str(c) for c in cmd], capture_output=True, timeout=60,
+                   creationflags=0x08000000 if paths.IS_WINDOWS else 0)
+    return out if out.exists() else None
+
+
 def stream_action(app, name, a):
+    if name == "rs.boxes":          # pick / next / prev / swap the face and gameplay boxes
+        from .. import boxes
+        boxes.apply(app, a["pid"], a.get("op", "pick"), a.get("which"), a.get("key"))
+        return boxes_state(app, a["pid"])
+    if name == "rs.remake":
+        from .. import boxes
+        return {"remade": boxes.remake(app, a["pid"])}
     sess = _sess(app, a.get("sid"))
     if name == "rs.collect":
         app.stream_watch.collect_now(a.get("channel") or None)

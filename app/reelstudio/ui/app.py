@@ -1090,7 +1090,9 @@ class App:
 
         def work(job, progress):
             if not preview_seconds:
+                import time as _t
                 p["status"]["render"] = "running"
+                job.made_from = _t.time()       # boxes changed after this (reel_stale) need another render
             from .. import keyer
             if keyer.state(p) == "needed" and keyer.installed():      # green screen first (CorridorKey)
                 keyer.make(p, lambda f, m="": progress(f * 0.6, m), job.cancel)
@@ -1105,6 +1107,8 @@ class App:
                 p["error"] = ""
                 p["output"] = str(job.result)
                 p["rendered_at"] = now_stamp()
+                if float(p.get("reel_stale") or 0) <= getattr(job, "made_from", 0):
+                    p.pop("reel_stale", None)
                 self.project_changed(pid)
             if open_after:
                 from ..util import open_path
@@ -1272,12 +1276,13 @@ class App:
                     video = str(render.render(vp, out, self.settings, self.styles, progress, job.cancel))
                 renders[acc["id"]] = {"key": key, "path": video}
                 entry["sticky"] = sticky.summary(acc, self.styles)
-            elif not video or not Path(video).exists():
+            elif not video or not Path(video).exists() or p.get("reel_stale"):
                 progress(0, "Making the reel…")
                 video = str(render.render(p, render.output_name(p, self.settings), self.settings, self.styles,
                                           progress, job.cancel))
                 p["output"] = video
                 p["status"]["render"] = "done"
+                p.pop("reel_stale", None)
             entry["video"] = video
             meta = up.build_meta(vp, self.settings, acc["platform"])
             if override:

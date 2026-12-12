@@ -119,25 +119,32 @@ def fit_aspect(box, aspect, src_w, src_h, mode="shrink"):
     return clamp_box([cx - w / 2, cy - h / 2, w, h], src_w, src_h)
 
 
-def default_game_box(src_w, src_h, aspect, exclude=None):
-    """Full-height crop of the gameplay, centred, nudged away from the facecam."""
-    h = src_h
+def default_game_box(src_w, src_h, aspect, exclude=None, area=None, focus=None):
+    """Full-height crop of the gameplay, centred, nudged away from the facecam.
+    area: the part of the picture with the game in it (no black bars); focus: [x, y] where the action
+    mostly is - the crop is centred there instead of on the middle (both optional, from face.analyse)."""
+    ax, ay, aw, ah = area if area and area[2] > 16 and area[3] > 16 else (0, 0, src_w, src_h)
+    h = ah
     w = h * aspect
-    if w > src_w:
-        w = src_w
+    if w > aw:
+        w = aw
         h = w / aspect
-    cx = src_w / 2
+    cx = ax + aw / 2
+    cy = ay + ah / 2
+    if focus:
+        cx = min(max(float(focus[0]), ax + w / 2), ax + aw - w / 2)
+        cy = min(max(float(focus[1]), ay + h / 2), ay + ah - h / 2)
     if exclude:
         ex, ey, ew, eh = exclude
         left, right = cx - w / 2, cx + w / 2
-        # facecam overlaps the centre crop: slide away from it if there's room
+        # facecam overlaps the crop: slide away from it if there's room
         if ex < right and ex + ew > left:
-            if ex + ew / 2 < src_w / 2:
+            if ex + ew / 2 < ax + aw / 2:
                 cx = max(cx, ex + ew + w / 2)
             else:
                 cx = min(cx, ex - w / 2)
-            cx = min(max(cx, w / 2), src_w - w / 2)
-    return clamp_box([cx - w / 2, (src_h - h) / 2, w, h], src_w, src_h)
+            cx = min(max(cx, ax + w / 2), ax + aw - w / 2)
+    return clamp_box([cx - w / 2, cy - h / 2, w, h], src_w, src_h)
 
 
 def panel_aspect(layout, ratio, which):
