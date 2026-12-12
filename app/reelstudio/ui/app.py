@@ -893,7 +893,13 @@ class App:
         p["status"]["face"] = "running"
 
         def work(job, progress):
-            return face.analyse(p["source"], p["info"], progress, job.cancel)
+            res = face.analyse(p["source"], p["info"], progress, job.cancel)
+            from .. import chat
+            res["chat"] = chat.scanned(p)
+            if res["chat"] is None:        # a stream chat on screen (shown in the reel when found)
+                progress(0.97, "Looking for the chat…")
+                res["chat"] = chat.find_safe(p)
+            return res
 
         def done(job):
             p["analysis"] = job.result

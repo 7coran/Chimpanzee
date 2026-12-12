@@ -1,6 +1,6 @@
 // Chimpanzee's new window. Data and actions come from the engine (Python) through /api; nothing here edits files.
 import { Player, fmt, store } from "./player.js";
-import { DemoReel, loadFonts } from "./demo.js";
+import { ClipReel, DemoReel, loadFonts } from "./demo.js";
 
 // every caption style in full (for the moving examples), fetched once and refreshed after a style changes
 let STYLEBOOK = null;
@@ -489,11 +489,12 @@ PAGES.home = (el) => {
 
 
 // ------------------------------------------------------------------------------------------- Edit
-const FACE_C = "#FFD400", GAME_C = "#00C8FF", COVER_C = "#FF4040";
+const FACE_C = "#FFD400", GAME_C = "#00C8FF", COVER_C = "#FF4040", CHAT_C = "#3DDC84";
 const SHORT_LAYOUT = { split_top: "Face on top", split_bottom: "Game on top", face_bubble: "Face bubble", cam_only: "Facecam only", gameplay_only: "Gameplay only" };
 PAGES.edit = (el) => {
   let E = null, t = 0, peaks = [], playing = false, hover = false, dragBox = null, dirtyFocus = false;
   let tab = store.get("editTab", "layout");
+  if (tab === "fx") tab = "layout";       // the Effects tab is gone
   let postStyle = null;
   act("post.style", {}).then((r) => { postStyle = r; if (tab === "post") drawTabs(); });
   const pidNow = () => store.get("editPid", "") || S.playing || (S.snap && S.snap.projects[0] && S.snap.projects[0].id) || "";
@@ -519,8 +520,8 @@ PAGES.edit = (el) => {
   const tl = h("canvas", { class: "timeline" });
   const tlBarSlot = h("div", {});
   const transport = h("div", { class: "row transport" });
-  const keysHelp = "Keys: Space or K play / pause · ← → 1 s (Shift 10 s) · J / L 10 s · , . one frame · I / O set start / end · S split · Delete cut the picked piece or effect · Esc unpick · + / - zoom the timeline (0 fits) · A new Auto effects mix · Ctrl+D copy the picked effect to the playhead · [ / ] or Page Up / Down previous / next clip · Ctrl+Enter mark done and go to the next clip · Ctrl+Z / Ctrl+Y undo / redo. Click the picture to play / pause.\nTimeline: drag the yellow handles to trim; drag a piece's edge next to a cut to cut more or bring it back; drag effects to move them (they snap - hold Alt not to); drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
-  fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tlBarSlot, tl, transport);
+  const keysHelp = "Keys: Space or K play / pause · ← → 1 s (Shift 10 s) · J / L 10 s · , . one frame · I / O set start / end · S split · Delete cut the picked piece · Esc unpick · + / - zoom the timeline (0 fits) · [ / ] or Page Up / Down previous / next clip · Ctrl+Enter mark done and go to the next clip · Ctrl+Z / Ctrl+Y undo / redo. Click the picture to play / pause.\nTimeline: drag the yellow handles to trim; drag a piece's edge next to a cut to cut more or bring it back (it snaps - hold Alt not to); drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
+  fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay, the green box over the chat · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tlBarSlot, tl, transport);
   new ResizeObserver(() => fit()).observe(box);
   function fit() {
     if (!E) return;
@@ -529,41 +530,43 @@ PAGES.edit = (el) => {
     drawTimeline(); drawBoxes();
   }
 
-  // ---- reel preview: a still at the playhead, or the reel playing
-  const still = h("img", { class: "still", alt: "" });
-  const pbox = h("div", { class: "pbox" }, still);
+  // ---- reel preview: drawn live from the source video (same frame, no waiting), or the real render playing
+  const pbox = h("div", { class: "pbox" });
+  const reel = new ClipReel(pbox, video);
   const pnote = h("div", { class: "muted small", style: { textAlign: "center" } }, "");
   const player = new Player(h("div"), { emptyText: "" });
   let reelPlaying = false;
   let sel = null;
-  const playReel = h("button", { class: "btn primary", onclick: () => toggleReel() }, "▶ Play reel");
+  const playReel = h("button", { class: "btn", title: "Make the real reel with sound (not saved) - takes a moment to start", onclick: () => toggleReel() }, "▶ Exact preview");
+  const LIVE_NOTE = "Live preview - plays along with the clip. ▶ Exact preview makes the real reel with sound.";
   fill(prevCard, h("h3", {}, "Reel preview", h("span", { class: "grow" }), playReel), pbox, pnote);
+  pnote.textContent = LIVE_NOTE;
+  stylebook();     // the caption fonts
   function toggleReel() {
     if (!E) return;
     reelPlaying = !reelPlaying;
-    playReel.textContent = reelPlaying ? "■ Back to picture" : "▶ Play reel";
+    playReel.textContent = reelPlaying ? "■ Back to live preview" : "▶ Exact preview";
     if (reelPlaying) {
       video.pause();
       fill(pbox, player.root);
       player.load({ src: withT(`/live.mp4?pid=${E.id}&r=${Date.now()}`), live: true, title: "", sub: "", duration: E.reel_len,
         liveFrom: (t) => withT(`/live.mp4?pid=${E.id}&from=${t.toFixed(2)}&r=${Date.now()}`) }, true);
-      pnote.textContent = "The whole reel with sound - captions, cuts and all (not saved).";
-    } else { player.clear(); fill(pbox, still, fxLayer); stillNow(); }
-    drawFxLayer();
+      pnote.textContent = "The real reel with sound - captions, cuts and all (not saved).";
+    } else { player.clear(); fill(pbox, reel.root); pnote.textContent = LIVE_NOTE; reel.fit(); drawReel(); }
   }
-  let stillT = 0, stillN = 0;
-  function stillNow() {
+  // the reel at the playhead: straight from the video on screen, so it's always the same frame
+  function drawReel() {
     if (!E || reelPlaying) return;
-    clearTimeout(stillT);
-    stillT = setTimeout(() => {
-      const n = ++stillN;
-      pnote.textContent = "Drawing…";
-      const url = withT(`/api/still?pid=${E.id}&src=${t.toFixed(2)}&r=${Date.now()}`);
-      const im = new Image();
-      im.onload = () => { if (n === stillN) { still.src = url; pnote.textContent = "How the reel looks at the playhead. ▶ Play reel plays it with sound."; } };
-      im.onerror = () => { if (n === stillN) pnote.textContent = "Couldn't draw the preview."; };
-      im.src = url;
-    }, 280);
+    reel.E = E;           // the boxes as they are this moment (a drag changes them before the server hears)
+    reel.face = faceNow(); reel.faceTrack = !!(E.layout.face_follow && E.layout.face_path && !E.layout.face_manual);
+    reel.render(video.readyState >= 2 ? video.currentTime : t);
+  }
+  function setReel() { if (E) { reel.setClip(E); drawOverlay(); drawReel(); } }
+  video.addEventListener("seeked", () => drawReel());
+  video.addEventListener("loadeddata", () => drawReel());
+  if (video.requestVideoFrameCallback) {      // a new frame on screen: draw the reel from it at once
+    const onFrame = () => { if (!el.isConnected) return; drawReel(); video.requestVideoFrameCallback(onFrame); };
+    video.requestVideoFrameCallback(onFrame);
   }
 
   // ---- loading a clip
@@ -578,15 +581,14 @@ PAGES.edit = (el) => {
     peaks = []; get("/api/wave?pid=" + id).then((r) => { if (pid === id) { peaks = r.peaks || []; drawTimeline(); } }).catch(() => { });
     E = await act("edit.open", { pid: id });
     if (!E || pid !== id) { drawAll(); return; }
-    if (LIB && LIB.channel !== E.channel) LIB = null;
     // carry on from where it was being watched (Home or Review), else just after the start
     t = at && at.pid === id && at.t != null ? Math.max(0, Math.min(E.dur - 0.05, at.t)) : Math.min(E.dur, (E.trim[0] || 0) + Math.min(1, E.dur / 3));
     video.currentTime = t;
-    drawAll(); fit(); stillNow();
+    drawAll(); fit();
   }
   async function change(changes) {
     const r = await act("edit.set", { pid: E.id, changes });
-    if (r) { E = r; drawAll(); stillNow(); }
+    if (r) { E = r; drawAll(); }
   }
 
   // ---- header
@@ -602,14 +604,14 @@ PAGES.edit = (el) => {
       h("button", { class: "ghost", title: "Next clip (] or Page Down)", disabled: i < 0 || i >= projects.length - 1, onclick: () => stepClip(1) }, "▶"),
       E ? h("span", { class: "muted small", title: "Clips marked done" }, `${i + 1} of ${projects.length} · ${nDone} done`) : null,
       E ? h("button", { class: "btn small" + (E.done ? " on" : ""), title: E.done ? "Marked done - click to unmark" : "Mark done and go to the next clip (Ctrl+Enter)", onclick: () => E.done ? change({ done: false }) : doneNext() }, E.done ? "✓ Done" : "Done → next") : null,
-      h("button", { class: "ghost small", disabled: !E, title: "Copy this clip's layout, look, timing and effects onto the next clips", onclick: () => applyModal() }, "⇉ Apply to next…"),
+      h("button", { class: "ghost small", disabled: !E, title: "Copy this clip's layout, chat, look and timing onto the next clips", onclick: () => applyModal() }, "⇉ Apply to next…"),
       u, r, h("span", { class: "grow" }),
       h("button", { class: "btn", disabled: !E, title: "Make 5 seconds from the playhead to check it", onclick: () => act("edit.test_render", { pid: E.id, t }) }, "Test render (5 s)"),
       h("button", { class: "btn", disabled: !E, onclick: () => abQuickModal(E.id) }, "A/B test…"),
       h("button", { class: "btn", disabled: !E, onclick: () => postModal([E.id]) }, "Post…"),
       h("button", { class: "btn primary", disabled: !E, onclick: () => { act("clip.render", { pid: E.id }); toast("Making the reel - it shows in the activity bar"); } }, "🎬 Make the reel")));
   }
-  async function undo(a) { const r = await act(a, { pid: E.id }); if (r) { E = r; drawAll(); stillNow(); } }
+  async function undo(a) { const r = await act(a, { pid: E.id }); if (r) { E = r; drawAll(); } }
 
   // ---- boxes over the source
   function faceNow() {
@@ -627,6 +629,9 @@ PAGES.edit = (el) => {
     if (L.type !== "gameplay_only" && L.face_box) out.push({ name: "face", color: FACE_C, label: "FACE" + (L.face_follow && L.track ? " (follows movement)" : ""), r: faceNow(), aspect: E.aspect.face });
     if (L.game_box && L.type !== "cam_only") out.push({ name: "game", color: GAME_C, label: "GAMEPLAY", r: L.game_box, aspect: E.aspect.game });
     if (E.cover) out.push({ name: "cover", color: COVER_C, label: "OLD CAPTIONS", r: E.cover, aspect: null });
+    const C = E.chat || {};
+    if (C.box) out.push({ name: "chat", color: CHAT_C, label: C.on ? "CHAT" : "CHAT · off", r: C.box, aspect: null, dim: !C.on,
+      seen: C.on && C.seen && C.seen[3] !== C.box[3] ? C.seen : null });
     return out;
   }
   const el2 = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
@@ -644,6 +649,13 @@ PAGES.edit = (el) => {
     });
     for (const b of boxes()) {
       const [x, y, w, hh] = b.r;
+      if (b.dim) {          // the chat when it's left out of the reel: just a faint outline
+        const g = el2("g", { opacity: 0.55, "pointer-events": "none" });
+        g.append(el2("rect", { x, y, width: w, height: hh, fill: "none", stroke: b.color, "stroke-width": 1.5 * sc, "stroke-dasharray": `${6 * sc} ${5 * sc}` }));
+        const tx = el2("text", { x: x + 7 * sc, y: y + 17 * sc, fill: b.color, "font-size": 12 * sc, "font-weight": 800, style: "paint-order: stroke", stroke: "#000", "stroke-width": 3 * sc }); tx.textContent = b.label;
+        g.append(tx); svg.append(g);
+        continue;
+      }
       const g = el2("g", { class: "bx", "data-n": b.name });
       g.append(el2("rect", { x, y, width: w, height: hh, fill: "transparent", stroke: "#000", "stroke-width": 4 * sc, "data-m": "move" }));
       g.append(el2("rect", { x, y, width: w, height: hh, fill: "transparent", stroke: b.color, "stroke-width": 2 * sc, "data-m": "move", style: "cursor: move" }));
@@ -656,6 +668,10 @@ PAGES.edit = (el) => {
         // the box's shape differs from its place in the reel: show what will be seen (the rest is trimmed)
         const iw = Math.min(w, hh * b.aspect), ih = Math.min(hh, w / b.aspect);
         g.append(el2("rect", { x: x + (w - iw) / 2, y: y + (hh - ih) / 2, width: iw, height: ih, fill: "none", stroke: b.color, "stroke-width": sc, "stroke-dasharray": `${5 * sc} ${4 * sc}`, opacity: 0.8, "pointer-events": "none" }));
+      }
+      if (b.seen) {   // a tall chat: the reel shows its newest messages (the bottom part)
+        const [sx2, sy2, sw2, sh2] = b.seen;
+        g.append(el2("rect", { x: sx2, y: sy2, width: sw2, height: sh2, fill: "none", stroke: b.color, "stroke-width": sc, "stroke-dasharray": `${5 * sc} ${4 * sc}`, opacity: 0.8, "pointer-events": "none" }));
       }
       const tx = el2("text", { x: x + 7 * sc, y: y + 17 * sc, fill: b.color, "font-size": 12 * sc, "font-weight": 800, "pointer-events": "none", style: "paint-order: stroke", stroke: "#000", "stroke-width": 3 * sc }); tx.textContent = b.label;
       g.append(tx); svg.append(g);
@@ -693,8 +709,8 @@ PAGES.edit = (el) => {
     }
     d.cur = nb.map(Math.round);
     if (d.name === "face") { E.layout.face_box = d.cur; E.layout.face_follow = false; E.layout.face_manual = true; }
-    else if (d.name === "game") E.layout.game_box = d.cur; else E.cover = d.cur;
-    drawBoxes();
+    else if (d.name === "game") E.layout.game_box = d.cur; else if (d.name === "chat") { E.chat.box = d.cur; E.chat.seen = seenOf(d.cur); } else E.cover = d.cur;
+    drawBoxes(); drawReel();
   });
   // a plain click on the picture (not a drag of a box) plays / pauses; a double-click picks a window instead
   let srcClick = null, clickTimer = 0;
@@ -702,7 +718,7 @@ PAGES.edit = (el) => {
   svg.addEventListener("pointerup", (e) => {
     if (!dragBox) { if (srcClick && Math.hypot(e.clientX - srcClick[0], e.clientY - srcClick[1]) < 5) clickPlay(); srcClick = null; return; }
     const d = dragBox; dragBox = null;
-    if (JSON.stringify(d.cur) !== JSON.stringify(d.box)) change({ [d.name === "face" ? "face_box" : d.name === "game" ? "game_box" : "cover_rect"]: d.cur });
+    if (JSON.stringify(d.cur) !== JSON.stringify(d.box)) change({ [{ face: "face_box", game: "game_box", chat: "chat_box" }[d.name] || "cover_rect"]: d.cur });
     else if (d.mode === "move") clickPlay();
   });
   svg.addEventListener("dblclick", (e) => {
@@ -717,12 +733,10 @@ PAGES.edit = (el) => {
   frame.addEventListener("mouseenter", () => { hover = true; drawBoxes(); });
   frame.addEventListener("mouseleave", () => { hover = false; drawBoxes(); });
 
-  // ---- timeline: lanes for the clip's pieces (with the sound), the captions and the effects.
-  // Zoom with Ctrl+wheel or + / -, drag things around (they snap to words, cuts, effects and the playhead; hold Alt to stop snapping).
-  const PAD = 10, TLH = 140, RUL = 16, VY = 19, VH = 44, CY = 67, CH = 24, FY = 95, FRH = 20;
-  let TLW = 600, zoom = 1, view0 = 0, snapLine = null;   // sel: {type: "fx", id} or {type: "piece", s, e}
-  const FXC = { sfx: "#38c9b4", sticker: "#f5a742", text: "#ef6fae", zoom: "#9b7bff", shake: "#ff6b6b" };
-  const FXI = { sfx: "♪", sticker: "☺", text: "T", zoom: "⤢", shake: "≋" };
+  // ---- timeline: lanes for the clip's pieces (with the sound) and the captions.
+  // Zoom with Ctrl+wheel or + / -, drag things around (they snap to words, cuts and the playhead; hold Alt to stop snapping).
+  const PAD = 10, TLH = 98, RUL = 16, VY = 19, VH = 44, CY = 67, CH = 24;
+  let TLW = 600, zoom = 1, view0 = 0, snapLine = null;   // sel: {type: "piece", s, e}
   const span = () => E.dur / zoom;
   const tx = (s) => PAD + ((s - view0) / span()) * (TLW - 2 * PAD);
   const ts = (x) => Math.max(0, Math.min(E.dur, view0 + (x - PAD) / (TLW - 2 * PAD) * span()));
@@ -740,16 +754,6 @@ PAGES.edit = (el) => {
     if (t < view0 || t > view0 + span()) { view0 = t - span() * 0.1; clampView(); }
   }
   function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim() || "#888"; }
-  const fxById = (id) => E && E.fx.find((f) => f.id === id);
-  const fxLabel = (f) => f.kind === "text" ? `“${f.text}”` : f.kind === "zoom" ? "Zoom punch" : f.kind === "shake" ? "Shake" : (f.label || f.asset || "");
-  function fxRows() {          // effects that overlap go on the second row
-    const ends = [-1e9, -1e9];
-    return [...E.fx].sort((a, b) => a.t - b.t).map((f) => {
-      const r = ends[0] <= f.t + 1e-3 ? 0 : ends[1] <= f.t + 1e-3 ? 1 : ends[0] <= ends[1] ? 0 : 1;
-      ends[r] = Math.max(ends[r], f.t + Math.max(f.dur, span() * 0.025));
-      return { f, row: r };
-    });
-  }
   const inPiece = (s) => E.pieces.find((p) => !p.cold && p.s <= s && s < p.e);
   function drawTimeline() {
     const W = tl.clientWidth || 600, dpr = window.devicePixelRatio || 1;
@@ -763,7 +767,7 @@ PAGES.edit = (el) => {
     clampView();
     const t0 = E.trim[0], t1 = E.trim[1] || E.dur, font = css("--font");
     // lanes
-    c.fillStyle = "#171920"; c.fillRect(0, VY, W, VH); c.fillRect(0, CY, W, CH); c.fillRect(0, FY, W, FRH * 2 + 2);
+    c.fillStyle = "#171920"; c.fillRect(0, VY, W, VH); c.fillRect(0, CY, W, CH);
     // time ruler
     c.fillStyle = "#1b1d24"; c.fillRect(0, 0, W, RUL);
     const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120];
@@ -817,27 +821,10 @@ PAGES.edit = (el) => {
       c.beginPath(); c.roundRect ? c.roundRect(x0, CY + 2, x1 - x0, CH - 4, 3) : c.rect(x0, CY + 2, x1 - x0, CH - 4); c.fill(); c.globalAlpha = 1;
       if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, CY, x1 - x0, CH); c.clip(); c.fillText(w.w, x0 + 3, CY + 16); c.restore(); }
     });
-    // effects
-    c.textBaseline = "middle";
-    for (const { f, row } of fxRows()) {
-      const x0 = tx(f.t), x1 = Math.max(x0 + 14, tx(f.t + f.dur)), y = FY + 1 + row * (FRH + 1), on = sel && sel.type === "fx" && sel.id === f.id;
-      if (x1 < 0 || x0 > W) continue;
-      const cut = !inPiece(f.t) && !(co && f.t >= co[0] && f.t < co[1]);
-      c.globalAlpha = cut ? .3 : 1;
-      c.fillStyle = FXC[f.kind] || "#aaa";
-      c.beginPath(); c.roundRect ? c.roundRect(x0, y, x1 - x0, FRH, 4) : c.rect(x0, y, x1 - x0, FRH); c.fill();
-      if (on) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.stroke(); }
-      if (f.auto) { c.fillStyle = "rgba(255,255,255,.75)"; c.fillRect(x1 - 5, y + 3, 2, 2); }
-      c.fillStyle = "#101217"; c.font = "bold 11px " + font;
-      c.save(); c.beginPath(); c.rect(x0, y, x1 - x0 - 2, FRH); c.clip();
-      c.fillText(FXI[f.kind] + " " + fxLabel(f), x0 + 4, y + FRH / 2 + 1); c.restore();
-      c.globalAlpha = 1;
-    }
     // lane names
     c.font = "bold 9px " + font; c.fillStyle = "rgba(255,255,255,.22)"; c.textBaseline = "middle";
     c.textAlign = "right";
     c.fillText("CLIP", W - 4, VY + VH - 7); c.fillText("CAPTIONS", W - 4, CY + CH / 2);
-    c.fillText(E.fx.length ? "EFFECTS" : "EFFECTS - drag one here, or press Auto effects", W - 4, FY + FRH);
     c.textAlign = "left";
     // outside the trim
     c.fillStyle = "rgba(0,0,0,.62)";
@@ -847,14 +834,13 @@ PAGES.edit = (el) => {
     // playhead
     c.fillStyle = "#ff4d4d"; c.fillRect(tx(t) - 1, 0, 2, H); c.beginPath(); c.moveTo(tx(t) - 6, 0); c.lineTo(tx(t) + 6, 0); c.lineTo(tx(t), 8); c.fill();
   }
-  // snapping: to the playhead, the trim, pieces, words and other effects
-  function snapT(s, e, exclude) {
+  // snapping: to the playhead, the trim, pieces and words
+  function snapT(s, e) {
     snapLine = null;
     if (e && e.altKey) return s;
     const pts = [t, E.trim[0], E.trim[1] || E.dur];
     for (const p of E.pieces) pts.push(p.s, p.e);
     for (const w of E.words) if (w.type === "word") pts.push(w.s, w.e);
-    for (const f of E.fx) if (f.id !== exclude) pts.push(f.t, f.t + f.dur);
     let best = s, bd = 7 / (TLW - 2 * PAD) * span();
     for (const p of pts) { const d = Math.abs(p - s); if (d < bd) { bd = d; best = p; } }
     if (best !== s) snapLine = best;
@@ -864,13 +850,6 @@ PAGES.edit = (el) => {
   function hit(x, y) {
     const near = (s) => Math.abs(tx(s) - x) < 7;
     const co = E.edit.cold_open;
-    if (y >= FY) {
-      for (const { f, row } of fxRows().reverse()) {
-        const ry = FY + 1 + row * (FRH + 1), x0 = tx(f.t), x1 = Math.max(x0 + 14, tx(f.t + f.dur));
-        if (y >= ry && y <= ry + FRH && x >= x0 - 3 && x <= x1 + 3) return { what: "fx", f, edge: x > x1 - 6 && f.kind !== "sfx" ? "e" : null };
-      }
-      return { what: "empty" };
-    }
     if (y >= RUL && (near(E.trim[0]) || near(E.trim[1] || E.dur))) return { what: near(E.trim[0]) ? "start" : "end" };
     if (y >= VY && y < VY + VH) {
       if (co && y < VY + 14) {
@@ -894,13 +873,8 @@ PAGES.edit = (el) => {
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const hh = hit(x, y);
     tlDrag = hh.what; tlDrag0 = { x, s: ts(x), moved: false, hit: hh };
-    if (hh.what === "fx") {
-      sel = { type: "fx", id: hh.f.id }; tlDrag0.f = { ...hh.f };
-      tlDrag = hh.edge ? "fx_len" : "fx_move";
-      if (tab !== "fx") { tab = "fx"; store.set("editTab", "fx"); }
-      drawTabs(); drawFxLayer();
-    } else if (hh.what === "piece") { sel = { type: "piece", s: hh.p.s, e: hh.p.e }; tlDrag = "seek"; seek(ts(x)); }
-    else if (hh.what === "empty" || hh.what === "seek") { sel = null; tlDrag = "seek"; seek(ts(x)); drawFxLayer(); }
+    if (hh.what === "piece") { sel = { type: "piece", s: hh.p.s, e: hh.p.e }; tlDrag = "seek"; seek(ts(x)); }
+    else if (hh.what === "seek") { sel = null; tlDrag = "seek"; seek(ts(x)); }
     else if (hh.what === "co_move") tlDrag0.co = [...E.edit.cold_open];
     else if (hh.what === "pedge") tlDrag0.p0 = { s: hh.p.s, e: hh.p.e };
     drawTimeline(); drawTlBar();
@@ -910,10 +884,9 @@ PAGES.edit = (el) => {
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     if (E && !tlDrag) {
       const hh = hit(x, y);
-      tl.style.cursor = ["start", "end", "co_s", "co_e", "pedge"].includes(hh.what) || (hh.what === "fx" && hh.edge) ? "ew-resize"
-        : hh.what === "co_move" || hh.what === "fx" ? "grab" : "pointer";
-      tl.title = hh.what === "fx" ? `${fxLabel(hh.f)} - drag to move${hh.f.kind !== "sfx" ? ", drag its end to make it longer" : ""} · Delete removes it`
-        : hh.what === "pedge" ? "Drag to cut more, or to bring back what was cut" : hh.what === "piece" ? "Click to pick this piece (Delete cuts it out) · S splits at the playhead" : "";
+      tl.style.cursor = ["start", "end", "co_s", "co_e", "pedge"].includes(hh.what) ? "ew-resize"
+        : hh.what === "co_move" ? "grab" : "pointer";
+      tl.title = hh.what === "pedge" ? "Drag to cut more, or to bring back what was cut" : hh.what === "piece" ? "Click to pick this piece (Delete cuts it out) · S splits at the playhead" : "";
     }
     if (!tlDrag || !E) return;
     if (Math.abs(x - tlDrag0.x) > 3) tlDrag0.moved = true;
@@ -925,14 +898,6 @@ PAGES.edit = (el) => {
     else if (tlDrag === "start") { E.trim[0] = Math.min(snapT(s, e), (E.trim[1] || E.dur) - 0.5); drawTimeline(); }
     else if (tlDrag === "end") { E.trim[1] = Math.max(snapT(s, e), E.trim[0] + 0.5); drawTimeline(); }
     else if (tlDrag === "pedge") { tlDrag0.to = snapT(s, e); const p = tlDrag0.hit.p; if (tlDrag0.hit.side === "s") p.s = Math.min(tlDrag0.to, p.e - 0.2); else p.e = Math.max(tlDrag0.to, p.s + 0.2); drawTimeline(); }
-    else if (tlDrag === "fx_move" && tlDrag0.moved) {
-      const f = fxById(tlDrag0.f.id); if (!f) return;
-      let nt = Math.max(0, Math.min(E.dur - 0.1, tlDrag0.f.t + s - tlDrag0.s));
-      const st = snapT(nt, e, f.id), sl1 = snapLine, en = snapT(nt + f.dur, e, f.id), sl2 = snapLine;   // either end can snap
-      if (sl1 != null && (sl2 == null || Math.abs(st - nt) <= Math.abs(en - nt - f.dur))) { nt = st; snapLine = sl1; }
-      else if (sl2 != null) { nt = en - f.dur; snapLine = sl2; }
-      f.t = Math.round(nt * 100) / 100; drawTimeline();
-    } else if (tlDrag === "fx_len") { const f = fxById(tlDrag0.f.id); if (!f) return; f.dur = Math.max(0.2, Math.min(10, snapT(s, e, f.id) - f.t)); drawTimeline(); }
   });
   tl.addEventListener("pointerup", () => {
     const d = tlDrag, d0 = tlDrag0; tlDrag = null; snapLine = null;
@@ -940,7 +905,6 @@ PAGES.edit = (el) => {
     if (d === "start" || d === "end") change({ trim: E.trim });
     else if (d.startsWith("co_")) change({ cold_open: E.edit.cold_open.map((v) => Math.round(v * 100) / 100) });
     else if (d === "pedge" && d0.moved && d0.to != null) change({ piece_edge: { s: d0.p0.s, e: d0.p0.e, side: d0.hit.side, to: d0.to } });
-    else if ((d === "fx_move" || d === "fx_len") && d0.moved) { const f = fxById(d0.f.id); if (f) change({ fx_update: { id: f.id, t: f.t, dur: f.dur } }); }
     else drawTimeline();
   });
   tl.addEventListener("wheel", (e) => {
@@ -960,15 +924,6 @@ PAGES.edit = (el) => {
     const nw = await promptText("Fix a word", "What was said:", E.words[i].w);
     if (nw && nw !== E.words[i].w) change({ word: { i, w: nw } });
   });
-  // drop an effect from the library onto the timeline
-  tl.addEventListener("dragover", (e) => { if (E && e.dataTransfer.types.includes("text/fx")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
-  tl.addEventListener("drop", (e) => {
-    if (!E) return;
-    const raw = e.dataTransfer.getData("text/fx"); if (!raw) return;
-    e.preventDefault();
-    const r = tl.getBoundingClientRect();
-    addFx(JSON.parse(raw), snapT(ts(e.clientX - r.left), e)); snapLine = null;
-  });
   // timeline buttons: split, delete, zoom
   const tlBar = h("div", { class: "row tlbar" });
   tlBarSlot.append(tlBar);
@@ -977,15 +932,13 @@ PAGES.edit = (el) => {
     const cutN = (E.removed || []).length;
     fill(tlBar,
       h("button", { class: "ghost small", title: "Split the piece at the playhead (S)", onclick: () => splitHere() }, "✂ Split"),
-      h("button", { class: "ghost small", title: "Cut the picked piece (or effect) out (Delete)", disabled: !sel, onclick: () => deleteSel() }, "🗑 Delete"),
+      h("button", { class: "ghost small", title: "Cut the picked piece out (Delete)", disabled: !sel, onclick: () => deleteSel() }, "🗑 Delete"),
       cutN ? h("button", { class: "ghost small", title: "Put back every part you cut out", onclick: () => change({ restore_cuts: true }) }, `↺ Put back ${cutN} cut${cutN > 1 ? "s" : ""}`) : null,
       h("span", { class: "sep" }),
       h("button", { class: "ghost small", title: "Zoom out (-)", disabled: zoom <= 1, onclick: () => setZoom(zoom / 1.6) }, "−"),
       h("span", { class: "muted small", style: { minWidth: "34px", textAlign: "center" } }, zoom <= 1 ? "all" : `${zoom.toFixed(zoom < 10 ? 1 : 0)}×`),
       h("button", { class: "ghost small", title: "Zoom in (+, or Ctrl+wheel)", disabled: zoom >= 60, onclick: () => setZoom(zoom * 1.6) }, "+"),
-      zoom > 1 ? h("button", { class: "ghost small", title: "Show the whole clip (0)", onclick: () => setZoom(1) }, "Fit") : null,
-      h("span", { class: "grow" }),
-      h("span", { class: "legend" }, Object.entries({ sfx: "sound", sticker: "sticker", text: "text", zoom: "zoom", shake: "shake" }).map(([k, l]) => h("span", {}, h("i", { style: { background: FXC[k] } }), l))));
+      zoom > 1 ? h("button", { class: "ghost small", title: "Show the whole clip (0)", onclick: () => setZoom(1) }, "Fit") : null);
   }
   function splitHere() {
     if (!E) return;
@@ -995,171 +948,53 @@ PAGES.edit = (el) => {
   }
   function deleteSel() {
     if (!E || !sel) return;
-    if (sel.type === "fx") { const id = sel.id; sel = null; change({ fx_delete: id }); }
-    else { const s = sel; sel = null; change({ delete_piece: [s.s, s.e] }); }
+    const s = sel; sel = null; change({ delete_piece: [s.s, s.e] });
   }
 
-  // ---- effects: the library, Auto effects and the picked effect
-  let LIB = null, libTab = store.get("fxLib", "stickers"), libQ = "", fxClip = null, aud = null;
-  const fxUrl = (a) => withT("/api/fx_file?a=" + encodeURIComponent(a));
-  const TEXTS = ["NO WAY", "WAIT…", "WHAT?!", "BRO", "LET'S GO", "HUH?", "CLUTCH", "RIP", "W", "L"];
-  async function loadLib(fetchEmotes) {
-    LIB = await act("edit.fx_library", { channel: E ? E.channel : "", fetch: !!fetchEmotes }).catch(() => null);
-    if (tab === "fx") drawTabs();
+  // ---- handles over the live reel
+  // a tall chat shows its newest (bottom) messages, square (like chat.visible)
+  const seenOf = (b) => b[2] / b[3] >= 1 ? [...b] : [b[0], b[1] + b[3] - b[2], b[2], b[2]];
+  function drawOverlay() {
+    const ov = reel.overlay;
+    ov.replaceChildren();
+    if (!E || reelPlaying) return;
+    const r = { width: reel.frame.clientWidth, height: reel.frame.clientHeight };
+    if (r.width) chatPanel(r);
   }
-  async function addFx(item, at, extra) {
-    if (!E) return;
-    const it = { kind: item.kind, t: Math.max(0, Math.round((at != null ? at : t) * 100) / 100), ...extra };
-    for (const k of ["asset", "text", "color", "x", "y", "size", "vol", "amount", "dur"]) if (item[k] != null && it[k] == null) it[k] = item[k];
-    if (!inReel(it.t)) toast("That part of the clip is cut out - move the effect onto a kept piece to hear or see it");
-    await change({ fx_add: it });
-    const f = [...E.fx].reverse().find((x) => x.kind === it.kind && Math.abs(x.t - it.t) < 0.011);
-    if (f) { sel = { type: "fx", id: f.id }; drawTimeline(); drawTlBar(); drawTabs(); drawFxLayer(); }
+  reel.onfit = () => drawOverlay();
+  // the chat on the reel: drag to move it, its corner to resize (it keeps its shape)
+  function chatPanel(r) {
+    const C = E.chat || {};
+    if (!C.on || !C.panel) return;
+    const k = r.width / 1080, [px, py, pw, ph] = C.panel, asp = pw / ph;
+    const o = { x: px * k, y: py * k, w: pw * k };
+    const box = h("div", { class: "chatpanel", title: "Chat - drag to move, drag the corner to resize" }, h("b", {}, "CHAT"), h("i", { class: "chatgrip" }));
+    const place = (dragging) => {
+      Object.assign(box.style, { left: o.x + "px", top: o.y + "px", width: o.w + "px", height: o.w / asp + "px" });
+      if (dragging) { C.panel = [o.x / k, o.y / k, o.w / k, o.w / asp / k]; drawReel(); }     // the picture follows straight away
+    };
+    place();
+    box.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const grip = e.target.classList.contains("chatgrip"), x0 = e.clientX, y0 = e.clientY, s0 = { ...o };
+      box.classList.add("drag"); box.setPointerCapture(e.pointerId);
+      let moved = false;
+      const mv = (ev) => {
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+        if (grip) o.w = Math.max(r.width * 0.15, Math.min(r.width - s0.x, (r.height - s0.y) * asp, s0.w + dx));
+        else { o.x = Math.max(0, Math.min(r.width - o.w, s0.x + dx)); o.y = Math.max(0, Math.min(r.height - o.w / asp, s0.y + dy)); }
+        place(true);
+      };
+      const up = () => {
+        box.removeEventListener("pointermove", mv); box.removeEventListener("pointerup", up); box.classList.remove("drag");
+        const rd = (v) => Math.round(v * 10000) / 10000;
+        if (moved) change({ chat_place: [rd((o.x + o.w / 2) / r.width), rd((o.y + o.w / asp / 2) / r.height), rd(o.w / r.width)] });
+      };
+      box.addEventListener("pointermove", mv); box.addEventListener("pointerup", up);
+    });
+    reel.overlay.append(box);
   }
-  const audition = (a) => { if (aud) aud.pause(); aud = new Audio(fxUrl(a)); aud.play().catch(() => { }); };
-  const dragFx = (data) => (e) => { e.dataTransfer.setData("text/fx", JSON.stringify(data)); e.dataTransfer.effectAllowed = "copy"; };
-  function tile(it) {
-    const snd = it.kind === "sfx";
-    return h("button", { class: "fxtile" + (snd ? " snd" : ""), draggable: "true", title: `${it.label} - click to add it at the playhead, or drag it onto the timeline${snd ? "" : " or the preview"}`,
-      onclick: () => addFx({ kind: it.kind, asset: it.asset }), ondragstart: dragFx({ kind: it.kind, asset: it.asset }) },
-    snd ? h("span", { class: "fxplay", title: "Listen", onclick: (e) => { e.stopPropagation(); audition(it.asset); } }, "▶") : h("img", { src: fxUrl(it.asset), loading: "lazy", alt: "", draggable: "false" }),
-    h("span", { class: "fxname" }, it.label));
-  }
-  function libraryBody() {
-    if (!LIB) { loadLib(); return h("div", { class: "muted small" }, h("span", { class: "spinner" }), " Getting the library ready…"); }
-    const tabs = [["stickers", "Stickers"], ["sounds", "Sounds"], ["text", "Text"], ["moves", "Zoom & shake"], ["mine", `Mine${LIB.mine.length ? " · " + LIB.mine.length : ""}`]];
-    if (E.channel) tabs.push(["emotes", "Emotes"]);
-    const q = libQ.trim().toLowerCase(), match = (it) => !q || (it.label + " " + (it.tags || "")).toLowerCase().includes(q);
-    let body;
-    if (libTab === "sounds") body = h("div", { class: "fxgrid snd" }, LIB.sounds.concat(LIB.mine.filter((m) => m.kind === "sfx")).filter(match).map(tile));
-    else if (libTab === "stickers") body = h("div", { class: "fxgrid" }, LIB.stickers.concat(LIB.mine.filter((m) => m.kind === "sticker")).filter(match).map(tile));
-    else if (libTab === "text") {
-      const own = h("input", { type: "text", placeholder: "Your own words", maxlength: 60, style: { flex: 1, minWidth: 0 } });
-      const go = () => { if (own.value.trim()) addFx({ kind: "text", text: own.value.trim() }); };
-      own.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-      body = [h("div", { class: "fxgrid txt" }, TEXTS.filter((x) => !q || x.toLowerCase().includes(q)).map((x) => h("button", { class: "fxtile txt", draggable: "true", title: "Click to add at the playhead", onclick: () => addFx({ kind: "text", text: x }), ondragstart: dragFx({ kind: "text", text: x }) }, h("b", {}, x)))),
-        h("div", { class: "row" }, own, h("button", { class: "btn small", onclick: go }, "Add"))];
-    } else if (libTab === "moves") {
-      body = h("div", { class: "fxgrid txt" },
-        h("button", { class: "fxtile txt", draggable: "true", title: "A quick punch-in on the picture (captions stay put)", onclick: () => addFx({ kind: "zoom" }), ondragstart: dragFx({ kind: "zoom" }) }, h("b", {}, "⤢ Zoom punch")),
-        h("button", { class: "fxtile txt", draggable: "true", title: "The picture shakes for a moment - for hits and shouts", onclick: () => addFx({ kind: "shake" }), ondragstart: dragFx({ kind: "shake" }) }, h("b", {}, "≋ Shake")));
-    } else if (libTab === "mine") {
-      body = [h("div", { class: "row" },
-        h("button", { class: "btn small primary", onclick: async () => { const r = await act("edit.fx_add_files"); if (r && r.added && r.added.length) { toast(`Added ${r.added.length}`); loadLib(); } } }, "＋ Add pictures, GIFs or sounds…"),
-        h("button", { class: "ghost small", title: "Open the folder - files you put there show up here", onclick: () => act("edit.fx_folder") }, "📂 Folder"),
-        h("button", { class: "ghost small", title: "Look again", onclick: () => loadLib() }, "↻")),
-      LIB.mine.length ? h("div", { class: "fxgrid" }, LIB.mine.filter(match).map((m) => { const b = tile(m); b.append(h("span", { class: "fxdel", title: "Remove from the library", onclick: async (e) => { e.stopPropagation(); if (await ask("Remove it?", `"${m.label}" leaves your library (reels already made keep it).`, "Remove")) { await act("edit.fx_remove_mine", { name: m.asset.slice(5) }); loadLib(); } } }, "✕")); return b; }))
-        : h("div", { class: "muted small" }, "PNG, GIF, JPG or WebP pictures and WAV / MP3 / OGG sounds. They're kept in Chimpanzee's own folder, so moving the originals is fine.")];
-    } else {
-      const em = (LIB.emotes || []).filter(match);
-      body = [h("div", { class: "row" }, h("span", { class: "muted small" }, `${E.channel}'s 7TV, BTTV and FFZ emotes`), h("span", { class: "grow" }),
-        h("button", { class: "ghost small", title: "Get the list again", onclick: async (e) => { e.target.disabled = true; e.target.textContent = "Getting…"; await loadLib(true); } }, LIB.emotes && LIB.emotes.length ? "↻" : "Get them")),
-      em.length ? h("div", { class: "fxgrid" }, em.slice(0, 150).map(tile)) : h("div", { class: "muted small" }, LIB.emotes && LIB.emotes.length ? "None match." : "Click Get them - it takes a second.")];
-    }
-    const search = h("input", { type: "search", placeholder: "Search", value: libQ, style: { width: "100%" } });
-    search.addEventListener("input", () => { libQ = search.value; const p = search.selectionStart; drawTabs(); const s2 = tabsCard.querySelector(".fxsearch input"); if (s2) { s2.focus(); s2.setSelectionRange(p, p); } });
-    return [h("div", { class: "seg wrap fxlibtabs" }, tabs.map(([k, l]) => h("button", { class: libTab === k ? "on" : "", onclick: () => { libTab = k; store.set("fxLib", k); if (k === "emotes" && !(LIB.emotes || []).length) loadLib(true); drawTabs(); } }, l))),
-      libTab !== "moves" && libTab !== "text" ? h("div", { class: "fxsearch" }, search) : null].concat(body);
-  }
-  function inspector() {
-    const f = sel && sel.type === "fx" && fxById(sel.id);
-    if (!f) return h("div", { class: "muted small" }, "Click an effect on the timeline to change it. Click anything in the library to add it at the playhead (or drag it onto the timeline).");
-    const upd = (ch) => change({ fx_update: { id: f.id, ...ch } });
-    const num = (v, fn, step = 0.1, min = 0, max = 600) => { const i = h("input", { type: "number", value: Math.round(v * 100) / 100, step, min, max, style: { width: "5.2em" } }); i.onchange = () => fn(+i.value); return i; };
-    const slider = (v, min, max, step, fn, tip) => { const i = h("input", { type: "range", min, max, step, value: v, title: tip || "", style: { flex: 1 } }); i.onchange = () => fn(+i.value); return i; };
-    const kindName = { sfx: "Sound", sticker: "Sticker", text: "Text", zoom: "Zoom punch", shake: "Shake" }[f.kind];
-    const rows = [optrow("Starts at", num(f.t, (v) => upd({ t: v })), "s", h("button", { class: "ghost small", title: "Move it to the playhead", onclick: () => upd({ t: Math.round(t * 100) / 100 }) }, "⇥ playhead"))];
-    if (f.kind !== "sfx") rows.push(optrow("Lasts", num(f.dur, (v) => upd({ dur: v }), 0.1, 0.2, 10), "s"));
-    if (f.kind === "sfx") rows.push(optrow("Volume", slider(f.vol, 0, 2, 0.05, (v) => upd({ vol: v }), "100% is the sound as it is"), h("button", { class: "ghost small", title: "Listen", onclick: () => audition(f.asset) }, "▶")));
-    if (f.kind === "sticker" || f.kind === "text") rows.push(optrow("Size", slider(f.size, f.kind === "text" ? 0.2 : 0.08, 1, 0.01, (v) => upd({ size: v }))),
-      optrow("Place", h("div", { class: "seg" }, [["Top", 0.16], ["Middle", 0.5], ["Bottom", 0.8]].map(([l, y]) => h("button", { class: Math.abs(f.y - y) < 0.06 ? "on" : "", onclick: () => upd({ y }) }, l))),
-        h("div", { class: "seg" }, [["◧", 0.27], ["▣", 0.5], ["◨", 0.73]].map(([l, x]) => h("button", { class: Math.abs(f.x - x) < 0.06 ? "on" : "", onclick: () => upd({ x }) }, l)))));
-    if (f.kind === "text") {
-      const ti = h("input", { type: "text", value: f.text, maxlength: 60, style: { flex: 1, minWidth: 0 } }); ti.onchange = () => upd({ text: ti.value });
-      const co = h("input", { type: "color", class: "swatch", value: f.color }); co.onchange = () => upd({ color: co.value });
-      rows.unshift(optrow("Words", ti, co));
-    }
-    if (f.kind === "zoom" || f.kind === "shake") rows.push(optrow("Strength", slider(f.amount, f.kind === "zoom" ? 0.04 : 0.15, f.kind === "zoom" ? 0.4 : 1, 0.01, (v) => upd({ amount: v }))));
-    return [h("div", { class: "row fxsel" }, h("i", { class: "fxdot", style: { background: FXC[f.kind] } }), h("b", {}, kindName), h("span", { class: "muted small ell" }, f.kind === "text" || f.kind === "zoom" || f.kind === "shake" ? "" : fxLabel(f)),
-      h("span", { class: "grow" }),
-      h("button", { class: "ghost small", title: "A copy at the playhead (Ctrl+D)", onclick: () => dupFx(f) }, "⧉"),
-      h("button", { class: "ghost small", title: "Delete (Delete key)", onclick: () => deleteSel() }, "🗑")),
-    f.auto ? h("div", { class: "muted small" }, "Placed by Auto effects. Change it and it's yours - a new mix won't touch it.") : null, ...rows,
-    f.kind === "sticker" || f.kind === "text" ? h("div", { class: "muted small" }, "Drag it around on the reel preview; drag its corner to resize.") : null];
-  }
-  function dupFx(f) { if (f) addFx(f, t, { dur: f.dur }); }
-  function fxTab() {
-    const nAuto = E.fx.filter((f) => f.auto).length, nMine = E.fx.length - nAuto;
-    return h("div", { class: "cols2" },
-      sec("Auto effects", "on laughs, shouts and punchlines",
-        sg([["off", "Off"], ["subtle", "Subtle"], ["normal", "Normal"], ["lots", "Lots"]], E.fx_level, (v) => change({ fx_level: v })),
-        h("div", { class: "row" },
-          h("button", { class: "btn small", title: "Pick different moments and effects (A)", onclick: () => change({ fx_auto: true }) }, "🎲 New mix"),
-          E.fx.length ? h("button", { class: "ghost small", onclick: async () => { if (await ask("Remove every effect?", "Both the ones Auto effects placed and yours. Ctrl+Z brings them back.", "Remove all")) change({ fx_clear: "all" }); } }, "Clear all") : null,
-          h("span", { class: "muted small" }, E.fx.length ? `${nAuto} auto · ${nMine} yours` : "")),
-        h("div", { class: "muted small" }, "A few, well placed - sounds, stickers and zooms on the big moments. Yours are never changed.")),
-      sec("Picked", "", inspector()),
-      sec("Library", "free to use - made by Chimpanzee", libraryBody()));
-  }
-
-  // ---- stickers and text on the reel preview: drag to move, corner to resize
-  const fxLayer = h("div", { class: "fxlayer" });
-  const aspects = {};
-  function fxAspect(f) {
-    if (f.kind === "text") return Math.max(1.4, (f.text || "").length * 0.6 + 0.5);
-    const a = aspects[f.asset];
-    if (a) return a;
-    if (a === undefined) { aspects[f.asset] = 0; const im = new Image(); im.onload = () => { aspects[f.asset] = im.naturalWidth / im.naturalHeight || 1; drawFxLayer(); }; im.src = fxUrl(f.asset); }
-    return 1;
-  }
-  const inReel = (s) => !!inPiece(s) || (E.edit.cold_open && s >= E.edit.cold_open[0] && s < E.edit.cold_open[1]);
-  const fxNow = (f) => (f.kind === "sticker" || f.kind === "text") && t >= f.t - 0.01 && t <= f.t + f.dur && inReel(t) && inReel(f.t);
-  function drawFxLayer() {
-    fxLayer.replaceChildren();
-    if (!E || reelPlaying || !still.naturalWidth || !still.isConnected) return;
-    const pr = pbox.getBoundingClientRect(), r = still.getBoundingClientRect();
-    if (!r.width) return;
-    Object.assign(fxLayer.style, { left: r.left - pr.left + "px", top: r.top - pr.top + "px", width: r.width + "px", height: r.height + "px" });
-    for (const f of E.fx.filter(fxNow)) {
-      const on = sel && sel.type === "fx" && sel.id === f.id;
-      const box = h("div", { class: "fxbox" + (on ? " on" : ""), title: fxLabel(f) + " - drag to move, drag the corner to resize" },
-        f.kind === "sticker" ? h("img", { src: fxUrl(f.asset), alt: "", draggable: "false" }) : h("span", { style: { color: f.color } }, (f.text || "").toUpperCase()),
-        h("i", { class: "fxgrip" }));
-      const place = () => { const w = f.size * r.width, hh = w / fxAspect(f); Object.assign(box.style, { left: f.x * r.width - w / 2 + "px", top: f.y * r.height - hh / 2 + "px", width: w + "px", height: hh + "px", fontSize: hh * 0.62 + "px" }); };
-      place();
-      box.addEventListener("pointerdown", (e) => {
-        e.preventDefault(); e.stopPropagation();
-        if (!on) { sel = { type: "fx", id: f.id }; if (tab !== "fx") { tab = "fx"; store.set("editTab", "fx"); } drawTimeline(); drawTlBar(); drawTabs(); }
-        const grip = e.target.classList.contains("fxgrip"), x0 = e.clientX, y0 = e.clientY, o = { x: f.x, y: f.y, size: f.size };
-        box.classList.add("drag", "on"); box.setPointerCapture(e.pointerId);
-        let moved = false;
-        const mv = (ev) => {
-          const dx = (ev.clientX - x0) / r.width, dy = (ev.clientY - y0) / r.height;
-          if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 2) moved = true;
-          if (grip) f.size = Math.max(0.06, Math.min(1, o.size + dx * 2));
-          else { f.x = Math.max(0, Math.min(1, o.x + dx)); f.y = Math.max(0, Math.min(1, o.y + dy)); }
-          place();
-        };
-        const up = () => {
-          box.removeEventListener("pointermove", mv); box.removeEventListener("pointerup", up); box.classList.remove("drag");
-          if (moved) change({ fx_update: { id: f.id, x: Math.round(f.x * 1000) / 1000, y: Math.round(f.y * 1000) / 1000, size: Math.round(f.size * 1000) / 1000 } });
-        };
-        box.addEventListener("pointermove", mv); box.addEventListener("pointerup", up);
-      });
-      fxLayer.append(box);
-    }
-  }
-  still.addEventListener("load", () => drawFxLayer());
-  new ResizeObserver(() => drawFxLayer()).observe(pbox);
-  pbox.addEventListener("dragover", (e) => { if (E && !reelPlaying && e.dataTransfer.types.includes("text/fx")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
-  pbox.addEventListener("drop", (e) => {
-    const raw = e.dataTransfer.getData("text/fx"); if (!raw || !E) return;
-    e.preventDefault();
-    const it = JSON.parse(raw), r = still.getBoundingClientRect();
-    const pos = r.width && it.kind !== "sfx" && it.kind !== "zoom" && it.kind !== "shake" ? { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) } : {};
-    addFx(it, t, pos);
-  });
-
   // ---- going through a batch of clips
   const projList = () => (S.snap ? S.snap.projects : []);
   function stepClip(d) {
@@ -1173,19 +1008,19 @@ PAGES.edit = (el) => {
     toast("Marked done ✓");
     stepClip(1);
   }
-  const APPLY = [["layout", "Layout and crop boxes"], ["look", "Caption style and position"], ["timing", "Timing (tight start, cut silences, speed)"], ["fx", "Auto effects at the same strength"]];
+  const APPLY = [["layout", "Layout and crop boxes"], ["chat", "Chat (on / off, where it goes and how big)"], ["look", "Caption style and position"], ["timing", "Timing (tight start, cut silences, speed)"]];
   function applyModal() {
     const L = projList(), i = L.findIndex((p) => p.id === E.id), left = L.length - i - 1;
     if (left <= 0) return toast("This is the last clip in the list");
     const m = modal("Use these settings on the next clips");
-    const parts = new Set(["layout", "look", "timing"].concat(E.fx_level !== "off" ? ["fx"] : []));
+    const parts = new Set(["layout", "chat", "look", "timing"]);
     const n = h("input", { type: "number", min: 1, max: left, value: Math.min(5, left), style: { width: "5em" } });
     const boxes = h("input", { type: "checkbox" }); boxes.checked = true;
     fill(m.body,
       h("div", { class: "muted small" }, "Copies this clip's settings onto the clips after it in the list (newest first) - handy when they're all from the same stream."),
       h("div", { class: "frow" }, h("label", {}, "How many"), h("div", { class: "row" }, n, h("span", { class: "muted small" }, `of the ${left} after this one`))),
       h("div", { class: "frow" }, h("label", {}, "What"), h("div", {}, APPLY.map(([k, l]) => { const c = h("input", { type: "checkbox" }); c.checked = parts.has(k); c.onchange = () => c.checked ? parts.add(k) : parts.delete(k); return h("label", { class: "toggle", style: { display: "flex", margin: "3px 0" } }, c, h("span", { class: "sw" }), l); }))),
-      h("div", { class: "frow" }, h("label", {}, ""), h("label", { class: "toggle" }, boxes, h("span", { class: "sw" }), "Same crop boxes when the clip is the same size")));
+      h("div", { class: "frow" }, h("label", {}, ""), h("label", { class: "toggle" }, boxes, h("span", { class: "sw" }), "Same crop and chat boxes when the clip is the same size")));
     fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
       h("button", { class: "btn primary", onclick: async () => {
         const r = await act("edit.apply_next", { pid: E.id, n: +n.value, parts: [...parts], boxes: boxes.checked });
@@ -1193,7 +1028,6 @@ PAGES.edit = (el) => {
       } }, "Apply"));
   }
 
-  pbox.append(fxLayer);
 
   // ---- playback of the source + transport
   const timeEl = h("span", { class: "time" });
@@ -1203,7 +1037,7 @@ PAGES.edit = (el) => {
     t = Math.max(0, Math.min(E.dur - 0.02, s));
     if (!keepPlaying && !video.paused) video.pause();
     video.currentTime = t;
-    follow(); drawTimeline(); drawTime(); drawBoxes(); stillNow(); drawFxLayer();
+    follow(); drawTimeline(); drawTime(); drawBoxes(); drawReel();
   }
   function togglePlay() {
     if (!E) return;
@@ -1216,12 +1050,18 @@ PAGES.edit = (el) => {
     } else video.pause();
   }
   video.addEventListener("play", () => { playing = true; playBtn.textContent = "❚❚ Pause"; srcPlay.classList.add("hidden"); prep.classList.add("hidden"); tick(); });
-  video.addEventListener("pause", () => { playing = false; playBtn.textContent = "▶ Play"; srcPlay.classList.remove("hidden"); stillNow(); });
+  video.addEventListener("pause", () => { playing = false; playBtn.textContent = "▶ Play"; srcPlay.classList.remove("hidden"); drawReel(); });
   function tick() {
     if (!playing || !E) return;
     t = video.currentTime;
-    if (t >= (E.trim[1] || E.dur)) { video.pause(); }
+    const t1 = E.trim[1] || E.dur;
+    if (t >= t1) { video.pause(); }
+    else if (t >= E.trim[0] && !inPiece(t)) {     // a part cut from the reel: jump over it, so clip and reel stay together
+      const nx = E.pieces.filter((p) => !p.cold && p.s > t).sort((a, b) => a.s - b.s)[0];
+      if (nx) { video.currentTime = nx.s; t = nx.s; } else video.pause();
+    }
     follow(); drawTimeline(); drawTime(); if (E.layout.face_follow) drawBoxes();
+    if (!video.requestVideoFrameCallback) drawReel();
     requestAnimationFrame(tick);
   }
   function drawTime() {
@@ -1242,7 +1082,7 @@ PAGES.edit = (el) => {
   }
 
   // ---- bottom tabs
-  const TABS = [["layout", "🧩 Layout"], ["fx", "✨ Effects"], ["captions", "💬 Captions"], ["text", "⏱ Timing"], ["post", "📝 Post"], ["transcript", "✏ .srt"]];
+  const TABS = [["layout", "🧩 Layout"], ["captions", "💬 Captions"], ["text", "⏱ Timing"], ["post", "📝 Post"], ["transcript", "✏ .srt"]];
   const sec = (title, note, ...kids) => h("section", { class: "esec" }, h("div", { class: "esec-h" }, h("span", {}, title), note ? h("span", { class: "muted small" }, note) : null), ...kids);
   // a little drawing of each layout: yellow = face, blue = gameplay
   const LAYOUT_ART = { split_top: [["f", 0, 0, 100, 40], ["g", 0, 40, 100, 60]], split_bottom: [["g", 0, 0, 100, 60], ["f", 0, 60, 100, 40]],
@@ -1269,7 +1109,23 @@ PAGES.edit = (el) => {
         onchange: (e) => act("key.set", { pid: E.id, spill: +e.target.value }).then(() => refresh()) })) : null,
       K.on && K.state !== "ready" && !K.keying ? h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => act("key.make", { pid: E.id }) }, "Do it now"), h("span", { class: "muted small" }, "or it happens when you make the reel")) : null];
   }
-  async function refresh() { const r = await get("/api/edit?pid=" + E.id).catch(() => null); if (r && !r.none) { E = r; drawAll(); stillNow(); } }
+  function chatBlock() {
+    const C = E.chat || {};
+    const pill = C.scanning ? h("span", { class: "pill warn" }, "Looking for chat…")
+      : C.box ? h("span", { class: "pill ok" }, C.manual ? "Chat box set by hand" : "Chat found") : h("span", { class: "pill" }, "No chat found");
+    const note = !C.box ? (C.scanning ? "Chimpanzee looks for a Twitch chat on screen when you open a clip." : "Didn't spot a chat on screen. Add a box and drag it over the chat if there is one.")
+      : C.on ? "Drag the green box onto the chat. On the reel preview, drag the chat to move it, or its corner to resize."
+        : "Left out of the reel. Turn it on to show it.";
+    const auto = C.auto ? (C.default ? "Turns on by itself when chat is found - you can switch that off for every clip in Settings." : "Off for new clips (Settings → Videos).") : "";
+    return [
+      h("div", { class: "row" }, tg("Show chat in the reel", C.on, (v) => (v && !C.box ? change({ chat_add: true }) : change({ chat_on: v })), "Puts the stream chat from the clip in a small panel on the reel", C.scanning && !C.box), pill),
+      h("div", { class: "muted small hint" }, note, auto ? h("br") : null, auto),
+      h("div", { class: "row" },
+        !C.box && !C.scanning ? h("button", { class: "btn small", onclick: () => change({ chat_add: true }) }, "＋ Add chat box") : null,
+        h("button", { class: "ghost small", disabled: C.scanning, onclick: async () => { const r = await act("edit.find_chat", { pid: E.id }); if (r) { E = r; drawAll(); } } }, "🔍 Find chat again"),
+        C.on && C.placed ? h("button", { class: "ghost small", title: "Put the chat back where it goes by itself", onclick: () => change({ chat_place: null }) }, "Reset its place") : null)];
+  }
+  async function refresh() { const r = await get("/api/edit?pid=" + E.id).catch(() => null); if (r && !r.none) { E = r; drawAll(); } }
   const tg = (label, on, fn, tip, disabled) => { const i = h("input", { type: "checkbox", disabled }); i.checked = !!on; i.onchange = () => fn(i.checked); return h("label", { class: "toggle" + (disabled ? " off" : ""), title: tip || "" }, i, h("span", { class: "sw" }), label); };
   const sg = (items, cur, fn) => h("div", { class: "seg" }, items.map(([v, l, tip]) => h("button", { class: String(cur) === String(v) ? "on" : "", title: tip || "", onclick: () => fn(v) }, l)));
   const optrow = (label, ...kids) => h("div", { class: "optrow" }, h("div", { class: "lbl" }, label), h("div", { class: "row", style: { margin: 0 } }, ...kids));
@@ -1296,8 +1152,9 @@ PAGES.edit = (el) => {
             Array.from({ length: E.faces }, (_, i) => h("option", { value: i, selected: (L.face_index || 0) === i }, `Face ${i + 1}${i ? "" : " (main)"}`)))) : null,
           tg("Follow the face as it moves (full-screen cameras)", L.face_follow, (v) => change({ face_follow: v }), "", !L.track),
           h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => { act("edit.redetect", { pid: E.id }); toast("Looking for the face…"); } }, "🔍 Find the face again"),
-            h("button", { class: "ghost small", onclick: async () => { const r = await act("edit.reset_boxes", { pid: E.id }); if (r) { E = r; drawAll(); stillNow(); } } }, "Reset boxes"))) : null,
+            h("button", { class: "ghost small", onclick: async () => { const r = await act("edit.reset_boxes", { pid: E.id }); if (r) { E = r; drawAll(); } } }, "Reset boxes"))) : null,
         L.type !== "gameplay_only" ? sec("Green screen", "CorridorKey 2.0", keyBlock()) : null,
+        sec("Chat", "the green box", chatBlock()),
         sec("Old captions", E.cover ? "found - the red box" : E.burned ? "" : "none found",
           tg("Keep captions already in the clip out of the crop", E.cover_on, (v) => change({ cover_old_captions: v }), "Zooms in a little so the clip's own subtitles don't show twice")));
     } else if (tab === "captions") {
@@ -1331,13 +1188,11 @@ PAGES.edit = (el) => {
         h("div", { class: "sub" }, h("h4", {}, "Timing"),
           tg("Start on the first word, end right after the last", ed.tight, (v) => change({ tight: v })),
           h("div", { class: "row" }, tg("Cut silences longer than", ed.cut_pauses, (v) => change({ cut_pauses: v })), num(ed.pause || 0.8, (v) => change({ pause: v }), 0.1, 0.4, 3), "s"),
-          tg("Play the best bit first, then the clip from the start", !!co, (v) => v ? act("edit.find_cold", { pid: E.id }).then((r) => { if (r) { E = r; drawAll(); stillNow(); } }) : change({ cold_open: null })),
-          co ? h("div", { class: "row", style: { paddingLeft: "44px" } }, "from", cs, "to", ce, h("button", { class: "ghost small", onclick: () => act("edit.find_cold", { pid: E.id }).then((r) => { if (r) { E = r; drawAll(); stillNow(); } }) }, "Find it")) : null,
+          tg("Play the best bit first, then the clip from the start", !!co, (v) => v ? act("edit.find_cold", { pid: E.id }).then((r) => { if (r) { E = r; drawAll(); } }) : change({ cold_open: null })),
+          co ? h("div", { class: "row", style: { paddingLeft: "44px" } }, "from", cs, "to", ce, h("button", { class: "ghost small", onclick: () => act("edit.find_cold", { pid: E.id }).then((r) => { if (r) { E = r; drawAll(); } }) }, "Find it")) : null,
           h("div", { class: "row" }, h("span", { class: "lbl", style: { minWidth: 0 } }, "Speed"), sg([[0.75, "0.75×"], [1, "1×"], [1.1, "1.1×"], [1.25, "1.25×"], [1.5, "1.5×"]], ed.speed || 1, (v) => change({ speed: +v }))),
           h("div", { class: "muted small" }, `Reel length: ${fmt(E.reel_len)}${E.segs.length > 1 ? `, ${E.segs.length} pieces` : ""}`)),
       );
-    } else if (tab === "fx") {
-      body = fxTab();
     } else if (tab === "post") {
       const ptitle = h("input", { type: "text", value: E.title, style: { width: "100%" } }); ptitle.onchange = () => change({ title: ptitle.value });
       const pcap = h("textarea", { rows: 5 }); pcap.value = E.caption_text; pcap.onchange = () => change({ caption_text: pcap.value });
@@ -1375,12 +1230,12 @@ PAGES.edit = (el) => {
         const tx2 = h("textarea", { rows: 1, class: "line" }); tx2.value = ln.text;
         const grow = () => { tx2.style.height = "auto"; tx2.style.height = tx2.scrollHeight + 2 + "px"; };
         tx2.oninput = grow; setTimeout(grow, 0);
-        tx2.onchange = async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: tx2.value.replace(/\n/g, " ") }); if (r) { E = r; drawAll(); stillNow(); } };
+        tx2.onchange = async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: tx2.value.replace(/\n/g, " ") }); if (r) { E = r; drawAll(); } };
         tx2.onfocus = () => seek(ln.t + 0.15);
         const dot = (E.speakers.find((x) => x.id === ln.spk) || {}).color || "#888";
         return h("div", { class: "wline" + (t >= ln.t && t <= ln.e ? " now" : "") },
           h("div", { class: "wl-h" }, h("a", { class: "wl-t", title: "Jump here", onclick: () => seek(ln.t + 0.15) }, fmt(ln.t)), h("i", { class: "wl-dot", style: { background: dot } }), sp, h("span", { class: "grow" }),
-            h("button", { class: "ghost small", title: "Delete this line", onclick: async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: "" }); if (r) { E = r; drawAll(); stillNow(); } } }, "✕")),
+            h("button", { class: "ghost small", title: "Delete this line", onclick: async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: "" }); if (r) { E = r; drawAll(); } } }, "✕")),
           tx2);
       });
       const srt = () => E.lines.map((ln, i) => `${i + 1}\n${srtTime(ln.t)} --> ${srtTime(ln.e)}\n${ln.text}`).join("\n\n") + "\n";
@@ -1394,9 +1249,8 @@ PAGES.edit = (el) => {
     fill(tabsCard, bar, body);
   }
   function drawAll() {
-    if (E && sel && sel.type === "fx" && !fxById(sel.id)) sel = null;
     if (E && sel && sel.type === "piece" && !E.pieces.some((p) => Math.abs(p.s - sel.s) < 1e-3 && Math.abs(p.e - sel.e) < 1e-3)) sel = null;
-    drawHead(); drawTransport(); drawBoxes(); drawTimeline(); drawTlBar(); drawTabs(); drawFxLayer();
+    drawHead(); drawTransport(); drawBoxes(); drawTimeline(); drawTlBar(); drawTabs(); setReel();
   }
 
   // ---- keys
@@ -1405,10 +1259,6 @@ PAGES.edit = (el) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "y")) { if (e.target.closest("input,textarea")) return; e.preventDefault(); undo(e.key === "z" && !e.shiftKey ? "edit.undo" : "edit.redo"); return; }
     if ((e.ctrlKey || e.metaKey) && !e.target.closest("input,select,textarea")) {
       if (e.key === "Enter") { e.preventDefault(); doneNext(); return; }
-      const f = sel && sel.type === "fx" && fxById(sel.id);
-      if (e.key === "d" && f) { e.preventDefault(); dupFx(f); return; }
-      if (e.key === "c" && f) { fxClip = { ...f }; toast("Copied - Ctrl+V puts it at the playhead"); return; }
-      if (e.key === "v" && fxClip) { e.preventDefault(); addFx(fxClip, t, { dur: fxClip.dur }); return; }
     }
     if (document.querySelector(".modal-back")) return;
     if (e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
@@ -1420,9 +1270,8 @@ PAGES.edit = (el) => {
       ",": () => seek(t - 1 / 30), ".": () => seek(t + 1 / 30),
       Home: () => seek(E.trim[0]), End: () => seek((E.trim[1] || E.dur) - 0.05),
       i: () => change({ trim: [t, E.trim[1]] }), I: () => change({ trim: [t, E.trim[1]] }), o: () => change({ trim: [E.trim[0], t] }), O: () => change({ trim: [E.trim[0], t] }),
-      s: splitHere, S: splitHere, Delete: deleteSel, Backspace: deleteSel, Escape: () => { sel = null; drawTimeline(); drawTlBar(); drawTabs(); drawFxLayer(); },
+      s: splitHere, S: splitHere, Delete: deleteSel, Backspace: deleteSel, Escape: () => { sel = null; drawTimeline(); drawTlBar(); drawTabs(); drawOverlay(); },
       "=": () => setZoom(zoom * 1.6), "+": () => setZoom(zoom * 1.6), "-": () => setZoom(zoom / 1.6), "_": () => setZoom(zoom / 1.6), 0: () => setZoom(1),
-      a: () => change({ fx_auto: true }), A: () => change({ fx_auto: true }),
       "[": () => stepClip(-1), "]": () => stepClip(1), PageUp: () => stepClip(-1), PageDown: () => stepClip(1) }[k];
     if (fn) { e.preventDefault(); fn(); }
   };
@@ -1433,7 +1282,7 @@ PAGES.edit = (el) => {
     if (r && !r.none) {
       const changed = JSON.stringify({ ...r, undo: 0, redo: 0 }) !== JSON.stringify({ ...E, _hookOn: undefined, undo: 0, redo: 0 });
       const hk = E._hookOn; E = r; E._hookOn = hk;
-      if (changed || dirtyFocus) { dirtyFocus = false; drawAll(); stillNow(); } else drawHead();
+      if (changed || dirtyFocus) { dirtyFocus = false; drawAll(); } else drawHead();
     }
   });
   open(pid);
@@ -2527,6 +2376,7 @@ PAGES["settings.general"] = (el) => {
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("loudnorm", "Even out the volume")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("save_srt", "Save a subtitle file too")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("auto_pipeline", "Make reels automatically", "New clips get captions and a reel straight away")),
+        h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("show_chat", "Show stream chat in reels", "When a clip has a Twitch chat on screen, it goes in the reel. Each clip can still turn it on or off in the editor (Layout).")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Saved in"), h("span", { class: "muted small", style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis" } }, ST.output_dir || ""),
           h("button", { class: "ghost", onclick: () => act("app.folder", { which: "output_dir" }) }, "Open"))),
       h("div", { class: "card" }, h("h3", {}, "Chimpanzee"),

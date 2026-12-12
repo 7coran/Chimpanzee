@@ -136,6 +136,11 @@ def refresh_boxes(proj):
     return proj
 
 
+def face_scanned(proj):
+    """True once the face search has run (the analysis can also hold just the chat search)."""
+    return "faces" in (proj.get("analysis") or {})
+
+
 def region_of(proj):
     """The panel chosen for the bottom pane (None = automatic crop)."""
     idx = proj["layout"].get("game_region")

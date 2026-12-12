@@ -344,3 +344,137 @@ export class DemoReel {
     });
   }
 }
+
+// ---------------------------------------------------------------- the editor's live reel
+/** The reel drawn live from the clip's own <video>: each frame is cut up into the layout's panels on a canvas
+ *  (the same crops the render makes), with the captions, hook and progress bar drawn over it like DemoReel's.
+ *  The page calls render(sourceTime) whenever the video shows a new frame, so it never lags the clip. */
+export class ClipReel extends DemoReel {
+  constructor(host, video) {
+    super(host);
+    this.playing = false;
+    this.video = video;
+    this.root.classList.add("clipreel");
+    this.badge.remove(); this.playBtn.remove();
+    this.cv = document.createElement("canvas"); this.cv.className = "clipreel-cv";
+    this.ctx = this.cv.getContext("2d");
+    this.overlay = document.createElement("div"); this.overlay.className = "clipreel-ovl";   // drag handles (the page fills it)
+    this.frame.append(this.overlay);
+    this.E = null; this.face = null; this.len = 1;
+  }
+  fit() {
+    super.fit();
+    const w = parseFloat(this.frame.style.width) || 0, dpr = window.devicePixelRatio || 1;
+    const bw = Math.max(1, Math.round(w * dpr)), bh = Math.max(1, Math.round(w * 16 / 9 * dpr));
+    if (this.cv.width !== bw || this.cv.height !== bh) { this.cv.width = bw; this.cv.height = bh; if (this.E) this.render(this.src || 0); }
+    if (this.onfit) this.onfit();
+  }
+  /** E: the editor's state (layout, boxes, words, pieces, style); words come in on the clip's clock. */
+  setClip(E) {
+    this.E = E;
+    const segs = E.segs && E.segs.length ? E.segs : [[E.trim[0], E.trim[1] || E.dur]];
+    this.segs = segs;
+    this.len = segs.reduce((a, [s, e]) => a + e - s, 0) || 1;
+    const out = []; let off = 0;          // the words on the reel's clock (like edit.timeline_words)
+    for (const [s, e] of segs) {
+      for (const w of E.words) {
+        if (w.e <= s || w.s >= e) continue;
+        out.push({ w: w.w, s: Math.max(w.s, s) - s + off, e: Math.min(w.e, e) - s + off, spk: w.spk, ev: w.type === "event" });
+      }
+      off += e - s;
+    }
+    this.words = E.captions_on ? out : [];
+    this.spkColor = Object.fromEntries((E.speakers || []).map((s) => [s.id, s.color]));
+    const L = E.layout, ed = E.edit || {};
+    this.set(E.style || {}, { layout: L.type, ratio: L.ratio, caption_pos: E.caption_pos, game_mode: L.game_mode,
+      zoom: E.zoom === "push" ? "push" : "", progress: E.progress, hook: !!ed.hook_text, hook_style: ed.hook_style,
+      people: E.style && E.style.speaker_tint === false ? "off" : "on" });
+  }
+  /** where a moment of the clip lands in the reel (null: cut out) */
+  reelTime(t) {
+    let off = 0;
+    for (const [s, e] of this.segs || []) { if (t >= s && t < e) return off + t - s; off += e - s; }
+    return null;
+  }
+  buildScene() {
+    const L = this.look, p = panels(L.layout, parseFloat(L.ratio) || 0.4), E = this.E;
+    this.scene.innerHTML = ""; this.scene.append(this.cv);
+    this.top.innerHTML = "";
+    this.bar = null; this.hook = null; this.chat = null;
+    if (L.progress === true || L.progress === "on") { this.bar = document.createElement("div"); this.bar.className = "demo-bar"; this.top.append(this.bar); }
+    const ht = E && E.edit && E.edit.hook_text;
+    if (ht) {
+      const hk = document.createElement("div"); hk.className = "demo-hook " + (L.hook_style || "box");
+      hk.textContent = ht.toUpperCase();
+      let y = H * 0.14;
+      if (L.layout === "split_bottom") y = H * 0.10;
+      else if (L.layout === "split_top") y = p.face[1] + p.face[3] * 0.16;
+      else if (L.layout === "face_bubble") y = H * 0.06 + 40;
+      hk.style.top = y + "px"; this.hook = hk; this.top.append(hk);
+    }
+  }
+  colours(c, ci) {
+    const col = super.colours(c, ci), st = this.style, spk = c.words[0].spk, sc = this.spkColor[spk] || col.sc;
+    if ((st.speaker_colors || "none") === "text") col.text = sc;
+    if (st.speaker_colors === "highlight") col.high = sc;
+    if (st.speaker_colors === "outline") col.outl = sc;
+    col.sc = sc;
+    return col;
+  }
+  /** draw the reel at this moment of the clip */
+  render(src) {
+    this.src = src;
+    const E = this.E; if (!E) return;
+    const tl = this.reelTime(src);
+    this.drawPicture(tl === null);
+    if (!this.style) return;
+    this.t = tl === null ? -1 : tl;
+    this.draw();
+    if (this.hook) { const d = +((E.edit || {}).hook_dur) || 2.5; this.hook.style.opacity = this.t >= 0 && this.t < d ? 1 : 0; }
+  }
+  drawPicture(cut) {
+    const E = this.E, c = this.ctx, v = this.video, L = E.layout;
+    const k = this.cv.width / W;
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.globalAlpha = 1; c.filter = "none";
+    c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
+    if (!v || v.readyState < 2 || !v.videoWidth) {
+      c.fillStyle = "rgba(255,255,255,.5)"; c.font = "600 44px sans-serif"; c.textAlign = "center"; c.fillText("Loading the clip…", W / 2, H / 2); c.textAlign = "left";
+      return;
+    }
+    const kx = v.videoWidth / E.w, ky = v.videoHeight / E.h, p = panels(L.type, parseFloat(L.ratio) || 0.4);
+    const src = (b) => [b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky];
+    const cover = (b, d) => {        // scale to fill, the overflow trimmed evenly (like the render's crop)
+      const s = Math.max(d[2] / b[2], d[3] / b[3]), sw = d[2] / s, sh = d[3] / s;
+      c.drawImage(v, ...src([b[0] + (b[2] - sw) / 2, b[1] + (b[3] - sh) / 2, sw, sh]), d[0], d[1], d[2], d[3]);
+    };
+    const contain = (b, d) => {
+      const s = Math.min(d[2] / b[2], d[3] / b[3]), w = b[2] * s, h = b[3] * s;
+      c.drawImage(v, ...src(b), d[0] + (d[2] - w) / 2, d[1] + (d[3] - h) / 2, w, h);
+    };
+    if (p.game && L.game_box) {
+      c.save(); c.beginPath(); c.rect(...p.game); c.clip();
+      if (L.game_mode === "fit_blur") {
+        c.filter = "blur(22px) brightness(0.9)"; cover(L.game_box, [p.game[0] - 40, p.game[1] - 40, p.game[2] + 80, p.game[3] + 80]); c.filter = "none";
+        contain(L.game_box, p.game);
+      } else cover(L.game_box, p.game);
+      c.restore();
+    }
+    if (p.face && this.face) {
+      c.save();
+      if (p.bubble) { c.beginPath(); c.roundRect(...p.face, 70); c.clip(); }
+      if (this.faceTrack) c.drawImage(v, ...src(this.face), ...p.face);       // a tracked crop is already the panel's shape
+      else cover(this.face, p.face);
+      c.restore();
+      if (p.bubble) { c.strokeStyle = "#fff"; c.lineWidth = 7; c.beginPath(); c.roundRect(p.face[0] + 3.5, p.face[1] + 3.5, p.face[2] - 7, p.face[3] - 7, 66); c.stroke(); }
+    }
+    const ch = E.chat;
+    if (ch && ch.on && ch.seen && ch.panel) {
+      c.globalAlpha = 0.9; c.drawImage(v, ...src(ch.seen), ...ch.panel); c.globalAlpha = 1;
+    }
+    if (cut) {
+      c.fillStyle = "rgba(0,0,0,.62)"; c.fillRect(0, 0, W, H);
+      c.fillStyle = "#fff"; c.font = "800 64px sans-serif"; c.textAlign = "center"; c.fillText("✂  cut from the reel", W / 2, H / 2); c.textAlign = "left";
+    }
+  }
+}
