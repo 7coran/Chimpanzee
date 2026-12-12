@@ -8,14 +8,20 @@
 
 **New in this version**
 
-- **Edit:**
-  - The reel preview now plays live alongside the source clip, frame-for-frame with no delay. Box moves show instantly. **Exact preview** still makes the real reel with sound.
-  - **Chat finder:** stream chat is found and boxed in green. "Show chat in the reel" puts it on the reel, where you can drag and resize it. Switch it off per clip, or for every clip in Settings.
-  - Effects are gone, so the editor is simpler.
-- **Review:** swap the face and gameplay boxes without leaving Review, using the little picture chips, **Swap**, or B / G / S. The reel is made again by itself.
-- **Better box detection:** game windows, webcams and side-by-side panels are found more precisely, without black bars.
-- **Title at the start** is now off by default in every ready-made look.
-- **Fixes:**
-  - Opening Chimpanzee twice brings the open window forward instead of starting a second copy.
-  - A renamed clip no longer keeps its old title on the video.
-  - Updates swap in the new window program even while the old one is running.
+- **New logo:** a streamer chimp with a headset.
+- **Home:** a look picker next to Search lets you watch any clip in another look straight away, with no render.
+- **Looks:**
+  - **My Style** is everyone's own default look, pinned at the top.
+  - ▲▼ arrows next to the caption style.
+  - The preview plays live by itself; "Play it" is gone.
+  - Stream chat is a setting in each look.
+  - The TTS chat window has four themes.
+  - "People talking" defaults to Same colour and warns before using Own colours.
+- **Editor** (was Edit):
+  - Click a caption on the timeline to fix it, drag its edges to retime it, and add, delete, split or join words.
+  - Hold right-click and move up/down to zoom.
+  - The ⌨ keys sheet opens properly.
+- **Review:** a chat on/off switch and chip next to the face and game boxes (C).
+- **Settings:** no more side menus. The Folders list shows properly again.
+- **Engines:** the Who's talking test can play, open or show its clip.
+- **Links** (like GitHub) now bring your browser to the front.

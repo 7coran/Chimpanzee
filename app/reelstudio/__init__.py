@@ -1,3 +1,3 @@
 """Chimpanzee: turns gaming clips into vertical comedy reels."""
-VERSION = "1.27.0"
+VERSION = "1.28.0"
 APP_NAME = "Chimpanzee"
