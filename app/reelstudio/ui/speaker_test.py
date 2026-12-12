@@ -15,7 +15,11 @@ class SpeakerTest:
         self.app = app
         win = self.win = tk.Toplevel(app.root)
         win.title("Who's-talking test - Reel Studio")
-        win.geometry("800x470")
+        try:
+            k = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
+        except Exception:
+            k = 1.0
+        win.geometry(f"{int(800 * k)}x{int(470 * k)}")
         win.transient(app.root)
         f = ttk.Frame(win, padding=12)
         f.pack(fill="both", expand=True)

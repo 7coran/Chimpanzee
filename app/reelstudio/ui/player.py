@@ -114,17 +114,29 @@ class Player:
         self._tick()
 
     def now(self):
+        wall = self._start_t + (time.perf_counter() - self._start_clock)
         if self._audio_open and self.playing:
             try:
-                return int(_mci(f"status {self._alias} position") or 0) / 1000.0
+                if _mci(f"status {self._alias} mode") == "playing":
+                    return int(_mci(f"status {self._alias} position") or 0) / 1000.0
             except Exception:
                 pass
-        return self._start_t + (time.perf_counter() - self._start_clock)
+        return wall   # no sound, or the sound has finished: follow the clock
 
     def _tick(self):
         if not self.playing:
             return
+        try:
+            self._tick_once()
+        except Exception as e:     # never leave the player stuck "playing"
+            log.warning("preview playback: %s", e)
+            self._finish()
+
+    def _tick_once(self):
         now = self.now()
+        if now >= self.duration + 0.4:   # past the end, whatever the decoder is doing
+            self._finish()
+            return
         frame = None
         try:
             while True:   # drop frames we're late for, keep the newest one that's due

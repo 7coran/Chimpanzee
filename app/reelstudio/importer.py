@@ -411,8 +411,34 @@ def fetch(item, settings, progress=None, cancel=None):
 
 
 # ------------------------------------------------------------------ Twitch VODs: find the moments ourselves
+def _gql_vods(ch, limit=30):
+    """Past broadcasts with their dates, from Twitch's own site API."""
+    import calendar
+    from .moments import chat as chatmod
+    q = ('query{user(login:"%s"){videos(first:%d,type:ARCHIVE,sort:TIME){edges{node{id title createdAt '
+         'lengthSeconds}}}}}' % (ch.replace('"', ""), limit))
+    d = chatmod._gql([{"query": q}])
+    d = d[0] if isinstance(d, list) else d
+    user = ((d or {}).get("data") or {}).get("user") or {}
+    out = []
+    for e in ((user.get("videos") or {}).get("edges") or []):
+        n = e["node"]
+        ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S")) if n.get("createdAt") else 0
+        out.append({"id": str(n["id"]), "url": f"https://www.twitch.tv/videos/{n['id']}",
+                    "title": (n.get("title") or n["id"]).strip(), "duration": float(n.get("lengthSeconds") or 0),
+                    "created": ts, "channel": ch})
+    return out
+
+
 def list_vods(channel, hours=168, limit=10):
     ch = channel_name(channel)
+    try:
+        vods = _gql_vods(ch, max(limit, 10))
+        if vods:
+            cutoff = time.time() - hours * 3600
+            return [v for v in vods if not v["created"] or v["created"] >= cutoff][:limit]
+    except Exception as e:
+        log_import(f"stream list from Twitch's API failed ({e}); asking yt-dlp")
     url = f"https://www.twitch.tv/{ch}/videos?filter=archives&sort=time"
     with _ydl({"extract_flat": "in_playlist", "playlistend": 40}) as ydl:
         info = ydl.extract_info(url, download=False)

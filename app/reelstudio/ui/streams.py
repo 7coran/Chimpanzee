@@ -20,7 +20,11 @@ class StreamsWindow:
         self.vods = []
         win = self.win = tk.Toplevel(app.root)
         win.title(f"Streams on {self.channel} - Reel Studio")
-        win.geometry("900x520")
+        try:
+            k = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
+        except Exception:
+            k = 1.0
+        win.geometry(f"{int(900 * k)}x{int(520 * k)}")
         win.transient(app.root)
         f = ttk.Frame(win, padding=12)
         f.pack(fill="both", expand=True)
@@ -28,7 +32,7 @@ class StreamsWindow:
         top.pack(fill="x")
         ttk.Label(top, text=f"Past streams on {self.channel}", style="Title.TLabel").pack(side="left")
         ttk.Button(top, text="Refresh", command=self.load).pack(side="right")
-        ttk.Label(f, style="Muted.TLabel", wraplength=860, justify="left",
+        ttk.Label(f, style="Muted.TLabel", wraplength=int(860 * k), justify="left",
                   text="Pick a stream. \"Find the best moments\" listens to its sound and reads its chat (the video "
                        "isn't downloaded, so it's quick), then makes reels from the best bits. \"Download whole "
                        "stream\" gets the full video so you can pick moments yourself.").pack(anchor="w",
@@ -37,7 +41,7 @@ class StreamsWindow:
         self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=12, selectmode="browse")
         for c, t, w in cols:
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w")
+            self.tree.column(c, width=int(w * k), anchor="w")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.find())
         a = ttk.Frame(f)
