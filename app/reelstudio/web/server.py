@@ -229,7 +229,9 @@ def settings_state(app):
     s = app.settings
     pals = {"light": theme.LIGHT, "dark": theme.DARK, "classic": theme.CLASSIC, "classic_dark": theme.CLASSIC_DARK,
             **theme.EXTRA}
-    return {"values": {k: s.get(k) for k in SETTINGS_KEYS}, "themes": theme.NAMES, "palettes": pals,
+    vals = {k: s.get(k) for k in SETTINGS_KEYS}
+    vals["theme"] = theme.RENAMED.get(vals.get("theme"), vals.get("theme"))
+    return {"values": vals, "themes": theme.NAMES, "palettes": pals,
             "output_dir": s.get("output_dir"), "gemini": bool(s.api_key("gemini")), "version": VERSION}
 
 
@@ -693,6 +695,8 @@ def upload_state(app):
 
 def popup(app, fn):
     """Open a classic dialog on its own (without the classic main window) and bring it to the front."""
+    if getattr(app, "_tk_theme_stale", False):     # the theme changed since: style the dialog to match
+        app.retheme(full=True)
     before = set(app.root.winfo_children())
     r = fn()
     for w in app.root.winfo_children():

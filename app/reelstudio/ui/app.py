@@ -197,7 +197,13 @@ class App:
         self._build_menu()
         theme.restyle_tree(self.root)
 
-    def retheme(self):
+    def retheme(self, full=False):
+        if getattr(self, "web", None) and not full and not self.root.winfo_viewable():
+            # the new window draws itself; the hidden classic window is restyled only if it's ever shown
+            theme.set_current(self.settings.get("theme"))
+            self._tk_theme_stale = True
+            return
+        self._tk_theme_stale = False
         theme.apply(self.root, self.settings.get("theme"))
         if getattr(self, "corner", None):
             self.corner.retheme()

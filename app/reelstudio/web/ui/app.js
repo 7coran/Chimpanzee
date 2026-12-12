@@ -61,7 +61,7 @@ function ask(title, text, ok = "OK", cancel = "Cancel") {
 // ------------------------------------------------------------------------------------------- state + theme
 const S = { navArgs: {}, navN: null, snap: null, v: -1, page: store.get("page", "clips"), sub: store.get("sub", "home"), ssub: "general", sel: new Set(), last: null, playing: null };
 
-const SKIN = { light: "native", dark: "native", classic: "w98", classic_dark: "w98" };
+const SKIN = { light: "native", dark: "native", classic: "retro", classic_dark: "retro" };
 function applyTheme(pal, name) {
   if (!pal) return;
   document.documentElement.dataset.skin = SKIN[name] || "modern";
@@ -69,7 +69,7 @@ function applyTheme(pal, name) {
   const r = document.documentElement.style;
   for (const k of ["bg", "fg", "field", "muted", "select", "selectfg", "border", "accent", "ok", "warn", "bad", "trough", "canvas"])
     if (pal[k]) r.setProperty("--" + k, pal[k]);
-  const font = Array.isArray(pal.font) ? pal.font : null;
+  const font = Array.isArray(pal.webfont) ? pal.webfont : Array.isArray(pal.font) ? pal.font : null;
   if (font) r.setProperty("--font", font.map((f) => `"${f}"`).join(", ") + ", system-ui, sans-serif"); else r.removeProperty("--font");
   if (pal.size) r.setProperty("--size", Math.round(pal.size * 1.4) + "px"); else r.removeProperty("--size");
   document.documentElement.dataset.dark = pal.dark === true || /^#[0-3]/.test(pal.bg || "") ? "1" : "0";
@@ -1887,12 +1887,15 @@ PAGES["settings.general"] = (el) => {
       const pal = ST.palettes[k];
       const sw = pal ? h("div", { class: "sw" }, [pal.bg, pal.field, pal.select, pal.accent].map((c) => h("span", { style: { background: c } })))
         : h("div", { class: "sw" }, [ST.palettes.light.bg, ST.palettes.dark.bg].map((c) => h("span", { style: { background: c } })));
-      return h("div", { class: "theme-card" + ((ST.values.theme || "system") === k ? " on" : ""), onclick: () => set("theme", k) }, sw, h("div", { class: "small" }, name));
+      return h("div", { class: "theme-card" + ((ST.values.theme || "system") === k ? " on" : ""), onclick: () => {
+        if (pal) applyTheme(pal, k);              // straight away - the engine catches up in the background
+        ST.values.theme = k; draw(); set("theme", k);
+      } }, sw, h("div", { class: "small" }, name));
     };
     const OLD = ["system", "light", "dark", "classic", "classic_dark"];
-    themes.append(h("div", { class: "theme-group" }, "The original looks"));
+    themes.append(h("div", { class: "theme-group" }, "Classic"));
     for (const k of OLD) if (ST.themes[k]) themes.append(card(k, ST.themes[k]));
-    themes.append(h("div", { class: "theme-group" }, "New looks"));
+    themes.append(h("div", { class: "theme-group" }, "Fun"));
     for (const [k, name] of Object.entries(ST.themes)) if (!OLD.includes(k)) themes.append(card(k, name));
     fill(wrap, 
       h("div", { class: "card", style: { gridColumn: "1 / -1" } }, h("h3", {}, "Colours"), themes),
