@@ -21,6 +21,7 @@ export class Player {
     const head = $("div", "head");
     this.titleEl = $("span", "t");
     this.subEl = $("span", "s");
+    this.badgeEl = $("span", "pbadge hidden");
     this.modeSeg = $("div", "seg views");
     for (const [k, label, tip] of [["reel", "Reel", "The finished reel"], ["orig", "Original", "The clip as it came"],
                                    ["both", "Side by side", "Both, playing together"]]) {
@@ -28,7 +29,7 @@ export class Player {
       b.onclick = () => this.setMode(k);
       this.modeSeg.append(b);
     }
-    head.append(this.titleEl, this.subEl, this.modeSeg);
+    head.append(this.titleEl, this.badgeEl, this.subEl, this.modeSeg);
     const stage = this.stage = $("div", "stage");
     if (!opts.pageKeys) stage.tabIndex = 0;   // pageKeys: the page handles the keys (and passes the rest on)
     this.va = $("video"); this.vb = $("video");
@@ -80,21 +81,42 @@ export class Player {
   }
 
   // ---------------------------------------------------------------- loading
-  /** item: {src, alt?, title, sub, live?, map?(reelTime)->origTime, poster?} */
+  /** item: {src, alt?, title, sub, live?, map?(reelTime)->origTime, poster?, badge?, at?}
+   *  view + clock: the video plays the original clip unseen and `view` (a live reel drawn from it) shows instead;
+   *  clock = {segs, speed}: the reel's pieces of the clip and its speed, so the time, seek bar and keys go by the
+   *  reel; draw(clipTime) is called for every frame shown */
   load(item, autoplay = true) {
+    const same = this.va.dataset.src === (item.src || item.alt) && this.va.readyState >= 2;
+    if (item.clock) {             // reel time <-> clip time, through the pieces and the speed
+      const { segs } = item.clock, sp = item.clock.speed || 1;
+      item.clock.len = segs.reduce((a, [x, y]) => a + y - x, 0) / sp;
+      item.map = (r) => { let t = Math.max(0, r) * sp; for (const [a, b] of segs) { if (t < b - a) return a + t; t -= b - a; } return segs[segs.length - 1][1]; };
+      item.unmap = (o) => { let off = 0; for (const [a, b] of segs) { if (o < a) break; if (o < b) return (off + o - a) / sp; off += b - a; } return off / sp; };
+    }
     this.item = item;
     this.offset = 0;
     this._loadThumbs();
     this.titleEl.textContent = item.title || "";
     this.subEl.textContent = item.sub || "";
+    this.badgeEl.textContent = item.badge || "";
+    this.badgeEl.classList.toggle("hidden", !item.badge);
     this.empty.classList.add("hidden");
     this.modeSeg.classList.toggle("hidden", !item.alt || !item.src);
     const mode = item.src ? (item.alt ? this.mode : "reel") : "orig";
     this._setSources(mode);
     this._paintMode(mode);
-    this.loadingEl.classList.remove("hidden");
+    this.loadingEl.classList.toggle("hidden", same);       // the same video already there: nothing to load
     this.loadingEl.textContent = item.live ? "Making the preview… (starts in a moment)" : "Loading…";
-    if (autoplay) this.play(); else this._showBig(true);
+    if (item.at != null || item.clock) {      // at: where to start (the video's own time); a clock starts in a piece
+      const start = () => {
+        if (this.item !== item) return;
+        if (item.at != null) try { this.va.currentTime = item.at; } catch { }
+        if (item.clock && this.clipTime() == null) this.va.currentTime = item.map(this.now());
+        this._draw(); this._time();
+      };
+      this.va.readyState >= 1 ? start() : this.va.addEventListener("loadedmetadata", start, { once: true });
+    }
+    if (autoplay) this.play(); else { if (item.clock) this.pause(); this._showBig(true); }
     if (!this.opts.pageKeys) this.stage.focus({ preventScroll: true });
   }
 
@@ -108,13 +130,33 @@ export class Player {
     im.src = url;
   }
 
-  now() { return (this.offset || 0) + (this.va.currentTime || 0); }
+  now() {
+    if (this.item && this.item.clock) return this.item.unmap(this.va.currentTime || 0);
+    return (this.offset || 0) + (this.va.currentTime || 0);
+  }
+  /** with a clock: where the clip is now, if that's in one of the reel's pieces (null: cut out, or past the end) */
+  clipTime() {
+    const t = this.va.currentTime || 0, segs = this.item && this.item.clock && this.item.clock.segs;
+    return segs && segs.some(([a, b]) => t >= a - 0.05 && t < b - 0.02) ? t : null;
+  }
+  _draw() { if (this.item && this.item.draw && this.va.readyState >= 1) this.item.draw(this.va.currentTime); }
+  /** with a clock: play the reel's pieces one after another, then stop (or go round again) */
+  _clockStep() {
+    const it = this.item;
+    if (!it || !it.clock || this.va.paused || this.clipTime() != null) return;
+    const t = this.va.currentTime, nx = it.clock.segs.find(([a]) => a > t);
+    if (nx) this.va.currentTime = nx[0];
+    else if (this.loop) this.va.currentTime = it.clock.segs[0][0];
+    else { this.pause(); this.va.currentTime = Math.max(0, it.clock.segs[it.clock.segs.length - 1][1] - 0.03); this._showBig(true); }
+  }
 
   clear(text) {
     this.item = null;
     this.offset = 0;
-    for (const v of [this.va, this.vb]) { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); }
-    this.titleEl.textContent = ""; this.subEl.textContent = "";
+    for (const v of [this.va, this.vb]) { v.pause(); v.removeAttribute("src"); delete v.dataset.src; v.load(); v.remove(); }
+    if (this._view) { this._view.remove(); this._view = null; }
+    this.stage.classList.remove("viewing");
+    this.titleEl.textContent = ""; this.subEl.textContent = ""; this.badgeEl.classList.add("hidden");
     this.empty.textContent = text || this.opts.emptyText || "Pick a clip to watch it here";
     this.empty.classList.remove("hidden");
     this.bigPlay.classList.add("hidden");
@@ -133,14 +175,17 @@ export class Player {
     const a = mode === "orig" ? it.alt || it.src : it.src;
     if (this.va.dataset.src !== a) { this.va.src = a; this.va.dataset.src = a; }
     this.stage.insertBefore(this.va, this.empty);
+    if (this._view !== it.view) { if (this._view) this._view.remove(); this._view = it.view || null; }
+    if (it.view) this.stage.insertBefore(it.view, this.empty);
+    this.stage.classList.toggle("viewing", !!it.view);
     if (mode === "both") {
       if (this.vb.dataset.src !== it.alt) { this.vb.src = it.alt; this.vb.dataset.src = it.alt; }
       this.stage.insertBefore(this.vb, this.empty);
     } else {
       this.vb.pause();
     }
-    this.va.loop = this.loop && !it.live;
-    this.va.playbackRate = this.vb.playbackRate = this.rate || 1;
+    this.va.loop = this.loop && !it.live && !it.clock;
+    this.va.playbackRate = this.vb.playbackRate = (this.rate || 1) * this._speed();
     return { keep, wasPlaying };
   }
 
@@ -165,8 +210,10 @@ export class Player {
   }
 
   // ---------------------------------------------------------------- playback
+  _speed() { return (this.item && this.item.clock && this.item.clock.speed) || 1; }
   play() {
     if (!this.item) { this.opts.onEmptyClick && this.opts.onEmptyClick(); return; }
+    if (this.item.clock && this.now() >= this.item.clock.len - 0.05) this.va.currentTime = this.item.clock.segs[0][0];   // at the end: from the top
     const p = this.va.play();
     if (p && p.catch) p.catch(() => this._showBig(true));
     if (this.curMode === "both") this._sync(true), this.vb.play().catch(() => { });
@@ -176,6 +223,12 @@ export class Player {
   seekTo(t) {
     if (!this.item) return;
     const d = this._dur();
+    if (this.item.clock) {
+      t = Math.max(0, Math.min(t, d - 0.01));
+      this.va.currentTime = this.item.map(t);
+      this._draw(); this._time();
+      return;
+    }
     if (this.item.live && this.item.liveFrom && isFinite(d)) {
       t = Math.max(0, Math.min(t, d - 0.2));
       const local = t - (this.offset || 0);
@@ -204,8 +257,8 @@ export class Player {
     this.seekTo(this.now() + n / FPS);
     this._flash(n > 0 ? "frame ▸" : "◂ frame");
   }
-  setRate(r) { this.rate = r; this.va.playbackRate = this.vb.playbackRate = r; this.speedSel.value = String(r); this._flash(r + "×"); }
-  setLoop(on) { this.loop = on; store.set("loop", on); this.va.loop = on && !(this.item && this.item.live); this.loopBtn.classList.toggle("on", on); }
+  setRate(r) { this.rate = r; this.va.playbackRate = this.vb.playbackRate = r * this._speed(); this.speedSel.value = String(r); this._flash(r + "×"); }
+  setLoop(on) { this.loop = on; store.set("loop", on); this.va.loop = on && !(this.item && (this.item.live || this.item.clock)); this.loopBtn.classList.toggle("on", on); }
   setVolume(v) {
     v = Math.max(0, Math.min(1, v));
     this.va.volume = v; this.vol.value = v; store.set("volume", v);
@@ -218,7 +271,11 @@ export class Player {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
     else this.stage.requestFullscreen().catch(() => { });
   }
-  _dur() { const d = this.va.duration; return this.item && this.item.duration && (!isFinite(d) || this.item.live) ? this.item.duration : d; }
+  _dur() {
+    if (this.item && this.item.clock) return this.item.clock.len;
+    const d = this.va.duration;
+    return this.item && this.item.duration && (!isFinite(d) || this.item.live) ? this.item.duration : d;
+  }
   _bufEnd() { const b = this.va.buffered; return b.length ? b.end(b.length - 1) : 0; }
 
   /** keep the original in step with the reel when side by side */
@@ -246,16 +303,20 @@ export class Player {
     const pct = Math.min(100, (t / D) * 100);
     this.doneEl.style.width = pct + "%";
     this.knob.style.left = pct + "%";
-    this.bufEl.style.width = Math.min(100, ((this.offset || 0) + this._bufEnd()) / D * 100) + "%";
+    const buf = this.item && this.item.clock ? this.item.unmap(this._bufEnd()) : (this.offset || 0) + this._bufEnd();
+    this.bufEl.style.width = Math.min(100, buf / D * 100) + "%";
     this.playBtn.textContent = this.item && !this.va.paused ? "❚❚" : "▶";
   }
 
   _wire() {
     const v = this.va;
-    const tick = () => { this._time(); this._sync(false); this._raf = requestAnimationFrame(tick); };
+    const tick = () => { this._clockStep(); this._draw(); this._time(); this._sync(false); this._raf = requestAnimationFrame(tick); };
     v.addEventListener("play", () => { this._showBig(false); cancelAnimationFrame(this._raf); tick(); });
     v.addEventListener("pause", () => { cancelAnimationFrame(this._raf); this._time(); this._sync(false); });
-    v.addEventListener("ended", () => { this._time(); this._showBig(true); this.vb.pause(); this.opts.onEnd && this.opts.onEnd(); });
+    for (const ev of ["seeked", "loadeddata"]) v.addEventListener(ev, () => this._draw());
+    v.addEventListener("ended", () => {
+      if (this.item && this.item.clock && this.loop) { v.currentTime = this.item.clock.segs[0][0]; v.play().catch(() => { }); return; }
+      this._time(); this._showBig(true); this.vb.pause(); this.opts.onEnd && this.opts.onEnd(); });
     for (const ev of ["timeupdate", "progress", "durationchange", "seeked", "loadedmetadata"]) v.addEventListener(ev, () => this._time());
     v.addEventListener("waiting", () => { this.loadingEl.classList.remove("hidden"); });
     v.addEventListener("canplay", () => this.loadingEl.classList.add("hidden"));

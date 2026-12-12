@@ -183,6 +183,7 @@ def snapshot(app):
             "palette": dict(theme.current), "version": VERSION,
             "notices": _notices(),
             "session_start": float(app.settings.get("session_start") or 0),
+            "default_look": app.settings.get("default_preset") or "",
             "status": app.status_var.get() if getattr(app, "status_var", None) else "",
             "update": (app.corner.info or {}).get("version") if getattr(app, "corner", None) and
             app.corner.info else "",

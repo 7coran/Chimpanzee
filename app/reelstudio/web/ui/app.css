@@ -166,6 +166,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td.empty-cell { text-align: center; padding: 26px 10px; white-space: normal; }
 .clips-card { display: flex; flex-direction: column; min-height: 0; }
 .clips-card h3 .seg { margin-left: 6px; font-weight: 400; font-size: .92em; }
+.clips-card > h3 { white-space: nowrap; }
+.clips-card > h3 > .seg { flex: none; flex-wrap: nowrap; }
+.clips-card h3 .homelook { flex: 0 1 auto; min-width: 6.5em; max-width: 11em; text-overflow: ellipsis; font-weight: 400; }
+.clips-card h3 .clipsearch { flex: 0 4 12em; min-width: 4.5em; width: 12em; }
 
 /* ---------------------------------------------------------------- player */
 .player { display: flex; flex-direction: column; min-height: 0; height: 100%; gap: 8px; }
@@ -173,6 +177,11 @@ td.empty-cell { text-align: center; padding: 26px 10px; white-space: normal; }
 .player .head .t { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player .head .s { color: var(--muted); font-size: .86em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player .views { margin-left: auto; flex: none; }
+.player .pbadge { flex: none; align-self: center; padding: 1px 7px; border-radius: 99px; background: var(--field); color: var(--muted);
+  font-size: .78em; white-space: nowrap; }
+/* a live reel drawn from the clip shows instead of the video (which still plays, unseen, for the sound) */
+.stage.viewing > video { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+.stage > .clipreel { flex: 1; align-self: stretch; min-width: 0; min-height: 0; }
 .stage { flex: 1; min-height: 120px; background: #0b0b0e; border-radius: var(--rsmall); position: relative; overflow: hidden;
   display: flex; align-items: center; justify-content: center; gap: 8px; outline: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
 .stage:focus, .stage:focus-visible { outline: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
@@ -364,12 +373,13 @@ td.empty-cell { text-align: center; padding: 26px 10px; white-space: normal; }
 [data-skin="retro"] .item, [data-skin="retro"] .vod, [data-skin="retro"] .theme-card .sw, [data-skin="retro"] .brow, [data-skin="retro"] .tcard,
 [data-skin="retro"] .acol, [data-skin="retro"] .sgroup, [data-skin="retro"] .ritem, [data-skin="retro"] .vitem, [data-skin="retro"] .dec,
 [data-skin="retro"] .wline, [data-skin="retro"] .kbox, [data-skin="retro"] .advice, [data-skin="retro"] .testpanel, [data-skin="retro"] .site,
-[data-skin="retro"] .pill, [data-skin="retro"] .badge, [data-skin="retro"] .lart, [data-skin="retro"] .step { border-radius: 0 !important; }
+[data-skin="retro"] .pill, [data-skin="retro"] .badge, [data-skin="retro"] .lart, [data-skin="retro"] .step,
+[data-skin="retro"] .pbadge { border-radius: 0 !important; }
 [data-skin="retro"] .brow, [data-skin="retro"] .tcard, [data-skin="retro"] .vod, [data-skin="retro"] .wline, [data-skin="retro"] .advice, [data-skin="retro"] .testpanel {
   background: var(--bg); border: 1px solid var(--lo); box-shadow: inset 1px 1px 0 var(--hi); }
 [data-skin="retro"] .tcard.on, [data-skin="retro"] .brow.inuse { box-shadow: inset 0 0 0 1px var(--select); }
 [data-skin="retro"] .tp-tag { border-radius: 0; background: var(--select); color: var(--selectfg); }
-[data-skin="retro"] .pill { background: var(--bg); box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi); }
+[data-skin="retro"] .pill, [data-skin="retro"] .pbadge { background: var(--bg); box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi); }
 [data-skin="retro"] ::-webkit-scrollbar { width: 16px; height: 16px; }
 [data-skin="retro"] ::-webkit-scrollbar-track { background: repeating-conic-gradient(var(--bg) 0 25%, var(--hi) 0 50%) 0 0 / 2px 2px; }
 [data-skin="retro"] ::-webkit-scrollbar-thumb { background: var(--bg); border: 0; border-radius: 0; box-shadow: inset -1px -1px var(--lo2), inset 1px 1px var(--hi), inset -2px -2px var(--lo); }
