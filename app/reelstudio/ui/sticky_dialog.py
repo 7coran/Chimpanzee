@@ -59,6 +59,8 @@ class StickyDialog:
                                                                                      "background"},
             "zoom": {"": "No zooms", "punch": "Zoom in on the loudest moments", "push": "Slow push-in"},
             "progress": {"off": "No progress bar", "on": "Progress bar along the top"},
+            "sounds": {"": KEEP, "on": "Sounds as small captions", "off": "No sound captions"},
+            "people": {"": KEEP, "on": "Each person their own colour", "off": "Everyone the same colour"},
             "speed": {"": KEEP, "1.0": "Normal speed", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",
                       "1.25": "Fast (1.25×)"},
             "chat": {"": KEEP, "on": "Chat read out by TTS in a little window", "off": "Hide chat read out by TTS"},
@@ -66,7 +68,7 @@ class StickyDialog:
                         90: "90 seconds"},
         }
         labels = [("style_id", "Caption style"), ("caption_pos", "Caption position"), ("layout", "Layout"),
-                  ("ratio", "Face size"), ("game_mode", "Gameplay"), ("zoom", "Camera"), ("progress", "Progress bar"), ("speed", "Speed"), ("chat", "TTS chat"),
+                  ("ratio", "Face size"), ("game_mode", "Gameplay"), ("zoom", "Camera"), ("progress", "Progress bar"), ("sounds", "Sounds"), ("people", "People"), ("speed", "Speed"), ("chat", "TTS chat"),
                   ("hook", "Hook title"), ("hook_style", "Hook look"), ("cold_open", "Cold open"),
                   ("tight", "Start / end"), ("cut_pauses", "Pauses"), ("max_len", "Longest reel")]
         self.vars = {}

@@ -43,10 +43,21 @@ class Player:
         self._img = None
         self._after = None
         self.volume = 0.8
+        self._live = None    # fn(t) -> ffmpeg command, when playing a reel straight from its filters
+        self._cwd = None
 
     # ------------------------------------------------------------------ media
+    def load_live(self, live):
+        """Play a reel as it's made (render(..., live_size=...)): no waiting for a file."""
+        self.stop()
+        self._live, self._cwd = live["args"], live["cwd"]
+        self.video = "live"
+        self.duration = float(live["duration"])
+        self.wav = live.get("wav") if paths.IS_WINDOWS else None
+
     def load(self, video):
         self.stop()
+        self._live = None
         self.video = str(video)
         self.duration = float(ffmpeg_tools.probe(video)["duration"])
         self.wav = None
@@ -87,9 +98,14 @@ class Player:
         t = max(0.0, min(t, self.duration - 0.05))
         w, h = self.size
         self._q = queue.Queue(maxsize=45)
-        args = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", self.video,
-                "-an", "-vf", f"fps={FPS},scale={w}:{h}:flags=bilinear", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+        if self._live:
+            args = self._live(t)
+        else:
+            args = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i",
+                    self.video, "-an", "-vf", f"fps={FPS},scale={w}:{h}:flags=bilinear", "-f", "rawvideo",
+                    "-pix_fmt", "rgb24", "-"]
         self._proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      cwd=self._cwd if self._live else None,
                                       creationflags=0x08000000 if paths.IS_WINDOWS else 0)
         q, proc, frame_bytes = self._q, self._proc, w * h * 3
 
@@ -206,3 +222,66 @@ class Player:
     def close(self):
         self.stop()
         self.video = None
+
+
+class SourceFeed:
+    """Frames of the source clip at any moment, for showing it next to a playing reel. Reads ahead from
+    where it last was; a jump (a cut in the reel) starts it again from the new spot."""
+
+    def __init__(self, video, size, fps=15):
+        self.video, self.size, self.fps = str(video), size, fps
+        self._proc = None
+        self._q = None
+        self._pos = None
+        self._last = None
+
+    def _start(self, t):
+        self.close()
+        w, h = self.size
+        args = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", "-i",
+                self.video, "-an", "-vf", f"fps={self.fps},scale={w}:{h}:flags=fast_bilinear", "-f", "rawvideo",
+                "-pix_fmt", "rgb24", "-"]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                creationflags=0x08000000 if paths.IS_WINDOWS else 0)
+        q = queue.Queue(maxsize=8)
+        nbytes = w * h * 3
+
+        def reader():
+            i = 0
+            while True:
+                buf = proc.stdout.read(nbytes)
+                if len(buf) < nbytes:
+                    break
+                q.put((t + i / self.fps, buf))
+                i += 1
+            q.put(None)
+
+        threading.Thread(target=reader, daemon=True).start()
+        self._proc, self._q, self._pos = proc, q, t
+
+    def frame_at(self, t):
+        """PIL image of the source at time t (or None if it isn't ready yet)."""
+        if self._pos is None or t < self._pos - 0.2 or t > self._pos + 1.5:
+            self._start(t)
+        got = None
+        while True:
+            try:
+                item = self._q.queue[0]
+            except IndexError:
+                break
+            if item is None or item[0] > t + 0.5 / self.fps:
+                break
+            got = self._q.get_nowait()
+            self._pos = got[0]
+        if not got:
+            return None
+        w, h = self.size
+        return Image.frombuffer("RGB", (w, h), got[1], "raw", "RGB", 0, 1)
+
+    def close(self):
+        if self._proc:
+            try:
+                self._proc.kill()
+            except Exception:
+                pass
+        self._proc, self._q, self._pos = None, None, None

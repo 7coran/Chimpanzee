@@ -17,8 +17,40 @@ def detectors():
     return [eid for eid, e in ENGINES.items() if e.get("kind") == "diar"]
 
 
+def _chat_ids(proj):
+    return {k for k, v in (((proj.get("transcript") or {}).get("speakers")) or {}).items() if v.get("chat")}
+
+
 def _words(proj):
-    return [w for w in ((proj.get("transcript") or {}).get("words") or []) if w.get("type", "word") == "word"]
+    chat = _chat_ids(proj)
+    return [w for w in ((proj.get("transcript") or {}).get("words") or [])
+            if w.get("type", "word") == "word" and w.get("spk") not in chat]
+
+
+def with_labels(proj, labels):
+    """A copy of the clip's transcript with a detector's speakers put on the spoken words (chat lines and
+    sound labels kept), numbered S1, S2... in the order they first talk, each in its own colour."""
+    from .captions import SPEAKER_COLORS
+    tr = copy.deepcopy(proj.get("transcript") or {})
+    chat = _chat_ids(proj)
+    order, it = [], iter(labels)
+    last = None
+    for w in tr.get("words") or []:
+        if w.get("spk") in chat:
+            continue
+        if w.get("type", "word") == "word":
+            lab = next(it, last) or "?"
+            if lab not in order:
+                order.append(lab)
+            w["spk"] = f"S{order.index(lab) + 1}"
+            last = lab
+        elif last is not None:
+            w["spk"] = f"S{order.index(last) + 1}"
+    spk = {k: v for k, v in (tr.get("speakers") or {}).items() if k in chat}
+    for i in range(max(1, len(order))):
+        spk[f"S{i + 1}"] = {"name": f"Person {i + 1}", "color": SPEAKER_COLORS[i % len(SPEAKER_COLORS)]}
+    tr["speakers"] = spk
+    return tr
 
 
 def real_speakers(proj):
@@ -66,6 +98,7 @@ def run(proj, settings, eid, progress=None, cancel=None):
         pred = [w.get("spk") or "?" for w in got]
         ref = [w.get("spk") or "?" for w in words]
         return {"engine": eid, "accuracy": round(score(ref, pred) * 100, 1), "found": len(set(pred)),
-                "real": len(set(ref)), "seconds": round(took, 1), "clip": proj["name"], "time": time.time()}
+                "real": len(set(ref)), "seconds": round(took, 1), "clip": proj["name"], "time": time.time(),
+                "labels": pred}
     finally:
         shutil.rmtree(work, ignore_errors=True)

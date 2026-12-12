@@ -158,8 +158,8 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
         style = captions.get_style(styles, project.get("style_id") or "bold_pop")
         ov = project.get("style_overrides") or {}
         style = dict(style, **ov)
-        if project.get("sound_tags", True):
-            style["show_sound_tags"] = True   # (laughing), (explosion)... as small text
+        style["show_sound_tags"] = bool(project.get("sound_tags", True))   # (laughing), (explosion)... small
+        style["speaker_tint"] = bool(project.get("speaker_tint", True))   # each person their own colour
         trim = project.get("trim") or [0, None]
         if words is None:
             src_words, trim_range = (project.get("transcript") or {}).get("words") or [], (float(trim[0] or 0), trim[1])
@@ -226,8 +226,10 @@ def out_fps(project, setting):
 
 
 def render(project, out_path, settings, styles, progress=None, cancel=None, preview_seconds=None,
-           preview_from=None):
-    """Render the reel. Returns the output path."""
+           preview_from=None, live_size=None):
+    """Render the reel. Returns the output path.
+    live_size=(w, h): don't render - get things ready to play the reel straight away instead. Returns
+    {"args": fn(t) -> ffmpeg command writing raw frames, "wav": its sound, "duration", "cwd", "dir"}."""
     info = project["info"]
     trim = project.get("trim") or [0, None]
     t0 = float(trim[0] or 0)
@@ -243,6 +245,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         speed = 1.0   # stills and tiny previews: no point
     tempo = f"atempo={speed:.3f}," if abs(speed - 1) > 0.01 else ""
     d = _job_dir()
+    keep = False
     try:
         if plain:
             start, dur = t0, max(0.1, t1 - t0)
@@ -293,6 +296,10 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             graph += f";[vout]setpts=PTS/{speed:.3f},fps={fps or 60}[vspd]"
             vlabel = "[vspd]"
             dur = dur / speed
+        if live_size:
+            keep = True
+            return _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, live_size,
+                         locals().get("start", t0), locals().get("segs"))
         if fast:   # the editor's Play: small and quick, it's only for watching
             graph += f";{vlabel}scale=540:960:flags=fast_bilinear,fps=30[vfast]"
             vlabel = "[vfast]"
@@ -335,7 +342,45 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             progress(1.0, "Done")
         return out_path
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, size, start, segs):
+    """Instant preview: the reel's own filters, run as it plays at preview size (no file is written).
+    The sound is made first (it takes a moment), the picture is made while you watch."""
+    lw, lh = size
+    g = graph + f";{vlabel}fps=30,scale={lw}:{lh}:flags=fast_bilinear[vlive]"
+    if not plain and info.get("has_audio"):
+        g += ";[cata]anullsink"   # the sound is played from its own file
+    base = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin"] + list(args) + \
+        ["-filter_complex", g, "-map", "[vlive]", "-an", "-t", f"{dur:.3f}"]
+
+    def at(t):
+        return base + (["-ss", f"{t:.3f}"] if t > 0.05 else []) + ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+
+    wav = d / "live.wav"
+    if info.get("has_audio"):
+        src = str(project["source"])
+        if plain:
+            a = ["-ss", f"{start:.3f}", "-t", f"{dur * (1.0 if not tempo else float(tempo[7:-1])):.3f}", "-i", src]
+            fl = ["-af", tempo.rstrip(",")] if tempo else []
+            cmd = a + fl + ["-map", "0:a:0"]
+        else:
+            a, ch = [], []
+            for i, (s0, e0) in enumerate(segs):
+                a += ["-ss", f"{s0:.3f}", "-t", f"{e0 - s0:.3f}", "-i", src]
+                ch.append(f"[{i}:a]asetpts=PTS-STARTPTS,aresample=48000[sa{i}]")
+            n = len(segs)
+            fc = ";".join(ch) + ";" + "".join(f"[sa{i}]" for i in range(n)) + \
+                f"concat=n={n}:v=0:a=1[ca0];[ca0]{tempo}anull[ca]"
+            cmd = a + ["-filter_complex", fc, "-map", "[ca]"]
+        res = ffmpeg_tools.run([ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y"] + cmd +
+                               ["-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav)], timeout=120)
+        if res.returncode != 0:
+            log.warning("live preview sound: %s", res.stderr[-300:])
+    return {"args": at, "wav": str(wav) if wav.exists() else None, "duration": float(dur), "cwd": str(d),
+            "dir": str(d)}
 
 
 def _fit(text, n):

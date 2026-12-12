@@ -207,7 +207,9 @@ def _clean_word(w, style):
     text = w.get("w", "").strip()
     if w.get("type") == "event":
         t = text.strip("()[] ").lower()
-        return f"[{t}]" if t else ""
+        if not t:
+            return ""
+        return f"[{t.upper()}]" if style.get("uppercase") else f"({t})"
     if style.get("strip_punctuation"):
         core = _punct_strip.sub("", text)
         # keep ? and ! — they carry the joke
@@ -407,6 +409,27 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
         info = (speakers or {}).get(spk) or {}
         return info.get("color") or SPEAKER_COLORS[0]
 
+    # each person their own text colour: the one who talks most keeps the style's colour, the others get
+    # clearly different ones (never the style's own highlight colour, so a highlighted word still stands out)
+    talk = {}
+    for w in prepared:
+        if not w["ev"]:
+            talk[w["spk"]] = talk.get(w["spk"], 0) + 1
+    people = sorted(talk, key=lambda k: -talk[k])
+    tint_on = st.get("speaker_tint", True) and len(people) > 1 and st["speaker_colors"] == "none"
+
+    def _far(c1, c2):
+        a, b = c1.lstrip("#"), c2.lstrip("#")
+        try:
+            return sum(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16)) for i in (0, 2, 4)) > 160
+        except ValueError:
+            return True
+
+    tint_pal = [c for c in ("#4FD8FF", "#FF7AB6", "#8CFF5A", "#FFB347", "#C49BFF", "#FF6B6B", "#FFE600")
+                if _far(c, base_c if not box else st.get("box_text_color", "#FFFFFF")) and _far(c, hl_c)
+                and (not box or _far(c, st.get("box_color", "#000000")))]
+    tints = {sp: tint_pal[(i - 1) % len(tint_pal)] for i, sp in enumerate(people) if i and tint_pal}
+
     for ci, chunk in enumerate(chunks):
         spk = chunk[0]["spk"]
         sc = spk_color(spk)
@@ -423,6 +446,8 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
         if box:
             text_c = st.get("box_text_color", "#FFFFFF") if not (use_spk and st["speaker_colors"] == "text") else sc
             outl_c = st.get("box_color", "#000000")   # a boxed caption's box is drawn in the outline colour
+        if tint_on and spk in tints and not chunk[0]["ev"]:
+            text_c = tints[spk]
         nxt = chunks[ci + 1][0]["s"] if ci + 1 < len(chunks) else None
         cs = chunk[0]["s"]
         ce = chunk[-1]["e"] + float(st.get("linger", 0.25))
@@ -483,8 +508,10 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
                                    f"\\bord{(max(bord, 8) if box else bord):g}\\shad{shad:g}"
                                    f"\\fscx100\\fscy100\\1a&H00&\\3a&H00&\\4a{ass_color('#000000', shadow_a)[:4]}&")
                     piece = _ass_escape(w["t"])
-                    if is_event:   # sounds: small, italic, a little see-through
-                        piece = "{\\i1\\fscx58\\fscy58\\1a&H30&}" + piece + "{\\i0\\fscx100\\fscy100\\1a&H00&}"
+                    if is_event:   # sounds: same font, colours and outline as the captions, just smaller and softer
+                        ital = "\\i1" if st.get("event_italic", not st.get("uppercase")) else ""
+                        piece = ("{" + ital + "\\fscx70\\fscy70\\1a&H20&}" + piece +
+                                 "{\\i0\\fscx100\\fscy100\\1a&H00&}")
                     sep = " \\h\\h" if st.get("highlight_style") == "box" and st["mode"] in ("highlight", "reveal") else " "
                     space = sep if k < len(line) - 1 else ""
                     parts.append((f"{{{tags}}}" if tags else "") + piece + (f"{{{restore}}}" if restore else "") + space)

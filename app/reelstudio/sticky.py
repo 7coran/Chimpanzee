@@ -24,6 +24,8 @@ DEFAULT = {
     "zoom": "",                # "" none / punch (zoom in on the loudest moments) / push (slow push-in)
     "progress": False,         # progress bar along the top
     "chat": "",                # "" keep / on / off: chat read out by TTS shown in a little window
+    "sounds": "",              # "" keep / on / off: sounds as small captions, (laughing)
+    "people": "",              # "" keep / on / off: each person talking in their own colour
     "speed": "",               # "" keep / "1.0" / "1.1" / "1.2" / "1.25": play the reel faster
     "max_len": 0,              # 0 = no limit, else seconds
     "hashtags": "",            # "" = clip/default hashtags
@@ -91,6 +93,10 @@ def changes_for(account, project):
         ch["layout.game_mode"] = s["game_mode"]
     ch["edit.zoom"] = s["zoom"] or ""
     ch["edit.progress"] = bool(s["progress"])
+    if s.get("sounds") in ("on", "off"):
+        ch["sound_tags"] = s["sounds"] == "on"
+    if s.get("people") in ("on", "off"):
+        ch["speaker_tint"] = s["people"] == "on"
     if s.get("speed"):
         try:
             ch["edit.speed"] = float(s["speed"])

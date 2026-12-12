@@ -542,6 +542,7 @@ class EditTab:
             return
         if self.player.playing:
             t = self.player.pause()
+            self._stop_feed()
             self._set_play_btn()
             self.seek(self._reel_to_src(t))
             return
@@ -560,26 +561,33 @@ class EditTab:
         self._set_play_btn()
 
     def _make_preview(self, key):
+        """Play the reel straight away: its own filters run as it plays, at preview size (no file first).
+        The source clip plays alongside it in the big view."""
         import copy
+        import shutil
         p = self.proj
         snap = copy.deepcopy(p)
-        out = paths.WORK_DIR / f"play-{p['id']}.mp4"
-        settings = dict(self.app.settings.data, save_srt=False, quality="small", fast_preview=True, loudnorm=False)
+        settings = dict(self.app.settings.data, save_srt=False, loudnorm=False, fps="30")
         self._preview_busy = True
         self._set_play_btn()
         self.player.close()
-        self.prev_note.configure(text="Making the preview… (only when something changed)")
+        self.prev_note.configure(text="Getting it ready…")
+        size = (PREV_W - PREV_W % 2, PREV_H - PREV_H % 2)
+        old = getattr(self, "_live_dir", None)
 
         def work(job, progress):
-            return render.render(snap, out, settings, self.app.styles, progress, job.cancel)
+            if old:
+                shutil.rmtree(old, ignore_errors=True)
+            return render.render(snap, None, settings, self.app.styles, live_size=size)
 
         def done(job):
             self._preview_busy = False
+            self._live_dir = job.result["dir"]
             if not self.proj or self.proj.get("id") != snap["id"]:
                 self._set_play_btn()
                 return
             try:
-                self.player.load(job.result)
+                self.player.load_live(job.result)
             except Exception as e:
                 log.warning("preview load failed: %s", e)
                 self._set_play_btn()
@@ -599,9 +607,33 @@ class EditTab:
         st = self._reel_to_src(rt)
         self.t = st
         self.timeline.set_time(st)
+        self._source_frame(st)
         self.time_lbl.configure(text=f"{fmt_time(rt, ms=True)} / {fmt_time(self.player.duration)}")
 
+    def _source_frame(self, st):
+        """Show the source clip moving in the big view while the reel plays (about 15 frames a second)."""
+        if not self.proj or not self.app.settings.get("play_source", True):
+            return
+        from .player import SourceFeed
+        s, _ox, _oy = self._geom()
+        size = (max(2, int(self.proj["info"]["width"] * s) // 2 * 2), max(2, int(self.proj["info"]["height"] * s)
+                                                                       // 2 * 2))
+        feed = getattr(self, "_feed", None)
+        if feed is None or feed.video != str(self.proj["source"]) or feed.size != size:
+            if feed:
+                feed.close()
+            feed = self._feed = SourceFeed(self.proj["source"], size)
+        img = feed.frame_at(st)
+        if img is not None:
+            self.frame_img = img
+            self.redraw()
+
+    def _stop_feed(self):
+        if getattr(self, "_feed", None):
+            self._feed.close()
+
     def _play_ended(self):
+        self._stop_feed()
         self._set_play_btn()
         self.prev_note.configure(text="Press ▶ or Space to watch it again.")
         self.seek(self._trim_range()[0])
@@ -833,7 +865,9 @@ class EditTab:
             return
         s, ox, oy = self._geom()
         sw, sh = self.proj["info"]["width"], self.proj["info"]["height"]
-        disp = self.frame_img.resize((max(1, int(sw * s)), max(1, int(sh * s))), Image.BILINEAR)
+        want = (max(1, int(sw * s)), max(1, int(sh * s)))
+        disp = self.frame_img if abs(self.frame_img.width - want[0]) <= 2 else \
+            self.frame_img.resize(want, Image.BILINEAR)
         self._src_tk = ImageTk.PhotoImage(disp)
         self.src.create_image(ox, oy, image=self._src_tk, anchor="nw")
         lay = self.proj["layout"]

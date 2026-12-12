@@ -32,6 +32,8 @@ FIELDS = [
     ("hook", "Title at the start", {"title": "The clip's title, for 2.5 s", "off": "None"}),
     ("hook_style", "Title look", dict(HOOK_STYLES)),
     ("cut_pauses", "Pauses", {"clip": "Keep them", "0.7": "Cut ones over 0.7 s", "1.0": "Cut ones over 1 s"}),
+    ("sounds", "Sounds", {"on": "Small captions in the same style - (laughing)", "off": "Hidden"}),
+    ("people", "People talking", {"on": "Each person in their own colour", "off": "Everyone the same colour"}),
     ("speed", "Speed", {"1.0": "Normal", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",
                         "1.25": "Fast (1.25×)"}),
     ("chat", "Chat read out by TTS", {"on": "In a little chat window (second subtitles)", "off": "Hidden"}),
@@ -84,13 +86,9 @@ class LookTab:
         lk.grid(row=2 + sp, column=2, sticky="w")
         lk.bind("<Button-1>", lambda e: app.compare_looks(styles="speeds"))
         r = 2 + len(FIELDS)
-        self.sound = tk.BooleanVar(value=bool(app.settings.get("sound_tags", True)))
-        c = ttk.Checkbutton(form, text="Name sounds as small text - (laughing), (explosion)", variable=self.sound,
-                            command=lambda: (app.settings.set("sound_tags", bool(self.sound.get())), self.draw()))
-        c.grid(row=r, column=1, columnspan=2, sticky="w", pady=(8, 0))
-        tip(c, "A best guess from the sound: clear for laughing, screaming, explosions and music, less sure about "
-               "groans vs sighs. Wordless voice shows as (indistinct). Fix one by double-clicking it on the "
-               "editor's timeline.")
+        tip(self.boxes["sounds"], "A best guess from the sound: clear for laughing, screaming, explosions and music, "
+                                  "less sure about groans vs sighs. Wordless voice shows as (indistinct). Fix one by "
+                                  "double-clicking it on the editor's timeline.")
         bb = ttk.Frame(form)
         bb.grid(row=r + 1, column=0, columnspan=3, sticky="w", pady=(14, 0))
         ttk.Button(bb, text="Save as my look", style="Accent.TButton", command=self.save).pack(side="left")
@@ -146,6 +144,8 @@ class LookTab:
             elif key == "cut_pauses":
                 val = val if val in mp else "clip"
             elif key == "chat":
+                val = "off" if val == "off" else "on"
+            elif key in ("sounds", "people"):
                 val = "off" if val == "off" else "on"
             elif key == "speed":
                 val = val if val in mp else "1.0"
@@ -255,7 +255,7 @@ class LookTab:
                 c.create_text(x0 + fm.measure(words[0] + " "), cy, text=words[1], anchor="w", fill=hi_c, font=fnt)
         c.create_text(PW - 6, cy + 16, text=st.get("name", ""), anchor="e", fill="#9aa0ad", font=("Segoe UI", 7))
         y2 = cy + 26
-        if self.sound.get():
+        if v.get("sounds") != "off":
             c.create_text(PW / 2, y2, text="(laughing)", fill="#d0d0d8", font=("Segoe UI", 8, "italic"))
             y2 += 18
         if v.get("chat") != "off":
@@ -333,8 +333,6 @@ class LookTab:
         base = copy.deepcopy(base)
         acc = {"platform": "youtube", "sticky": dict(self.values(), enabled=True)}
         vp = ab.apply(base, sticky.changes_for(acc, base))
-        if not self.sound.get():
-            vp["sound_tags"] = False
         words = [w for w in (vp.get("transcript") or {}).get("words") or [] if w.get("type", "word") == "word"]
         t = max(float(words[0]["s"]) + 0.35, 2.8) if words else 3.0
         t = min(t, float(vp["info"]["duration"]) - 0.1)
