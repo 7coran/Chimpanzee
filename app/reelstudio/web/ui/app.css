@@ -147,7 +147,7 @@ tr.sel td.ok, tr.sel td.bad { color: var(--selectfg); }
 /* ---------------------------------------------------------------- home */
 .home { display: grid; grid-template-columns: minmax(390px, 34%) 1fr; gap: var(--gap); height: 100%; min-height: 0; }
 .home .left { display: flex; flex-direction: column; gap: var(--gap); overflow: auto; min-height: 0; }
-.home .right { display: grid; grid-template-rows: minmax(150px, 0.8fr) minmax(300px, 1.3fr); gap: var(--gap); min-height: 0; }
+.home .right { display: grid; grid-template-rows: minmax(210px, 1fr) minmax(300px, 1.15fr); gap: var(--gap); min-height: 0; }
 .clips-card { display: flex; flex-direction: column; min-height: 0; }
 
 /* ---------------------------------------------------------------- player */
@@ -417,9 +417,9 @@ tr.off td { opacity: .5; }
 .thead h2 { margin: 0 0 4px; font-size: 1.25em; }
 .thead .muted { max-width: 820px; }
 .brows { display: flex; flex-direction: column; gap: 8px; }
-.brow { border: 1px solid var(--border); border-radius: var(--rsmall); padding: 10px 12px; background: var(--field); }
+.brow { border: 1px solid var(--border); border-radius: var(--rsmall); padding: 8px 12px; background: var(--field); }
 .brow.testing { border-color: var(--warn); }
-.bhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.bhead { display: flex; align-items: center; gap: 12px; }
 .bhead .t { font-weight: 700; } .bhead .m { color: var(--muted); font-size: .85em; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px 14px; margin-top: 10px; }
 .metric .ml { color: var(--muted); font-size: .78em; text-transform: uppercase; letter-spacing: .4px; }
@@ -427,7 +427,7 @@ tr.off td { opacity: .5; }
 .mbar { height: 4px; border-radius: 9px; background: var(--trough); overflow: hidden; margin-top: 3px; }
 .mbar div { height: 100%; background: var(--accent); border-radius: 9px; }
 .mbar div.good { background: var(--ok); } .mbar div.ok { background: var(--warn); } .mbar div.bad { background: var(--bad); }
-.bact { display: flex; gap: 6px; margin-top: 8px; }
+.bact { display: flex; gap: 6px; }
 .acols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
 .acol { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: var(--rsmall); padding: 10px; background: var(--field); min-height: 300px; }
 .acol.inuse { border-color: var(--ok); }

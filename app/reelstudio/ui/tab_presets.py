@@ -209,6 +209,8 @@ class PresetsTab:
 
     def _preview(self, p):
         """A frame of one of your clips with this preset applied (title + captions), or sample captions."""
+        if getattr(self.app, "web", None):          # the classic window is hidden: nobody would see it
+            return
         import copy
         import threading
         from PIL import Image, ImageTk

@@ -1010,8 +1010,11 @@ PAGES.tests = (el) => {
       const has = r.latency != null;
       const tone = (v, good, ok) => v == null ? "" : v <= good ? "good" : v <= ok ? "ok" : "bad";
       return h("div", { class: "brow" + (r.testing ? " testing" : "") },
-        h("div", { class: "bhead" }, h("div", {}, h("div", { class: "t" }, r.kind), h("div", { class: "m" }, r.voice)),
-          r.testing ? h("span", { class: "pill warn" }, "testing…") : r.verdict ? h("span", { class: "pill " + (r.tag || "") }, r.verdict) : h("span", { class: "pill" }, "not tested")),
+        h("div", { class: "bhead" }, h("div", { style: { flex: 1 } }, h("div", { class: "t" }, r.kind), h("div", { class: "m" }, r.voice)),
+          r.testing ? h("span", { class: "pill warn" }, "testing…") : r.verdict ? h("span", { class: "pill " + (r.tag || "") }, r.verdict) : h("span", { class: "pill" }, "not tested"),
+          h("div", { class: "bact" },
+            h("button", { class: "ghost small", disabled: !r.sample, title: r.sample ? "Hear what it made" : "Run the test first", onclick: () => tact("tests.bench.play", { kind: r.kind }) }, "▶ Hear it"),
+            h("button", { class: "ghost small", disabled: B.running, onclick: () => tact("tests.bench.run", { only: r.kind }) }, "Test only this"))),
         has ? h("div", { class: "metrics" },
           metric("Starts after", `${r.latency} s`, r.latency / 3, "How long a typical chat message takes before it can be heard. Under 1 s feels instant.", tone(r.latency, 1, 2.5)),
           metric("Speed", `${r.speed}× realtime`, Math.min(1, r.speed / 20), "Seconds of speech made per second of work. Higher is better.", r.speed >= 3 ? "good" : r.speed >= 1.2 ? "ok" : "bad"),
@@ -1020,10 +1023,7 @@ PAGES.tests = (el) => {
           metric("Memory", r.ram != null ? `${r.ram} MB` : null, (r.ram || 0) / 2000, "Extra memory the voice takes once loaded."),
           metric("GPU", r.gpu != null ? `${r.gpu}% · ${r.vram} GB` : r.no_gpu ? "no NVIDIA card" : null, (r.gpu || 0) / 100, "Graphics card use while making speech."),
           metric("First load", `${r.load} s`, r.load / 10, "How long the voice takes to load the first time after Reel Studio starts."))
-          : null,
-        h("div", { class: "bact" },
-          h("button", { class: "ghost small", disabled: !r.sample, title: r.sample ? "Hear what it made" : "Run the test first", onclick: () => tact("tests.bench.play", { kind: r.kind }) }, "▶ Hear it"),
-          h("button", { class: "ghost small", disabled: B.running, onclick: () => tact("tests.bench.run", { only: r.kind }) }, "Test only this")));
+          : null);
     });
     fill(main,
       h("div", { class: "thead" }, h("div", {}, h("h2", {}, "⚡ Voice speed"), h("div", { class: "muted" }, "Makes a short, a medium and a long chat message with one voice of each kind (yours if they're in your list) while watching the processor, memory and graphics card. Run it with your game open to see the real effect.")),

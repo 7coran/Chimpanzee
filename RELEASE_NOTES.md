@@ -16,3 +16,5 @@
 - **Better player.** Hover over the seek bar to see a thumbnail of that moment. You can skip anywhere in a preview, even before it has finished making. In Edit, drag the orange "plays first" part on the timeline to move or resize it.
 - The classic window is gone. If the new window ever fails to open, Reel Studio tries it the plain way first and writes the reason to logs\\window.log.
 - Fixed: the new window could close straight away on Windows after the 1.23.0 update.
+- Fixed: the hidden classic window kept making look previews in the background every minute.
+- Home shows more of My clips; Tests rows are more compact.
