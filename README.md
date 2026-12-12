@@ -1,32 +1,39 @@
 # Chimpanzee
 
-**[⬇ Download Chimpanzee for Windows (.exe)](https://github.com/7coran/reel-studio/releases/latest/download/Reel-Studio-Setup.exe)** — for Twitch streamers and their clippers: reads chat aloud, and turns clips into captioned vertical reels. Free, runs on your PC.
+**[⬇ Download Chimpanzee for Windows (.exe)](https://github.com/7coran/reel-studio/releases/latest/download/Reel-Studio-Setup.exe)** · free, runs on your PC · for Twitch streamers and their clippers
 
-![Chat TTS](docs/chat-tts.png)
+Reads your chat aloud, finds the best moments in your streams, and turns them into captioned vertical reels for Shorts, TikTok, Instagram and Facebook. Then it tracks how they do.
+
+![Home](docs/home.png)
 
 ## What it does
-- **Chat TTS:** reads chat aloud with a voice per viewer (`!voice <name>`). Microsoft online voices, Kokoro, Piper, Windows, plus newer local voices (Supertonic, Kitten, Matcha) and custom voices copied from a 5–15 s recording.
-- **Reels:** imports Twitch clips or the best moments from VODs, puts the facecam on top and gameplay below, adds word-by-word captions (Cohere Transcribe 2) and posts to YouTube Shorts, TikTok, Instagram and Facebook.
-- **Clips made easy:** "Look for clips" shows every clip with who made it, views and age - tick, get, post. Clippers can pull just their own clips. When a stream ends, its clips are gathered for review.
-- **12 looks:** each changes the captions *and* the framing - face bubble, game on top, zoom-ins, progress bar, TikTok-style boxes and more. One click renders a clip in every look, side by side.
-- **Picks for you:** "Pick the best ones" ranks new clips by how fast their views came in.
+- **Finds the moments:** pulls your viewers' clips and scans whole streams for the best bits. Chat spikes, laughs, "clip it", fights and AI ratings go into a 0–99 score. Pick 15 s, 1 min or 3 min, or ask for a topic ("the boss fight"). Cuts start and end on full sentences.
+- **Makes the reel:** facecam on top and game below (or any of 16 looks), with word-by-word captions in styles like Hormozi, Beast and Karaoke. Every look previews on an example reel before you use it.
+- **Editor built for speed:** free face/game boxes, a timeline you can split and trim, sound effects, stickers, zoom punches and text pops, or one click of "Auto effects". Jump to the next clip without leaving the editor.
+- **Optional green screen:** CorridorKey 2.0 keys your facecam (one-click download).
+- **Posts it:** to YouTube, TikTok, Instagram and Facebook. You sign in to each site normally, with no API keys. Gemini writes the caption in your chosen style.
+- **Tracks results:** views, likes, shares and retention are read back by themselves every few hours. A/B tests pick their own winner.
+- **Chat TTS:** a voice per viewer (`!voice <name>`) from Microsoft, Kokoro, Piper and newer local voices, or your own voice from a 10 s recording. Reads subs and donos (Twitch and Streamlabs), with per-viewer volume, mutes and badges.
+
+![Editor](docs/edit.png)
 
 ## How to use it
-1. Run `Reel-Studio-Setup.exe`. If Windows says it's unrecognised, click **More info → Run anyway**.
-2. First start: it downloads Python and its libraries (~150 MB, once), then offers FFmpeg.
-3. Streamers: **Chat TTS** → type your channel → **Connect**.
-4. **Clips → Upload**: add your accounts, pick a look.
-5. **Clips → Get clips** → **Get the best and post**.
+1. Run `Reel-Studio-Setup.exe`. If Windows says it's unrecognised: **More info → Run anyway**.
+2. First start downloads Python and its libraries (~150 MB, once) and offers FFmpeg.
+3. **Clips → Upload:** add your accounts and pick a look.
+4. **Clips → Home:** type your channel → **Get the best 10** (tick **and post them** to go hands-free).
+5. Streamers: **Chat TTS** → your channel → **Connect**.
 
-![Voices](docs/voices.png)
+| | |
+|---|---|
+| ![Review](docs/review.png) | ![Look](docs/look.png) |
+| ![Upload](docs/upload.png) | ![Chat TTS](docs/chat-tts.png) |
 
 ## Good to know
-- **Accounts:** you sign in to each site normally in its own browser window. No API keys or developer accounts.
-- **Captions:** Cohere Transcribe 2 (~4.5 GB) installs the first time captions are made; best with an NVIDIA card. Other engines and how they scored are under Settings → Speech engines.
-- **Hotkeys:** skip / pause work anywhere, even in a game (Chat TTS → the ⌨ next to Skip).
-- **Voice speed test** (Chat TTS → Settings) shows what each voice costs your PC.
-- **Your data:** settings in `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`; nothing is uploaded except the posts you make.
-- **Quick start:** `Quick start.txt` (one page). **Full guide:** `How to use.txt`. **Licences:** `Third-party notices.txt`.
+- **Captions:** Cohere Transcribe 2 (~4.5 GB) installs the first time; best with an NVIDIA card. **Engines** shows how every speech and voice engine scored and installs the others.
+- **Keys:** YouTube-style (K/Space, J/L, < >) with ←/→ = 1 s, Shift = 10 s. Chat TTS skip/pause hotkeys work in-game.
+- **Your data:** settings live in `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`. Nothing is uploaded except the posts you make. **Settings → Export** never includes keys or sign-ins.
+- **Guides:** `Quick start.txt` (one page), `How to use.txt`, `Third-party notices.txt`.
 
 <details><summary>Run from source</summary>
 
@@ -34,5 +41,5 @@
 uv venv --python 3.12 .venv && uv pip install -r app/requirements-core.txt
 .venv\Scripts\python app\run.pyw
 ```
-The launcher is `launcher/launcher.c` (MinGW: `windres res.rc -o res.o && gcc -O2 -municode -mwindows launcher.c res.o -o "Reel Studio.exe"`).
+Window: `shell/` (Tauri, `cargo tauri build`). Launcher: `launcher/launcher.c` (MinGW: `windres res.rc -o res.o && gcc -O2 -municode -mwindows launcher.c res.o -o "Reel Studio.exe"`).
 </details>
