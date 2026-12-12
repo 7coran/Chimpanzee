@@ -71,6 +71,10 @@ a streamer) just use Clips.
   Settings General (appearance, videos, quality) and Speech engines.
 
 
+ONE CLIP FROM ITS LINK: File -> Add a Twitch clip from its link (Ctrl+L).
+TO COMPARE PRESETS: My clips -> right-click a clip -> Render in every preset.
+
+
 THE QUICK WAY: CLIPS -> GET CLIPS
 ---------------------------------
 1. Post to: press "Add account...", pick the site and sign in normally in the

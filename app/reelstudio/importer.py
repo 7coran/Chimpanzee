@@ -125,12 +125,54 @@ def _gql_clips(ch, hours):
     for e in user["clips"]["edges"]:
         n = e["node"]
         ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S"))
-        out.append({"id": str(n.get("id") or n["slug"]), "slug": n["slug"],   # same id yt-dlp uses "url": n.get("url") or f"https://clips.twitch.tv/{n['slug']}",
+        out.append({"id": str(n.get("id") or n["slug"]), "slug": n["slug"],   # same id yt-dlp uses
+                    "url": n.get("url") or f"https://clips.twitch.tv/{n['slug']}",
                     "title": (n.get("title") or n["slug"]).strip(), "views": int(n.get("viewCount") or 0),
                     "duration": float(n.get("durationSeconds") or 0), "created": ts,
                     "by": ((n.get("curator") or {}).get("displayName") or ""),
                     "game": ((n.get("game") or {}).get("name") or "")})
     return out
+
+
+def clip_slug(text):
+    """The clip's slug from a clip link (twitch.tv/<ch>/clip/<slug> or clips.twitch.tv/<slug>), else None."""
+    m = re.search(r"(?:twitch\.tv/[A-Za-z0-9_]+/clip/|clips\.twitch\.tv/(?:embed\?clip=)?)([A-Za-z0-9_-]+)",
+                  text or "")
+    return m.group(1) if m else None
+
+
+def clip_from_link(text):
+    """One clip, ready for the import list, from its link."""
+    import calendar
+    from .moments import chat as chatmod
+    slug = clip_slug(text)
+    if not slug:
+        raise RuntimeError("That doesn't look like a Twitch clip link.")
+    q = ('query{clip(slug:"%s"){id slug title viewCount createdAt durationSeconds url curator{displayName} '
+         'game{name} broadcaster{login}}}' % slug.replace('"', ""))
+    n = None
+    try:
+        d = chatmod._gql([{"query": q}])
+        d = d[0] if isinstance(d, list) else d
+        n = ((d or {}).get("data") or {}).get("clip")
+    except Exception as e:
+        log_import(f"clip lookup failed ({e}); asking yt-dlp")
+    if n:
+        ch = ((n.get("broadcaster") or {}).get("login") or "twitch").lower()
+        ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S"))
+        c = {"id": str(n.get("id") or slug), "slug": slug, "url": f"https://clips.twitch.tv/{slug}",
+             "title": (n.get("title") or slug).strip(), "views": int(n.get("viewCount") or 0),
+             "duration": float(n.get("durationSeconds") or 0), "created": ts,
+             "by": (n.get("curator") or {}).get("displayName") or "", "game": (n.get("game") or {}).get("name") or ""}
+    else:
+        with _ydl({}) as ydl:
+            info = ydl.extract_info(f"https://clips.twitch.tv/{slug}", download=False)
+        ch = (info.get("uploader_id") or info.get("channel") or "twitch").lower()
+        c = {"id": str(info.get("id") or slug), "slug": slug, "url": f"https://clips.twitch.tv/{slug}",
+             "title": (info.get("title") or slug).strip(), "views": int(info.get("view_count") or 0),
+             "duration": float(info.get("duration") or 0), "created": info.get("timestamp") or time.time(),
+             "by": info.get("creator") or "", "game": ""}
+    return dict(c, kind="twitch", key=f"twitch:{c['id']}", channel=ch)
 
 
 def list_twitch_all(channel, hours=24):

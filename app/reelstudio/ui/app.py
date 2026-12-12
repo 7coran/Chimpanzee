@@ -270,6 +270,7 @@ class App:
         m = tk.Menu(self.root)
         f = tk.Menu(m, tearoff=0)
         f.add_command(label="Add clips...", accelerator="Ctrl+O", command=self.add_clips_dialog)
+        f.add_command(label="Add a Twitch clip from its link...", accelerator="Ctrl+L", command=self.add_clip_link)
         f.add_command(label="Open videos folder", command=lambda: open_path(self.settings.get("output_dir")))
         f.add_separator()
         f.add_command(label="Exit", command=self._on_close)
@@ -319,6 +320,7 @@ class App:
         self.root.configure(menu=m)
         self.menu = m
         self.root.bind_all("<Control-o>", lambda e: self.add_clips_dialog())
+        self.root.bind_all("<Control-l>", lambda e: self.add_clip_link())
 
     def _help(self):
         from ..util import open_path
@@ -445,6 +447,29 @@ class App:
         if files:
             self.settings.set("last_dir", str(Path(files[0]).parent))
             self.add_clips(files)
+
+    def add_clip_link(self, link=None, post=False):
+        """Get one Twitch clip from its link and make it into a reel (posting only if asked)."""
+        from .. import importer
+        from .dialogs import ask_text
+        if link is None:
+            try:
+                clip = self.root.clipboard_get()
+            except Exception:
+                clip = ""
+            link = ask_text(self.root, "Add a Twitch clip", "Paste the clip's link:",
+                            clip if importer.clip_slug(clip) else "")
+        if not link:
+            return
+        if not importer.clip_slug(link):
+            messagebox.showinfo(APP_NAME, "That doesn't look like a Twitch clip link.")
+            return
+        h = self.home
+        opts = {"accounts": h.ticked_ids() if post else [], "gap": 0, "review": bool(h.review.get()),
+                "source": "twitch", "channel": "", "hours": 24, "min_views": 0, "limit": 1, "top": 1,
+                "which": "", "link": link}
+        self.start_import(opts)
+        self.show_tab("recent")
 
     def add_clips(self, files):
         if not ffmpeg_tools.have_ffmpeg():
@@ -663,6 +688,28 @@ class App:
         title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
         self.jobs.submit("render", title, work, pid, done, fail)
 
+    def render_every_preset(self, pid):
+        """One video per preset, side by side in the output folder, so you can compare them. Doesn't post."""
+        from .. import ab, presets, sticky
+        p = self.projects[pid]
+        if (p.get("status") or {}).get("captions") != "done":
+            messagebox.showinfo(APP_NAME, "Make this clip's captions first (right-click → Make captions).")
+            return
+        base = render.output_name(p, self.settings)
+        for pr in presets.load():
+            fake = {"preset": pr["letter"], "platform": (pr.get("sites") or ["youtube"])[0]}
+            vp = ab.apply(p, sticky.changes_for(fake, p))
+            out = base.with_name(f"{base.stem} - {pr['letter']} {pr['name']}.mp4")
+
+            def work(job, progress, vp=vp, out=out):
+                return render.render(vp, out, self.settings, self.styles, progress, job.cancel)
+
+            def done(job, name=pr["name"]):
+                self.status(f"Rendered '{name}': {job.result}")
+
+            self.jobs.submit("render", f"Rendering {p['name']} as {pr['letter']} {pr['name']}", work, pid, done,
+                             lambda job, e, n=pr["name"]: self.error(f"Rendering '{n}' failed", e))
+
     # ------------------------------------------------------------------ posting
     def post(self, pids, account_ids, review, overrides=None):
         accounts = [a for a in self.accounts if a["id"] in account_ids]
@@ -782,7 +829,11 @@ class App:
             progress(0, "Looking for new clips…")
             src = opts["source"]
             items, skipped = [], 0
-            if opts.get("items"):      # picked by hand in Look for clips
+            if opts.get("link"):       # one clip, from its link
+                it = importer.clip_from_link(opts["link"])
+                items = [] if it["key"] in importer.load_imported() and not opts.get("again") else [it]
+                skipped = 1 - len(items)
+            elif opts.get("items"):      # picked by hand in Look for clips
                 items = list(opts["items"])
             elif opts.get("by") and src in ("twitch", "both"):   # only the clips this person made
                 every = importer.list_twitch_all(opts["channel"], opts["hours"])
@@ -795,7 +846,7 @@ class App:
                 items = sorted(items, key=lambda c: -(c.get("created") or 0))[:opts["limit"]]
             elif src in ("twitch", "both"):
                 items, skipped = importer.list_twitch(opts["channel"], opts["hours"], opts["min_views"], opts["limit"])
-            if src in ("vods", "both") and not opts.get("items"):
+            if src in ("vods", "both") and not opts.get("items") and not opts.get("link"):
                 ms, sk = importer.list_vod_moments(
                     opts["channel"], opts["hours"], opts["top"], opts["limit"],
                     progress=lambda f, m: progress(None, m), cancel=job.cancel)
