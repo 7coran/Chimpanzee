@@ -175,7 +175,7 @@ td.empty-cell { text-align: center; padding: 26px 10px; white-space: normal; }
 .player .views { margin-left: auto; flex: none; }
 .stage { flex: 1; min-height: 120px; background: #0b0b0e; border-radius: var(--rsmall); position: relative; overflow: hidden;
   display: flex; align-items: center; justify-content: center; gap: 8px; outline: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
-.stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.stage:focus, .stage:focus-visible { outline: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
 .stage video { max-width: 100%; max-height: 100%; height: 100%; object-fit: contain; background: #000; }
 .stage.two video { max-width: 50%; }
 .stage .empty { color: #8a8a90; text-align: center; padding: 20px; }
@@ -846,3 +846,7 @@ table.viewers td:last-child select { width: auto; }
 .vi-why { font-size: .9em; margin-top: 3px; line-height: 1.35; color: color-mix(in srgb, var(--fg) 88%, var(--bg));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .said { font-size: .9em; margin: -4px 0 8px; font-style: italic; line-height: 1.4; }
+.frame .srcplay { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
+  background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.85); pointer-events: none; opacity: 0; transition: opacity .15s; }
+.frame .srcplay::after { content: ""; position: absolute; left: 22px; top: 16px; border-left: 19px solid #fff; border-top: 12px solid transparent; border-bottom: 12px solid transparent; }
+.frame:hover .srcplay:not(.hidden) { opacity: .9; }

@@ -23,6 +23,36 @@ from ..util import log
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 WAVES = {}
+
+
+def wave_peaks(p):
+    """The clip's sound wave for the Edit timeline: worked out once, then kept on disk (opening Edit is quick)."""
+    import json as _json
+    key = (p["id"], str(p["source"]))
+    if key in WAVES:
+        return WAVES[key]
+    src = Path(str(p["source"]))
+    try:
+        st = src.stat()
+        f = paths.WORK_DIR / "waves" / f"{p['id']}-{int(st.st_mtime)}-{st.st_size}.json"
+    except OSError:
+        f = None
+    if f and f.exists():
+        try:
+            WAVES[key] = _json.loads(f.read_text(encoding="utf-8"))
+            return WAVES[key]
+        except Exception:
+            pass
+    from ..ui.timeline import _peaks
+    pk = [round(float(x), 3) for x in _peaks(p["source"], p["info"]["duration"], n=1200)]
+    WAVES[key] = pk
+    if f:
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(_json.dumps(pk), encoding="utf-8")
+        except OSError:
+            pass
+    return pk
 STILL_SEM = threading.Semaphore(2)
 PROXY_LOCK = {}
 
@@ -1447,6 +1477,9 @@ class Server:
                         continue
                     H._make_proxy(fake, pid)
                     H._thumbs(fake, pid, "src")
+                    p = self.bridge.call(lambda pid=pid: self.app.projects.get(pid))
+                    if p:
+                        wave_peaks(p)
                     if out:
                         H._thumbs(fake, pid, "reel")
                     done.add(key)
@@ -1777,11 +1810,7 @@ class Handler(BaseHTTPRequestHandler):
         p = s.bridge.call(lambda: s.app.projects.get(pid))
         if not p:
             return self._send(404, {"error": "no clip"})
-        key = (pid, str(p["source"]))
-        if key not in WAVES:
-            from ..ui.timeline import _peaks
-            WAVES[key] = _peaks(p["source"], p["info"]["duration"], n=1200)
-        return self._send(200, {"peaks": [round(x, 3) for x in WAVES[key]]})
+        return self._send(200, {"peaks": [round(x, 3) for x in wave_peaks(p)]})
 
     # -------------------------------------------------------------- a still of a look on a clip
     def _still(self, q):

@@ -205,6 +205,14 @@ function reelMap(p) {
   return { map, unmap };
 }
 
+// open a clip in Edit, at the moment the player was showing (mapped back to the original clip's time)
+function editAt(pid, player) {
+  const t = player && player.item ? player.sourceTime() : null;
+  store.set("editPid", pid); store.set("editAt", t != null && isFinite(t) ? { pid, t } : null);
+  if (player) player.pause();
+  go("clips", "edit");
+}
+
 function playClip(player, p, opts = {}) {
   S.playing = p.id;
   const sub = [p.by && (p.by === "stream moment" ? "stream moment" : `clipped by ${p.by}`), p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
@@ -378,7 +386,7 @@ PAGES.home = (el) => {
         h("td", { title: p.title }, p.title), h("td", {}, p.by || ""), h("td", { class: "num" }, p.dur ? fmt(p.dur).replace(/\.\d$/, "") : ""),
         h("td", { class: p.tag || "", title: p.posted || "" }, p.state + (p.posted ? "  " + p.posted : "")));
       tr.addEventListener("click", (e) => pickRow(p, e));
-      tr.addEventListener("dblclick", () => { store.set("editPid", p.id); go("clips", "edit"); });
+      tr.addEventListener("dblclick", () => editAt(p.id, S.playing === p.id ? player : null));
       tbody.append(tr);
     }
     drawActions();
@@ -407,7 +415,7 @@ PAGES.home = (el) => {
     fill(actions, 
       b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act("clip.render", { pid: p.id }), "Make (or remake) the reel with its look", "btn primary"),
       b("👁 Preview", () => playClip(player, p, { live: true }), "Watch the reel straight away without saving it (lower quality)"),
-      b("✏ Edit", () => { store.set("editPid", p.id); act("clip.edit", { pid: p.id }); go("clips", "edit"); }, "Trim it, move the crop boxes, fix the captions"),
+      b("✏ Edit", () => editAt(p.id, S.playing === p.id ? player : null), "Trim it, move the crop boxes, fix the captions"),
       b("📤 Post…", () => postModal([p.id])),
       b("⇆", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "Compare: see it in every look side by side", "ghost"),
       b("📁", () => act("clip.folder", { pid: p.id }), "Show in folder", "ghost"),
@@ -462,12 +470,13 @@ PAGES.edit = (el) => {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
   const prep = h("div", { class: "prep" }, "Getting the clip ready to scrub…");
-  frame.append(video, svg); box.append(frame, prep);
+  const srcPlay = h("div", { class: "srcplay" });     // shown over a paused picture: click anywhere on it to play
+  frame.append(video, svg, srcPlay); box.append(frame, prep);
   video.addEventListener("loadeddata", () => prep.classList.add("hidden"));
   video.addEventListener("error", () => { prep.textContent = "Couldn't load the clip."; });
   const tl = h("canvas", { class: "timeline" });
   const transport = h("div", { class: "row transport" });
-  const keysHelp = "Keys: Space play · ←/→ one frame (Shift = 1 s) · I / O set start / end · Ctrl+Z / Ctrl+Y undo / redo.\nDrag the yellow handles on the timeline to trim; drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
+  const keysHelp = "Keys: Space or K play / pause · ← → 1 s (Shift 10 s) · J / L 10 s · , . one frame · I / O set start / end · Ctrl+Z / Ctrl+Y undo / redo. Click the picture to play / pause.\nDrag the yellow handles on the timeline to trim; drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
   fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tl, transport);
   new ResizeObserver(() => fit()).observe(box);
   function fit() {
@@ -516,13 +525,16 @@ PAGES.edit = (el) => {
   async function open(id) {
     if (!id) { E = null; drawAll(); return; }
     pid = id; store.set("editPid", id);
-    E = await act("edit.open", { pid: id });
-    if (!E) { drawAll(); return; }
+    // start the video and the sound wave straight away, alongside asking for the clip's settings
+    const at = store.get("editAt", null); store.set("editAt", null);
     prep.classList.remove("hidden"); prep.textContent = "Getting the clip ready to scrub…";
     video.src = withT("/proxy.mp4?pid=" + id);
-    t = Math.min(E.dur, (E.trim[0] || 0) + Math.min(1, E.dur / 3));
+    peaks = []; get("/api/wave?pid=" + id).then((r) => { if (pid === id) { peaks = r.peaks || []; drawTimeline(); } }).catch(() => { });
+    E = await act("edit.open", { pid: id });
+    if (!E || pid !== id) { drawAll(); return; }
+    // carry on from where it was being watched (Home or Review), else just after the start
+    t = at && at.pid === id && at.t != null ? Math.max(0, Math.min(E.dur - 0.05, at.t)) : Math.min(E.dur, (E.trim[0] || 0) + Math.min(1, E.dur / 3));
     video.currentTime = t;
-    peaks = []; get("/api/wave?pid=" + id).then((r) => { peaks = r.peaks || []; drawTimeline(); }).catch(() => { });
     drawAll(); fit(); stillNow();
   }
   async function change(changes) {
@@ -597,7 +609,9 @@ PAGES.edit = (el) => {
   }
   const toSrc = (e) => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * E.w, (e.clientY - r.top) / r.height * E.h]; };
   svg.addEventListener("pointerdown", (e) => {
-    const m = e.target.getAttribute && e.target.getAttribute("data-m"); if (!m || !E) return;
+    const m = e.target.getAttribute && e.target.getAttribute("data-m");
+    if (!E) return;
+    if (!m) { srcClick = [e.clientX, e.clientY]; return; }
     const name = e.target.parentNode.getAttribute("data-n");
     const b = boxes().find((x) => x.name === name);
     dragBox = { name, mode: m, start: toSrc(e), box: [...b.r], aspect: b.aspect, cur: [...b.r] };   // aspect kept only while Shift is held
@@ -628,12 +642,17 @@ PAGES.edit = (el) => {
     else if (d.name === "game") E.layout.game_box = d.cur; else E.cover = d.cur;
     drawBoxes();
   });
-  svg.addEventListener("pointerup", () => {
-    if (!dragBox) return;
+  // a plain click on the picture (not a drag of a box) plays / pauses; a double-click picks a window instead
+  let srcClick = null, clickTimer = 0;
+  const clickPlay = () => { clearTimeout(clickTimer); clickTimer = setTimeout(() => togglePlay(), 230); };
+  svg.addEventListener("pointerup", (e) => {
+    if (!dragBox) { if (srcClick && Math.hypot(e.clientX - srcClick[0], e.clientY - srcClick[1]) < 5) clickPlay(); srcClick = null; return; }
     const d = dragBox; dragBox = null;
     if (JSON.stringify(d.cur) !== JSON.stringify(d.box)) change({ [d.name === "face" ? "face_box" : d.name === "game" ? "game_box" : "cover_rect"]: d.cur });
+    else if (d.mode === "move") clickPlay();
   });
   svg.addEventListener("dblclick", (e) => {
+    clearTimeout(clickTimer);
     if (!E) return;
     const [sx, sy] = toSrc(e);
     const hits = E.regions.map((r, i) => [r, i]).filter(([r]) => r.kind !== "cam" && r.rect[0] <= sx && sx <= r.rect[0] + r.rect[2] && r.rect[1] <= sy && sy <= r.rect[1] + r.rect[3]);
@@ -757,11 +776,16 @@ PAGES.edit = (el) => {
   }
   function togglePlay() {
     if (!E) return;
-    if (video.paused) { if (t >= (E.trim[1] || E.dur) - 0.05) seek(E.trim[0]); if (reelPlaying) toggleReel(); video.play(); }
-    else video.pause();
+    if (video.paused) {
+      if (t >= (E.trim[1] || E.dur) - 0.05) seek(E.trim[0]);
+      if (reelPlaying) toggleReel();
+      if (video.readyState < 2) { prep.classList.remove("hidden"); prep.textContent = "Loading the clip - it plays as soon as it's ready…"; }
+      const pr = video.play();
+      if (pr && pr.catch) pr.catch((err) => { if (err && err.name !== "AbortError") toast("Couldn't play the clip: " + (err.message || err)); });
+    } else video.pause();
   }
-  video.addEventListener("play", () => { playing = true; playBtn.textContent = "❚❚ Pause"; tick(); });
-  video.addEventListener("pause", () => { playing = false; playBtn.textContent = "▶ Play"; stillNow(); });
+  video.addEventListener("play", () => { playing = true; playBtn.textContent = "❚❚ Pause"; srcPlay.classList.add("hidden"); prep.classList.add("hidden"); tick(); });
+  video.addEventListener("pause", () => { playing = false; playBtn.textContent = "▶ Play"; srcPlay.classList.remove("hidden"); stillNow(); });
   function tick() {
     if (!playing || !E) return;
     t = video.currentTime;
@@ -944,8 +968,12 @@ PAGES.edit = (el) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "y")) { if (e.target.closest("input,textarea")) return; e.preventDefault(); undo(e.key === "z" && !e.shiftKey ? "edit.undo" : "edit.redo"); return; }
     if (e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
     if (reelPlaying && player.key(e)) return;
-    const k = e.key, step = e.shiftKey ? 1 : 1 / 30;
-    const fn = { " ": togglePlay, ArrowLeft: () => seek(t - step), ArrowRight: () => seek(t + step), Home: () => seek(E.trim[0]), End: () => seek((E.trim[1] || E.dur) - 0.05),
+    const k = e.key, step = e.shiftKey ? 10 : 1;
+    // same keys as the players (YouTube's), with , . for one frame and I / O for start / end
+    const fn = { " ": togglePlay, k: togglePlay, K: togglePlay, ArrowLeft: () => seek(t - step, true), ArrowRight: () => seek(t + step, true),
+      j: () => seek(t - 10, true), J: () => seek(t - 10, true), l: () => seek(t + 10, true), L: () => seek(t + 10, true),
+      ",": () => seek(t - 1 / 30), ".": () => seek(t + 1 / 30),
+      Home: () => seek(E.trim[0]), End: () => seek((E.trim[1] || E.dur) - 0.05),
       i: () => change({ trim: [t, E.trim[1]] }), I: () => change({ trim: [t, E.trim[1]] }), o: () => change({ trim: [E.trim[0], t] }), O: () => change({ trim: [E.trim[0], t] }) }[k];
     if (fn) { e.preventDefault(); fn(); }
   };
@@ -1378,12 +1406,13 @@ PAGES.review = (el) => {
     let R = null, sel = null, acc = null;
     const left = h("div", { class: "card rleft" }), right = h("div", { class: "card rright" });
     fill(host, left, right);
-    const player = new Player(right, { emptyText: "Pick a clip to watch it" });
+    const player = new Player(right, { emptyText: "Pick a clip to watch it", pageKeys: true });
     const info = h("div", { class: "rinfo" });
     right.append(info);
     async function load() { R = await get("/api/review/stream?sid=" + (sid || "")).catch(() => null); if (R) { sid = R.sid; if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id)); draw(); } }
     const ract = async (a, args = {}) => { const r = await act(a, { sid, ...args }); if (r && r.rows) { R = r; draw(); } return r; };
-    function pick(id, autoplay) {
+    function pick(id, autoplay, fromClick) {
+      if (fromClick && id === sel && player.item) { player.toggle(); return; }    // the one playing: pause / play
       sel = id; const p = R.rows.find((x) => x.id === id); if (!p) return;
       const proj = S.snap && S.snap.projects.find((x) => x.id === id);
       const m = proj ? reelMap(proj) : {};
@@ -1406,7 +1435,7 @@ PAGES.review = (el) => {
         return;
       }
       if (!sel || !R.rows.some((x) => x.id === sel)) { const first = R.rows.find((x) => !x.decision) || R.rows[0]; if (first) setTimeout(() => pick(first.id, false)); }
-      const rows = R.rows.map((p) => h("div", { class: "ritem" + (p.id === sel ? " sel" : "") + (p.decision ? " " + p.decision : ""), onclick: () => pick(p.id, true) },
+      const rows = R.rows.map((p) => h("div", { class: "ritem" + (p.id === sel ? " sel" : "") + (p.decision ? " " + p.decision : ""), onclick: () => pick(p.id, true, true) },
         h("button", { class: "dec " + p.decision, title: "Keep / skip (click to change)", onclick: (e) => { e.stopPropagation(); ract("rs.decide", { pid: p.id, keep: p.decision === "keep" ? false : p.decision === "skip" ? null : true }); } }, p.decision === "keep" ? "✓" : p.decision === "skip" ? "✗" : "·"),
         h("div", { style: { minWidth: 0 } }, h("div", { class: "t" }, p.title), h("div", { class: "m" }, [p.by && "by " + p.by, p.views + " views", fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · "))),
         h("div", { class: "m", style: { textAlign: "right" } }, h("span", { class: "pill " + (p.state === "ready" ? "ok" : p.state === "failed" ? "bad" : "") }, p.state === "ready" ? "✓ ready" : p.state), p.posted ? h("div", { class: "ok small" }, p.posted) : null)));
@@ -1434,15 +1463,16 @@ PAGES.review = (el) => {
           h("button", { class: "btn big", onclick: () => decide(false) }, "✗ Skip", h("kbd", {}, "X")),
           h("button", { class: "ghost", title: "Previous (↑)", onclick: () => step(-1, true) }, "◀"), h("button", { class: "ghost", title: "Next (↓)", onclick: () => step(1, true) }, "▶"),
           h("span", { class: "grow" }),
-          h("button", { class: "ghost", onclick: () => { store.set("editPid", p.id); go("clips", "edit"); } }, "✏ Edit")),
+          h("button", { class: "ghost", title: "Opens at the moment you're watching", onclick: () => editAt(p.id, player) }, "✏ Edit")),
         h("div", { class: "row" }, h("span", { class: "muted" }, "Starts or ends too soon?"),
           h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 5, after: 0 }); toast("Getting a longer version from the stream…"); } }, "+5 s before"),
           h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 0, after: 10 }); toast("Getting a longer version from the stream…"); } }, "+10 s after"),
           h("span", { class: "muted small" }, "(from the saved stream, then the reel is made again)")),
-        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play")] : null);
+        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · click the playing clip to pause")] : null);
     }
     const keys = (e) => {
       if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
+      if (e.key === " " && e.target.closest("button")) { e.preventDefault(); e.target.blur(); }   // Space = play / pause, not "press the last button"
       const k = e.key.toLowerCase();
       if (k === "k") { e.preventDefault(); decide(true); } else if (k === "x" || e.key === "Delete") { e.preventDefault(); decide(false); }
       else if (e.key === "ArrowDown") { e.preventDefault(); step(1, true); } else if (e.key === "ArrowUp") { e.preventDefault(); step(-1, true); }
@@ -1461,7 +1491,7 @@ PAGES.review = (el) => {
     fill(host, left, right);
     const g = h("canvas", { class: "vgraph", height: 86 });
     const z = h("canvas", { class: "vzoom", height: 70 });
-    const player = new Player(h("div"), { emptyText: "Click ▶ Watch to get this part of the stream from Twitch" });
+    const player = new Player(h("div"), { emptyText: "Click ▶ Watch to get this part of the stream from Twitch", pageKeys: true });
     const aroundBox = h("div", { class: "around" });
     let partsInfo = null;
     async function loadList() {
@@ -1567,7 +1597,7 @@ PAGES.review = (el) => {
           h("div", { class: "muted small" }, L.length ? `${L.length} found${vtab === "tts" && V.n_messages != null ? ` (of ${V.n_messages} TTS messages in the stream)` : ""}` : "Nothing found - slide towards \"small ones too\" or widen the search"));
       }
       const why = (it) => vtab === "tts" && it.msg ? `“${it.msg}” - ${it.who}` : (it.why || "-").replace(/^AI \d+\/10: /, "");
-      const rows = L.map((it, i) => h("div", { class: "vitem" + (i === sel ? " sel" : "") + (it.use ? "" : " off"), onclick: () => pickItem(i) },
+      const rows = L.map((it, i) => h("div", { class: "vitem" + (i === sel ? " sel" : "") + (it.use ? "" : " off"), onclick: () => { if (i === sel && player.item) player.toggle(); else pickItem(i); } },
         h("button", { class: "dec " + (it.use ? "keep" : ""), title: "Use it (click to change)", onclick: (e) => { e.stopPropagation(); vact("vod.tick", { i }); } }, it.use ? "✓" : ""),
         h("div", { class: "vi-main" },
           h("div", { class: "vi-top" }, h("span", { class: "tnum" }, stamp(it.at)),
@@ -1611,7 +1641,7 @@ PAGES.review = (el) => {
           V && V.joined ? h("button", { class: "btn", onclick: () => { partsInfo = V.joined.parts; player.load({ src: media(V.joined.file), title: "The ticked ones in a row", sub: `${V.joined.parts.length} moments` }, true); } }, `▶ Play the ${V.joined.parts.length} in a row`) : null,
           h("button", { class: "ghost", disabled: !it, onclick: () => vact("vod.twitch", { t: it.start }) }, "Open on Twitch here")),
         h("div", { class: "muted small", style: { marginTop: "6px" } }, "Messages around it"), aroundBox,
-        h("div", { class: "khint" }, "↑ ↓ previous / next · Delete remove · Space play"));
+        h("div", { class: "khint" }, "↑ ↓ previous / next · Delete remove · Space play / pause · click the playing moment to pause"));
       drawZoom();
     }
     const sizeNote = (L) => { const mins = L.reduce((a, x) => a + (x.end - x.start), 0) / 60; return `${L.length} part(s) of the stream, about ${mins.toFixed(1)} min of video (roughly ${Math.round(mins * 25)} MB)`; };
@@ -1619,6 +1649,7 @@ PAGES.review = (el) => {
     const ro = new ResizeObserver(() => { drawGraph(); drawZoom(); }); ro.observe(left); ro.observe(right);
     const keys = (e) => {
       if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || !V) return;
+      if (e.key === " " && e.target.closest("button")) { e.preventDefault(); e.target.blur(); }
       if (e.key === "Delete") { vact("vod.remove", { i: sel }); }
       else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); pickItem(Math.max(0, Math.min(items().length - 1, sel + (e.key === "ArrowDown" ? 1 : -1)))); }
       else player.key(e);
