@@ -42,6 +42,13 @@ MODELS = {
                    ("Mia", F)],
         "blurb": "tiny, expressive, a bit robotic",
     },
+    "kittenmini": {
+        "label": "Kitten Mini", "type": "Offline (Kitten)", "archive": "kitten-mini-en-v0_8", "mb": 80, "year": 2026,
+        "engine": "kitten",
+        "voices": [("Jasper", M), ("Bella", F), ("Bruno", M), ("Luna", F), ("Hugo", M), ("Rosie", F), ("Leo", M),
+                   ("Kiki", F)],
+        "blurb": "newer, bigger Kitten (v0.8): more natural than Kitten, a little slower",
+    },
     "matcha": {
         "label": "Matcha", "type": "Offline (Matcha)", "archive": "matcha-icefall-en_US-ljspeech", "mb": 131,
         "year": 2024, "extra": ("vocoder-models/vocos-22khz-univ.onnx", "vocos-22khz-univ.onnx"),
@@ -220,7 +227,7 @@ class SherpaVoices:
                     duration_predictor=p("duration_predictor.int8.onnx"), text_encoder=p("text_encoder.int8.onnx"),
                     vector_estimator=p("vector_estimator.int8.onnx"), vocoder=p("vocoder.int8.onnx"),
                     tts_json=p("tts.json"), unicode_indexer=p("unicode_indexer.bin"), voice_style=p("voice.bin"))
-            elif key == "kitten":
+            elif MODELS[key].get("engine", key) == "kitten":
                 model = next((f for f in ("model.fp16.onnx", "model.int8.onnx", "model.onnx") if os.path.exists(p(f))),
                              "model.onnx")
                 m.kitten = so.OfflineTtsKittenModelConfig(model=p(model), voices=p("voices.bin"),

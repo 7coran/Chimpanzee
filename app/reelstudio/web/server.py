@@ -558,6 +558,8 @@ def _pack_rows(t):
         if "speaker" in e:
             label = _re.sub(r"\s*\(\d+ people\)", "", label) + f"  ·  person {int(e['speaker']) + 1}"
         rows.append({"num": num, "name": name, "label": label, "kind": voice_kind(e["voice"]), "notes": notes,
+                     "gain": int(e.get("gain", 100) or 100), "who": e.get("who") or "everyone",
+                     "only": list(e.get("only") or []),
                      "disabled": bool(e.get("disabled")), "default": name == t.s["default_voice"],
                      "backup": name == t.s.get("backup_voice")})
     return rows
@@ -569,8 +571,13 @@ def tts_state(app, since=0):
         return {"none": True}
     d = t.data
     viewers = []
-    for user in sorted(set(d["users"]) | set(d["locked"]) | set(d["muted"]) | set(d["spotlight"])):
+    vi_all = d.get("viewer_info") or {}
+    own = {u for u, v in vi_all.items() if set(v) & {"volume", "muted_until", "history"}}
+    now = time.time()
+    for user in sorted(set(d["users"]) | set(d["locked"]) | set(d["muted"]) | set(d["spotlight"]) |
+                       set(d.get("trusted") or []) | own):
         key = d["users"].get(user)
+        vi = vi_all.get(user) or {}
         st = []
         if user in d["spotlight"]:
             st.append("spotlight")
@@ -578,7 +585,21 @@ def tts_state(app, since=0):
             st.append("muted")
         if t.is_locked(user):
             st.append("locked")
-        viewers.append({"user": user, "voice": key if key in d["pack"] else "", "status": st})
+        until = float(vi.get("muted_until") or 0)
+        short = ""
+        if until == -1:
+            short = "for this stream"
+        elif until > now:
+            mins = int((until - now) / 60) + 1
+            short = f"{mins} min left" if mins < 60 else f"{mins // 60} h {mins % 60:02d} min left"
+        viewers.append({"user": user, "display": vi.get("display") or user, "voice": key if key in d["pack"] else "",
+                        "status": st, "short_mute": short, "volume": int(vi.get("volume", 100) or 100),
+                        "badges": vi.get("badges") or [] if t.s.get("show_badges", True) else [],
+                        "trusted": user in (d.get("trusted") or []),
+                        "exclusive": bool(key and t.owners(key) and user in t.owners(key)),
+                        "seen": _ago(vi.get("seen")) if vi.get("seen") else "",
+                        "history": [{"when": _ago(h[0]), "voice": h[1], "by": h[2] if len(h) > 2 else ""}
+                                    for h in reversed(vi.get("history") or [])][:8]})
     return {
         "connected": bool(t.chat), "status": t.status_var.get(), "channel": t.channel_var.get(),
         "paused": bool(t.paused_var.get()), "queue": t.queue_var.get(), "now": t.now_var.get(),
@@ -587,9 +608,122 @@ def tts_state(app, since=0):
         "download": t.dl_text_var.get() if t.dl_frame.winfo_ismapped() else "", "dl_pct": float(t.dl_bar["value"] or 0),
         "collect": bool(app.settings.get("collect_stream_clips", True)),
         "pack": _pack_rows(t), "viewers": viewers, "default": t.s["default_voice"],
+        "trusted": list(d.get("trusted") or []), "show_badges": bool(t.s.get("show_badges", True)),
         "preview_text": t.s.get("preview_text", ""),
         "log": [x for x in TTS_LOG if x["n"] > since], "log_n": TTS_N[0],
     }
+
+
+def _clean_user(u):
+    import re as _re
+    u = (u or "").strip().lstrip("@").lower()
+    if not _re.fullmatch(r"[a-z0-9_]{1,25}", u):
+        raise ValueError("That doesn't look like a Twitch username")
+    return u
+
+
+def _viewer_action(t, name, a):
+    """Viewers page: short mutes, volume, trust, lock, exclusive voices, forget; import/export; test alerts."""
+    import json as _json
+    d = t.data
+    if name == "tts.test_event":
+        kind = a.get("kind", "sub")
+        ev = {"sub": {"kind": "sub", "name": "TestViewer", "message": "love the stream"},
+              "gift": {"kind": "giftbomb", "login": "testviewer", "name": "TestViewer", "count": "5"},
+              "bits": {"kind": "bits", "name": "TestViewer", "bits": 500, "message": "here you go"},
+              "dono": {"kind": "dono", "name": "TestViewer", "amount": "$5.00", "message": "keep it up"}}[kind]
+        setting = t.EV_SETTING[ev["kind"]]
+        was, was_min = t.s.get(setting), t.s.get("ev_bits_min")
+        t.s[setting], t.s["ev_bits_min"] = True, 0      # always play the test, even if it's switched off
+        try:
+            t.handle_event(ev)
+        finally:
+            t.s[setting], t.s["ev_bits_min"] = was, was_min
+        return None
+    if name == "tts.viewers_export":
+        users = sorted(set(d["users"]) | set(d["locked"]) | set(d["muted"]) | set(d.get("trusted") or []))
+        out = {"chat_tts_viewers": 1, "voices": {u: d["users"][u] for u in users if u in d["users"]},
+               "locked": list(d["locked"]), "muted": list(d["muted"]), "trusted": list(d.get("trusted") or []),
+               "volume": {u: v["volume"] for u, v in (d.get("viewer_info") or {}).items() if v.get("volume", 100) != 100}}
+        return {"text": _json.dumps(out, indent=1), "count": len(out["voices"])}
+    if name == "tts.viewers_import":
+        try:
+            data = _json.loads(a.get("text") or "")
+        except ValueError:
+            raise ValueError("That isn't a viewers' voices export - copy it again with Copy")
+        if not isinstance(data, dict) or "voices" not in data:
+            raise ValueError("That isn't a viewers' voices export")
+        replace = a.get("mode") == "replace"
+        voices = {str(u).lower(): v for u, v in (data.get("voices") or {}).items() if v in d["pack"]}
+        missing = sorted({v for v in (data.get("voices") or {}).values() if v not in d["pack"]})
+        if replace:
+            d["users"] = {}
+            for k in ("locked", "muted", "trusted"):
+                d[k] = []
+        d["users"].update(voices)
+        for k in ("locked", "muted", "trusted"):
+            d[k] = sorted(set(d.get(k) or []) | {str(u).lower() for u in data.get(k) or []})
+        for u, v in (data.get("volume") or {}).items():
+            t.vinfo(str(u).lower())["volume"] = max(0, min(200, int(v)))
+        t.save()
+        t.refresh_viewers()
+        return {"added": len(voices), "missing": missing}
+    user = _clean_user(a.get("user"))
+    vi = t.vinfo(user)
+    if name == "tts.v.mute":                 # mins: 10, 60 ... ; -1 = for this stream; 0 = unmute
+        mins = int(a.get("mins") or 0)
+        if mins == 0:
+            vi.pop("muted_until", None)
+            if user in d["muted"]:
+                t.set_flag("muted", user, False)
+        else:
+            vi["muted_until"] = -1 if mins < 0 else time.time() + mins * 60
+            t.log(f"🔇 {user} is muted " + ("for this stream" if mins < 0 else
+                                           f"for {mins} min" if mins < 60 else f"for {mins // 60} h"), "sys")
+    elif name == "tts.v.volume":
+        v = max(0, min(200, int(a.get("v") or 100)))
+        if v == 100:
+            vi.pop("volume", None)
+        else:
+            vi["volume"] = v
+    elif name == "tts.v.trust":
+        tr = set(d.get("trusted") or [])
+        tr.add(user) if a.get("on") else tr.discard(user)
+        d["trusted"] = sorted(tr)
+    elif name == "tts.v.lock":
+        t.set_flag("locked", user, bool(a.get("on")))
+    elif name == "tts.v.exclusive":
+        voice = a.get("voice")
+        if voice not in d["pack"]:
+            raise ValueError("Pick a voice")
+        if voice in (t.s["default_voice"], t.s.get("backup_voice")):
+            raise ValueError("The default and backup voices are for everyone")
+        owners = set(t.owners(voice)) if a.get("share") else set()
+        t.set_owners(voice, sorted(owners | {user}))
+        d["users"][user] = voice
+        t.note_voice(user, voice, "you")
+    elif name == "tts.v.add":
+        voice = a.get("voice") or ""
+        if voice:
+            if voice not in d["pack"]:
+                raise ValueError("No voice called that")
+            d["users"][user] = voice
+            t.note_voice(user, voice, "you")
+        else:
+            vi.setdefault("volume", 100)
+    elif name == "tts.v.reset":
+        d["users"].pop(user, None)
+    elif name == "tts.v.forget":
+        d["users"].pop(user, None)
+        for k in ("locked", "muted", "spotlight", "trusted"):
+            if user in (d.get(k) or []):
+                d[k].remove(user)
+        (d.get("viewer_info") or {}).pop(user, None)
+    else:
+        raise ValueError(f"unknown action {name}")
+    t.save()
+    t.refresh_viewers()
+    return None
 
 
 def tts_action(app, name, a):
@@ -628,6 +762,7 @@ def tts_action(app, name, a):
             raise ValueError("No voice called that")
         if key:
             t.data["users"][user] = key
+            t.note_voice(user, key, "you")
         else:
             t.data["users"].pop(user, None)
         t.save()
@@ -635,6 +770,10 @@ def tts_action(app, name, a):
     elif name == "tts.flag":
         t.set_flag(a["flag"], a["user"], bool(a["on"]))
         t.refresh_viewers()
+    elif name.startswith("tts.v.") or name in ("tts.viewers_export", "tts.viewers_import", "tts.test_event"):
+        res = _viewer_action(t, name, a)
+        if res is not None:
+            return res
     elif name == "tts.spotlight_off":
         t.spotlight_off()
     elif name == "tts.collect":
@@ -646,9 +785,7 @@ def tts_action(app, name, a):
     elif name == "tts.review":
         app.stream_watch.collect_now(t.channel_var.get().strip() or t.s.get("channel"))
     elif name in ("tts.library", "tts.hotkeys", "tts.swaps", "tts.custom", "tts.bench"):
-        fn = {"tts.library": t.open_library, "tts.hotkeys": t.open_hotkeys, "tts.swaps": t.open_word_swaps,
-              "tts.custom": t.open_custom_voices, "tts.bench": t.open_bench}[name]
-        popup(app, fn)
+        return {"modal": name.split(".")[1]}     # opened in the window by the page, never a separate window
     elif name == "tts.classic":
         _classic(app, "tts")
         try:
@@ -1053,7 +1190,7 @@ def do_action(app, name, a, s_bridge=None):
     if name.startswith("up."):
         from . import settings_web
         return settings_web.upkeep_action(app, name, a)
-    if name.split(".")[0] in ("ttsset", "lib", "pack", "ttstool"):
+    if name.split(".")[0] in ("ttsset", "lib", "pack", "ttstool", "custom"):
         from . import tts_web
         return tts_web.action(app, name, a)
     if name.split(".")[0] in ("post", "signin", "sticky"):
