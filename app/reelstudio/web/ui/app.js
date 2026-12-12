@@ -233,20 +233,27 @@ function editAt(pid, player) {
   go("clips", "edit");
 }
 
+function clipSub(p) {
+  const posted = p.stats ? (statText(p.stats, true) ? `Posted: ${statText(p.stats, true)}` : p.stats.error ? "Posted: couldn't read its numbers" : "") : "";
+  return [posted, p.score != null && `score ${p.score}`, p.by && (p.by === "stream moment" ? "stream moment" : `clipped by ${p.by}`), p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
+}
+
+// opts: live (the server's preview), badge (a note by the title), at (start from this moment of the clip)
 function playClip(player, p, opts = {}) {
   S.playing = p.id;
-  const posted = p.stats ? (statText(p.stats, true) ? `Posted: ${statText(p.stats, true)}` : p.stats.error ? "Posted: couldn't read its numbers" : "") : "";
-  const sub = [posted, p.score != null && `score ${p.score}`, p.by && (p.by === "stream moment" ? "stream moment" : `clipped by ${p.by}`), p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
+  const sub = clipSub(p), badge = opts.badge || "";
   const m = reelMap(p);
   if (p.reel && !opts.live) {
-    player.load({ src: media(p.reel) + "&v=" + (p.added || 0), alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Reel · " + sub, ...m,
+    player.load({ src: media(p.reel) + "&v=" + (p.added || 0), alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Reel · " + sub, ...m, badge,
+      at: opts.at != null && player.mode !== "orig" ? m.unmap(opts.at) : opts.at,
       thumbs: withT(`/api/thumbs?pid=${p.id}&kind=reel&v=${p.added || 0}`), thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
   } else if (opts.live) {
     const len = p.segs && p.segs.length ? p.segs.reduce((a, [x, y]) => a + (y - x), 0) / (p.speed || 1) : p.dur;
     player.load({ src: withT(`/live.mp4?pid=${p.id}&r=${Date.now()}`), alt: withT("/proxy.mp4?pid=" + p.id), live: true, title: p.title, sub: "Preview (not saved) · " + sub, ...m,
       duration: len, liveFrom: (t) => withT(`/live.mp4?pid=${p.id}&from=${t.toFixed(2)}&r=${Date.now()}`), thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
   } else {
-    player.load({ src: "", alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Original - the reel isn't made yet · " + sub, thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
+    player.load({ src: "", alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Original - the reel isn't made yet · " + sub, badge, at: opts.at,
+      thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
   }
 }
 
@@ -372,14 +379,66 @@ PAGES.home = (el) => {
   const playerCard = h("div", { class: "card playcard" });
   mid.append(clipsCard); right.append(playerCard);
   const player = new Player(playerCard, { emptyText: "Pick a clip in My clips to watch it here", onEmptyClick: () => toast("Pick a clip in My clips first") });
+  // the look to watch clips in: the default (★) shows the reel as it's made; any other is drawn live from the clip
+  // (ClipReel, like Look's "My clip"), so nothing is rendered - just to see it
+  const lookSel = h("select", { class: "homelook", title: "Look" });
+  const lookReel = new ClipReel(h("div"), player.va);
+  let LOOKS = null, showing = "", lookSeq = 0, looksLoading = false;
+  if (S.homeLook === undefined) { try { S.homeLook = sessionStorage.getItem("rs.homeLook") || null; } catch { S.homeLook = null; } }
+  const lookNow = () => LOOKS && (LOOKS.looks.find((x) => x.letter === (S.homeLook || LOOKS.default)) || LOOKS.looks.find((x) => x.letter === LOOKS.default));
+  function drawLooks() {
+    const cur = lookNow();
+    lookSel.classList.toggle("hidden", !cur);
+    if (!cur) return;
+    fill(lookSel, [...LOOKS.looks].sort((a, b) => (b.letter === LOOKS.default) - (a.letter === LOOKS.default)).map((x) =>
+      h("option", { value: x.letter, selected: x.letter === cur.letter }, `${x.letter} · ${x.name}${x.letter === LOOKS.default ? " ★" : ""}`)));
+  }
+  async function loadLooks() {
+    looksLoading = true;
+    LOOKS = await get("/api/looks").catch(() => LOOKS);
+    looksLoading = false;
+    drawLooks();
+  }
+  lookSel.onchange = () => {
+    S.homeLook = LOOKS && lookSel.value !== LOOKS.default ? lookSel.value : null;      // the ★ one: follow the default
+    try { sessionStorage.setItem("rs.homeLook", S.homeLook || ""); } catch { /* not kept */ }
+    const p = S.snap && S.snap.projects.find((x) => x.id === S.playing);
+    if (p && player.item) showClip(p);
+  };
+  // a clip in the player: as made (the reel, or the original if it isn't made yet), or live in the look picked
+  async function showClip(p) {
+    const n = ++lookSeq, lk = lookNow(), other = !!lk && lk.letter !== LOOKS.default, ready = p.captions === "done";
+    const keep = player.item && S.playing === p.id && showing !== "live" ? { t: player.sourceTime(), playing: !player.va.paused } : null;
+    S.playing = p.id; S.lastReel = p.reel; S.lastCaps = p.captions;
+    const plain = () => {
+      showing = p.reel ? "reel" : "orig";
+      playClip(player, p, { at: keep ? keep.t : null, badge: other ? `Look ${lk.letter} · ${lk.name} (once it has captions)` : "" });
+      if (keep && !keep.playing) player.pause();
+    };
+    if (!ready || (!other && p.reel)) return plain();
+    // the clip as it's made (no reel yet), or with the other look tried on a copy of it
+    const [r] = await Promise.all([get(other ? `/api/lookclip?pid=${p.id}&look=${encodeURIComponent(JSON.stringify(lk.settings))}` : `/api/edit?pid=${p.id}`).catch(() => null), stylebook()]);
+    if (n !== lookSeq || S.playing !== p.id || !wrap.isConnected) return;
+    if (!r || r.none) return plain();
+    if (r.chat && r.chat.scanning) setTimeout(() => { if (n === lookSeq && wrap.isConnected) showClip(p); }, 1500);   // still looking for its chat
+    if (keep && (showing === "look" || showing === "now")) crossfade(lookReel);
+    lookReel.setClip(r);
+    lookReel.face = r.layout.face_box; lookReel.faceTrack = false;
+    showing = other ? "look" : "now";
+    const sub = clipSub(p);
+    player.load({ src: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: other ? sub : "Live preview - the reel isn't made yet · " + sub,
+      badge: other ? `Look ${lk.letter} · ${lk.name} (preview)` : "", at: keep ? keep.t : null,
+      view: lookReel.root, clock: { segs: lookReel.segs, speed: +((r.edit || {}).speed) || 1 }, draw: (t) => lookReel.render(t) }, keep ? keep.playing : true);
+  }
+  loadLooks(); stylebook();
   const tbody = h("tbody");
-  const filter = h("input", { type: "search", placeholder: "Search", style: { width: "12em" } });
+  const filter = h("input", { type: "search", class: "clipsearch", placeholder: "Search" });
   filter.oninput = () => drawRows(S.snap);
   const actions = h("div", { class: "row clipacts" });
   let view = store.get("clipsView", "session");
   const viewBar = h("div", { class: "seg" });
   const sessNote = h("div", { class: "muted small sessnote" });
-  clipsCard.append(h("h3", {}, "🎞 My clips", viewBar, h("span", { class: "grow" }), filter), sessNote,
+  clipsCard.append(h("h3", {}, "🎞 My clips", viewBar, h("span", { class: "grow" }), lookSel, filter), sessNote,
     h("div", { class: "table-wrap" }, h("table", { class: "clipt" }, h("thead", {}, h("tr", {}, h("th", {}, "Clip"), h("th", {}, "Clipped by"), h("th", { class: "num" }, "Length"), h("th", {}, "State"))), tbody)),
     actions);
   const inSession = (p, snap) => (p.added || 0) >= (snap.session_start || 0);
@@ -424,7 +483,7 @@ PAGES.home = (el) => {
     else if (e.shiftKey && S.last) {
       const ids = rowsCache.map((x) => x.id), a = ids.indexOf(S.last), b = ids.indexOf(p.id);
       for (const id of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) S.sel.add(id);
-    } else { S.sel = new Set([p.id]); if (S.playing !== p.id) playClip(player, p); }
+    } else { S.sel = new Set([p.id]); if (S.playing !== p.id || !player.item) showClip(p); }
     S.last = p.id;
     for (const tr of tbody.querySelectorAll("tr.clip")) tr.classList.toggle("sel", S.sel.has(tr.dataset.id));
     drawActions();
@@ -433,7 +492,7 @@ PAGES.home = (el) => {
   async function remove() {
     const ps = selected(); if (!ps.length) return;
     if (!(await ask("Remove from My clips?", ps.length === 1 ? `"${ps[0].title}" is taken off the list. Its files stay in your folder.` : `${ps.length} clips are taken off the list. Their files stay in your folder.`, "Remove"))) return;
-    if (ps.some((p) => p.id === S.playing)) player.clear();
+    if (ps.some((p) => p.id === S.playing)) { lookSeq++; showing = ""; player.clear(); }
     await act("clip.remove", { pids: ps.map((p) => p.id) });
     S.sel.clear();
   }
@@ -442,7 +501,7 @@ PAGES.home = (el) => {
     const b = (label, fn, tip, cls = "btn") => h("button", { class: cls, title: tip || "", disabled: !p, onclick: fn }, label);
     fill(actions, 
       b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act("clip.render", { pid: p.id }), "Make (or remake) the reel with its look", "btn primary"),
-      b("👁 Preview", () => playClip(player, p, { live: true }), "Watch the reel straight away without saving it (lower quality)"),
+      b("👁 Preview", () => { lookSeq++; showing = "live"; playClip(player, p, { live: true }); }, "Watch the reel straight away without saving it (lower quality)"),
       b("✏ Edit", () => editAt(p.id, S.playing === p.id ? player : null), "Trim it, move the crop boxes, fix the captions"),
       b("📤 Post…", () => postModal([p.id])),
       b("⇆", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "Compare: see it in every look side by side", "ghost"),
@@ -453,10 +512,14 @@ PAGES.home = (el) => {
   }
   const off = onSnap((snap) => {
     drawRows(snap);
-    // reel just finished for the clip being watched: switch to it
+    // the clip being watched: its reel just finished (switch to it), or its captions (now it can be shown in a look)
     const cur = snap.projects.find((p) => p.id === S.playing);
-    if (cur && cur.reel && player.item && !player.item.src && cur.reel !== S.lastReel) { S.lastReel = cur.reel; playClip(player, cur); }
-    if (cur) S.lastReel = cur.reel;
+    if (cur && player.item && ((cur.reel && cur.reel !== S.lastReel && (showing === "orig" || showing === "now")) ||
+      (cur.captions === "done" && S.lastCaps !== "done" && showing === "orig"))) showClip(cur);
+    if (cur) { S.lastReel = cur.reel; S.lastCaps = cur.captions; }
+    // the default look changed somewhere else: follow it (unless another one is picked here)
+    if (LOOKS && !looksLoading && snap.default_look && snap.default_look !== LOOKS.default)
+      loadLooks().then(() => { const p = S.snap && S.snap.projects.find((x) => x.id === S.playing); if (p && player.item && showing !== "live" && wrap.isConnected) showClip(p); });
   });
   const keys = (e) => {
     if (S.page !== "clips" || S.sub !== "home" || e.target.closest("input,select,textarea")) return;
