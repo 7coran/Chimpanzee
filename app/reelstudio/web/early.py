@@ -36,11 +36,20 @@ def _swap_new_exe():
     """An update can't replace the window program while it's running, so it's left next to it as
     'Reel Studio UI.new.exe' and swapped in here, before the window starts."""
     new = EXE.with_name(EXE.stem + ".new" + EXE.suffix)
+    old = EXE.with_name(EXE.stem + ".old" + EXE.suffix)
+    try:
+        old.unlink(missing_ok=True)
+    except OSError:
+        pass
     if new.exists():
         try:
             os.replace(new, EXE)
-        except OSError as e:
-            note(f"couldn't swap in the new window program yet: {e}")
+        except OSError:
+            try:                         # a running .exe can't be replaced, but it can be renamed out of the way
+                os.replace(EXE, old)
+                os.replace(new, EXE)
+            except OSError as e:
+                note(f"couldn't swap in the new window program yet: {e}")
 
 
 def _wanted():
