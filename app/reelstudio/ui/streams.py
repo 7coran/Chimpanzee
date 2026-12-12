@@ -14,9 +14,10 @@ def _hm(sec):
 
 
 class StreamsWindow:
-    def __init__(self, app, channel):
+    def __init__(self, app, channel, vods=None):
         self.app = app
         self.channel = importer.channel_name(channel)
+        self.given = vods
         self.vods = []
         win = self.win = tk.Toplevel(app.root)
         win.title(f"Streams on {self.channel} - Reel Studio")
@@ -53,6 +54,12 @@ class StreamsWindow:
         self.post = tk.BooleanVar(value=False)
         ttk.Checkbutton(a, text="and post them", variable=self.post).pack(side="left", padx=(12, 0))
         ttk.Button(a, text="Download whole stream", command=self.download).pack(side="right")
+        hb = ttk.Button(a, text="🎬 Highlights video", command=self.highlights)
+        hb.pack(side="right", padx=6)
+        from .tooltip import tip
+        tip(hb, "One widescreen (16:9) video of the stream's best moments in order, each with proper subtitles - "
+                "each person in their own colour, sounds in small brackets. Uses \"how many\" (8-12 suits "
+                "a YouTube highlights video).")
         b = ttk.Frame(f)
         b.pack(fill="x", pady=(8, 0))
         self.msg = ttk.Label(b, style="Muted.TLabel", text="Looking…")
@@ -62,6 +69,11 @@ class StreamsWindow:
         self.load()
 
     def load(self):
+        if self.given:   # opened from a pasted stream link: just that one
+            for v in self.given:
+                v["scanned"] = importer.vod_scanned(v)
+            self._loaded(self.given)
+            return
         self.msg.configure(text="Looking…")
 
         def work():
@@ -140,6 +152,29 @@ class StreamsWindow:
         self.app.jobs.submit("import", f"Downloading the stream \"{v['title'][:40]}\"", work, None, done,
                              lambda job, e: self.app.error("Downloading the stream failed", e))
         self.msg.configure(text="Downloading - see the bar at the bottom of Reel Studio")
+
+    def highlights(self):
+        v = self._sel()
+        if not v:
+            return
+        try:
+            n = max(2, min(30, int(self.count.get())))
+        except Exception:
+            n = 8
+        from .. import highlights
+        settings = self.app.settings
+        self.app._check_engines()
+
+        def work(job, progress):
+            return highlights.make(v, settings, n=n, length=40, progress=progress, cancel=job.cancel)
+
+        def done(job):
+            self.app.status(f"Highlights video ready: {job.result}")
+            open_path(job.result)
+
+        self.app.jobs.submit("render", f"Highlights video of \"{v['title'][:40]}\" ({n} moments)", work, None, done,
+                             lambda job, e: self.app.error("Making the highlights video failed", e))
+        self.msg.configure(text=f"Making a highlights video of the best {n} moments - it opens when it's done")
 
     def watch(self):
         v = self._sel()

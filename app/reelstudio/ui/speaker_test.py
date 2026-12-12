@@ -20,7 +20,7 @@ class SpeakerTest:
         except Exception:
             k = 1.0
         win.geometry(f"{int(800 * k)}x{int(470 * k)}")
-        win.transient(app.root)
+        # not tied on top of the main window, so the editor can be used next to it
         f = ttk.Frame(win, padding=12)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="Which detector tells voices apart best?", style="Title.TLabel").pack(anchor="w")
@@ -92,7 +92,9 @@ class SpeakerTest:
                 self.app.edit.tabs.select(3)   # Transcript
             except Exception:
                 pass
-            self.win.lower()
+            self.app.root.deiconify()
+            self.app.root.lift()
+            self.app.root.focus_force()
 
     def _fill(self):
         self.tree.delete(*self.tree.get_children())

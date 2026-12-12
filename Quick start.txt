@@ -8,7 +8,7 @@ Tick "Gather them when my stream ends" and the clips your viewers made are waiti
 
 CLIPS - SET UP ONCE
 1. Clips > Upload > Add account. Sign in like you normally would. Add as many as you want.
-2. "New reels look like": pick a look. Not sure? Click "Compare every look on a clip" and they all play side by side.
+2. Clips > Look: pick how your reels look, press Show me, then Save as my look.
 3. Tick the accounts your reels should go to.
 
 AFTER STREAM
@@ -16,6 +16,7 @@ A window shows the clips from your stream. Tick the good ones, press Post ticked
 Or: Clips > Get clips > Get the best and post.
 Hands-free: set "Check by itself" to every few hours.
 No clips from viewers? Get clips > Past streams > pick a stream > Find the best moments.
+Got a link? Paste it at the top of Get clips.
 
 TESTING LOOKS (A/B)
 Two or three accounts on the same site? Give each one a different preset (Upload > Change preset).

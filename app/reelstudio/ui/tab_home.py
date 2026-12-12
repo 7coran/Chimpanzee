@@ -43,6 +43,21 @@ class HomeTab:
         self.bar = ttk.Progressbar(f, mode="determinate", maximum=1.0)
         self.bar.pack(fill="x", pady=(6, 10))
 
+        # ---- paste any link
+        pl = ttk.Frame(f)
+        pl.pack(fill="x", pady=(0, 10))
+        ttk.Label(pl, text="Paste a link", style="Head.TLabel").pack(side="left")
+        self.link = tk.StringVar()
+        le = ttk.Entry(pl, textvariable=self.link, width=70)
+        le.pack(side="left", padx=8, fill="x", expand=True)
+        le.bind("<Return>", lambda e: self._go_link())
+        b = ttk.Button(pl, text="Get it", style="Accent.TButton", command=self._go_link)
+        b.pack(side="left")
+        tip(le, "A clip link (twitch.tv/…/clip/…) gets that clip. A stream link (twitch.tv/videos/…) opens that "
+                "stream: make reels from its best moments, a highlights video, or download it. A channel link "
+                "shows its clips.")
+        ttk.Label(pl, style="Muted.TLabel", text="clip, stream (VOD) or channel").pack(side="left", padx=8)
+
         # ---- 1. where clips come from
         src = ttk.LabelFrame(f, text=" Get clips from ", padding=10)
         src.pack(fill="x")
@@ -321,6 +336,18 @@ class HomeTab:
             s.set("last_auto_check", time.time())
         self.update_next()
         self.app.start_import(opts)
+
+    def _go_link(self):
+        link = self.link.get().strip()
+        if not link:
+            try:
+                link = self.app.root.clipboard_get().strip()
+            except Exception:
+                link = ""
+            if "twitch.tv" not in link:
+                return
+        self.link.set("")
+        self.app.open_link(link)
 
     def _best_changed(self):
         on = bool(self.best.get())

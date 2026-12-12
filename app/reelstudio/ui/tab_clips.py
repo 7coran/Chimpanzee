@@ -15,6 +15,8 @@ VIDEO = {"none": "Not made", "queued": "Queued", "running": "Rendering…", "don
 class ClipsTab:
     def __init__(self, parent, app):
         self.app = app
+        import time as _t
+        self.session_start = _t.time()
         self.frame = ttk.Frame(parent, padding=8)
         bar = ttk.Frame(self.frame)
         bar.pack(fill="x")
@@ -52,7 +54,10 @@ class ClipsTab:
         from . import theme
         self.tree.tag_configure("bad", foreground=theme.current["bad"])
         self.tree.tag_configure("ok", foreground=theme.current["ok"])
-        self.tree.bind("<Double-1>", lambda e: self.edit_selected())
+        self.tree.tag_configure("group", foreground=theme.current["muted"])
+        self.tree.bind("<Double-1>", self._double)
+        self.tree.bind("<ButtonRelease-1>", self._click, add="+")
+        self.tree.bind("<Motion>", self._motion, add="+")
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
         self.tree.bind("<Button-3>", self._menu)
         self.empty = ttk.Label(self.frame, style="Empty.TLabel", justify="center",
@@ -112,6 +117,56 @@ class ClipsTab:
         m.add_command(label="Remove from list", command=self.remove_selected)
         m.tk_popup(event.x_root, event.y_root)
 
+    def renders(self, pid):
+        """Every video made from this clip: its reel, each account's version, side-by-side comparisons."""
+        from .. import render
+        p = self.app.projects.get(pid) or {}
+        out = []
+        if p.get("output") and Path(p["output"]).exists():
+            out.append(("The reel", p["output"]))
+        for aid, r in (p.get("account_renders") or {}).items():
+            acc = next((a for a in self.app.accounts if a["id"] == aid), None)
+            if r.get("path") and Path(r["path"]).exists() and r["path"] not in [x[1] for x in out]:
+                out.append((f"Version for {acc['label'] if acc else 'an account'}", r["path"]))
+        try:
+            base = render.output_name(p, self.app.settings)
+            for what in ("all presets", "all caption styles"):
+                f = base.with_name(f"{base.stem} - {what}.mp4")
+                if f.exists():
+                    out.append((f"Side by side: {what}", str(f)))
+        except Exception:
+            pass
+        return out
+
+    def _click(self, e):
+        if self.tree.identify_region(e.x, e.y) != "cell" or self.tree.identify_column(e.x) != "#5":
+            return
+        pid = self.tree.identify_row(e.y)
+        if pid not in self.app.projects:
+            return
+        vids = self.renders(pid)
+        if len(vids) == 1:
+            open_path(vids[0][1])
+        elif vids:
+            m = tk.Menu(self.tree, tearoff=0)
+            for label, path in vids:
+                m.add_command(label=f"Play: {label}", command=lambda f=path: open_path(f))
+            m.add_separator()
+            m.add_command(label="Show in folder", command=lambda: show_in_folder(vids[0][1]))
+            m.tk_popup(e.x_root, e.y_root)
+
+    def _motion(self, e):
+        pid = self.tree.identify_row(e.y)
+        hand = self.tree.identify_column(e.x) == "#5" and pid in self.app.projects and self.renders(pid)
+        self.tree.configure(cursor="hand2" if hand else "")
+
+    def _double(self, e):
+        if self.tree.identify_column(e.x) == "#5" and self.renders(self.tree.identify_row(e.y)):
+            return "break"
+        row = self.tree.identify_row(e.y)
+        if row in self.app.projects:
+            self.edit_selected()
+
     def selected(self):
         return [i for i in self.tree.selection() if i in self.app.projects]
 
@@ -126,18 +181,48 @@ class ClipsTab:
         pos = {pid: i for i, pid in enumerate(ids)}
         return sorted(ids, key=lambda k: (-((self.app.projects[k].get("origin") or {}).get("time") or 0), -pos[k]))
 
+    GROUPS = (("earlier", "Earlier - the last 7 days", 7 * 86400), ("older", "Older", None))
+
+    def _group_of(self, pid):
+        """'' = this session (shown open at the top); otherwise the folded group it goes in."""
+        import time as _t
+        added = float(self.app.projects[pid].get("added") or 0)
+        if added >= self.session_start - 60:
+            return ""
+        return "earlier" if added >= _t.time() - 7 * 86400 else "older"
+
     def refresh(self):
-        have = set(self.tree.get_children())
         want = self._order()
+        groups = {pid: self._group_of(pid) for pid in want}
+        for g, label, _ in self.GROUPS:
+            n = sum(1 for v in groups.values() if v == g)
+            if n and not self.tree.exists(g):
+                self.tree.insert("", "end", iid=g, text=f"{label} ({n})", open=False, tags=("group",))
+            elif n:
+                self.tree.item(g, text=f"{label} ({n})")
+            elif self.tree.exists(g):
+                for c in self.tree.get_children(g):
+                    self.tree.move(c, "", "end")
+                self.tree.delete(g)
+        have = {i for g in [""] + [x[0] for x in self.GROUPS] if g == "" or self.tree.exists(g)
+                for i in self.tree.get_children(g)} - {x[0] for x in self.GROUPS}
         for i in have - set(want):
             self.tree.delete(i)
         for pid in want:
             if not self.tree.exists(pid):
-                self.tree.insert("", "end", iid=pid, text=self.app.projects[pid]["name"])
+                self.tree.insert(groups[pid], "end", iid=pid, text=self.app.projects[pid]["name"])
             self.update_row(pid)
-        for i, pid in enumerate(want):
-            if self.tree.index(pid) != i:
-                self.tree.move(pid, "", i)
+        pos = {"": 0}
+        for pid in want:
+            g = groups[pid]
+            k = pos.get(g, 0)
+            if self.tree.parent(pid) != g or self.tree.index(pid) != k:
+                self.tree.move(pid, g, k)
+            pos[g] = k + 1
+        n_top = pos[""]
+        for j, (g, _, _) in enumerate(self.GROUPS):
+            if self.tree.exists(g):
+                self.tree.move(g, "", n_top + j)
         if want:
             self.empty.place_forget()
         else:
@@ -198,6 +283,9 @@ class ClipsTab:
                 tag = "ok"
         o = p.get("origin") or {}
         from .. import importer
+        n_vids = len(self.renders(pid))
+        if n_vids:
+            state = f"{state}  ▶" + (f" ({n_vids})" if n_vids > 1 else "")
         self.tree.item(pid, text=p.get("title") or p["name"], tags=(tag,) if tag else (),
                        values=(o.get("by") or "—", o.get("views", ""), fmt_time(p["info"]["duration"]),
                                importer.ago(o.get("created")) if o.get("created") else "", state,

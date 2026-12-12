@@ -262,6 +262,10 @@ DEFAULT_SETTINGS = {
     "confirm_change": True,
     "speak_list": False,
     "strip_emotes": True,
+    "expand_shorthand": True,
+    "calm_caps": True,
+    "strip_emoji": True,
+    "laugh_emotes": True,
     "replace_links": True,
     "max_queue": 15,
     "mods_can_skip": True,
@@ -371,6 +375,58 @@ def save_data(data):
 
 LINK_RE = re.compile(r"(https?://\S+|www\.\S+)", re.I)
 REPEAT_RE = re.compile(r"(.)\1{4,}")
+EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\U000E0000-\U000E007F]+")
+MENTION_RE = re.compile(r"@(\w+)")
+# 7TV / BTTV / FFZ emotes for the current channel (filled in when you connect), plus the global favourites
+CHANNEL_EMOTES = set()
+COMMON_EMOTES = {
+    "KEKW", "OMEGALUL", "LULW", "LUL", "Sadge", "monkaS", "monkaW", "PepeLaugh", "PepeHands", "Pepega", "catJAM",
+    "Pog", "POGGERS", "PogU", "PogChamp", "peepoHappy", "peepoSad", "Clap", "EZ", "Copium", "Aware", "ICANT", "xdd",
+    "Kappa", "KappaPride", "Kreygasm", "4Head", "5Head", "BibleThump", "ResidentSleeper", "TriHard", "WutFace",
+    "NotLikeThis", "SeemsGood", "HeyGuys", "VoteYea", "VoteNay", "Jebaited", "FeelsBadMan", "FeelsGoodMan",
+    "FeelsStrongMan", "WeirdChamp", "widepeepoHappy", "HUH", "Stare", "Clueless", "Prayge", "COPIUM", "OMEGADANCE",
+    "pepeD", "PETTHEPEEPO", "Erm", "Wokege", "Bedge", "Okayge", "Madge", "Chatting", "Listening", "BOOBA", "GIGACHAD",
+    "monkaHmm", "Hmm", "hmm", "Susge", "Deadge", "Smoge", "NOTED", "Gladge", "Jammies", "LETSGO", "FirstTimeChatter",
+}
+LAUGH_EMOTES = {"KEKW", "OMEGALUL", "LULW", "LUL", "ICANT", "PepeLaugh", "4Head", "xdd", "KEK", "LMAO"}
+SHORTHAND = {
+    "brb": "be right back", "idk": "I don't know", "idc": "I don't care", "imo": "in my opinion",
+    "imho": "in my honest opinion", "tbh": "to be honest", "ty": "thank you", "tysm": "thank you so much",
+    "np": "no problem", "nvm": "never mind", "omg": "oh my god", "pls": "please", "plz": "please",
+    "u": "you", "ur": "your", "rn": "right now", "irl": "in real life", "afk": "away from keyboard",
+    "gn": "good night", "gm": "good morning", "wb": "welcome back", "ggs": "good games", "smh": "shaking my head",
+    "iirc": "if I remember right", "ofc": "of course", "w/": "with", "b4": "before", "bc": "because",
+    "cuz": "because", "tho": "though", "thx": "thanks", "ppl": "people", "msg": "message", "abt": "about",
+}
+
+
+def load_channel_emotes(channel):
+    """The channel's 7TV, BTTV and FFZ emote names (Twitch tells us about its own; these it doesn't)."""
+    names = set()
+    try:
+        from reelstudio.moments import chat as chatmod
+        d = chatmod._gql([{"query": 'query{user(login:"%s"){id}}' % channel.replace('"', "")}])
+        d = d[0] if isinstance(d, list) else d
+        uid = (((d or {}).get("data") or {}).get("user") or {}).get("id")
+    except Exception:
+        uid = None
+    if not uid:
+        return names
+    for url, pick in (
+            (f"https://7tv.io/v3/users/twitch/{uid}",
+             lambda j: [e["name"] for e in ((j.get("emote_set") or {}).get("emotes") or [])]),
+            ("https://7tv.io/v3/emote-sets/global", lambda j: [e["name"] for e in (j.get("emotes") or [])]),
+            (f"https://api.betterttv.net/3/cached/users/twitch/{uid}",
+             lambda j: [e["code"] for e in (j.get("channelEmotes") or []) + (j.get("sharedEmotes") or [])]),
+            ("https://api.betterttv.net/3/cached/emotes/global", lambda j: [e["code"] for e in j]),
+            (f"https://api.frankerfacez.com/v1/room/id/{uid}",
+             lambda j: [e["name"] for st in (j.get("sets") or {}).values() for e in (st.get("emoticons") or [])])):
+        try:
+            with http_get(url, timeout=10) as r:
+                names.update(pick(json.loads(r.read().decode("utf-8"))))
+        except Exception:
+            pass
+    return {n for n in names if n and len(n) >= 2}
 
 
 def split_list(text):
@@ -408,6 +464,15 @@ def strip_emote_ranges(text, emotes_tag):
 def clean_message(text, settings, emotes_tag=""):
     if settings.get("strip_emotes", True):
         text = strip_emote_ranges(text, emotes_tag)
+        words = text.split()
+        known = CHANNEL_EMOTES | COMMON_EMOTES
+        if words and settings.get("laugh_emotes", True) and all(w in LAUGH_EMOTES for w in words):
+            text = "haha"       # a message that's only laughing emotes
+        else:
+            text = " ".join(w for w in words if w not in known)
+    if settings.get("strip_emoji", True):
+        text = EMOJI_RE.sub(" ", text)
+    text = MENTION_RE.sub(lambda m: speakable_name(m.group(1)), text)   # "@some_guy" -> "some guy"
     if settings.get("replace_links", True):
         text = LINK_RE.sub(" link ", text)
     swaps = settings.get("word_swaps")
@@ -418,6 +483,18 @@ def clean_message(text, settings, emotes_tag=""):
             continue
         text = re.sub(rf"(?<!\w){re.escape(str(word).strip())}(?!\w)", lambda _m, s=str(said): s, text, flags=re.I)
     text = REPEAT_RE.sub(lambda m: m.group(1) * 3, text)  # "AAAAAAAAAA" -> "AAA"
+    if settings.get("expand_shorthand", True):
+        text = re.sub(r"(?<![\w/])([A-Za-z0-9/]{1,5})(?![\w/])",
+                      lambda m: SHORTHAND.get(m.group(1).lower(), m.group(1)), text)
+    if settings.get("calm_caps", True):
+        # some voices spell out ALL-CAPS words letter by letter; keep short ones like GG, LOL, OMG
+        letters = [c for c in text if c.isalpha()]
+        shouting = len(letters) >= 8 and sum(c.isupper() for c in letters) > 0.7 * len(letters)
+        keep = {"GG", "GGS", "LOL", "OMG", "WTF", "TTS", "W", "L", "OK", "FPS", "PC", "AI", "TV", "UK", "US"}
+        text = re.sub(r"\b[A-Z][A-Z']+\b", lambda m: m.group(0) if m.group(0) in keep or
+                      (not shouting and len(m.group(0)) < 4) else m.group(0).lower(), text)
+    # a word said over and over: three times is plenty
+    text = re.sub(r"\b(\w+)(?:\s+\1\b){3,}", lambda m: " ".join([m.group(1)] * 3), text, flags=re.I)
     text = " ".join(text.split())
     limit = int(settings.get("max_chars", 200) or 0)
     if limit > 0 and len(text) > limit:
@@ -2342,7 +2419,8 @@ class App:
 
         reading = section("Reading", 0, 0)
         check(reading, "read_names", "Say the viewer's name first (\"bob says…\")", 0)
-        check(reading, "strip_emotes", "Skip Twitch emotes", 1)
+        check(reading, "strip_emotes", "Skip emotes (Twitch, 7TV, BTTV, FFZ)", 1,
+              tip="A message that's only laughing emotes (KEKW, OMEGALUL...) is read as \"haha\".")
         check(reading, "replace_links", "Say \"link\" instead of reading web addresses", 2)
         check(reading, "confirm_change", "Announce voice changes out loud", 3,
               tip="When someone picks a new voice, it says \"bob now sounds like this\" in that voice")
@@ -2358,6 +2436,10 @@ class App:
         self.swaps_btn.grid(row=7, column=1, sticky="w")
         Tip(self.swaps_btn, "e.g. read \"brb\" as \"be right back\"")
         self.update_swaps_button()
+        check(reading, "expand_shorthand", "Say chat shorthand in full (idk, ty, brb, u...)", 9)
+        check(reading, "calm_caps", "Read SHOUTED messages normally", 10,
+              tip="Some voices spell out ALL-CAPS words letter by letter. GG, LOL and the like stay as they are.")
+        check(reading, "strip_emoji", "Skip emoji", 11)
 
         who = section("Who and what gets read", 0, 1)
         field(who, "who_can_use", "Who can use TTS", 0, width=24, choices=WHO_OPTIONS)
@@ -2867,6 +2949,15 @@ class App:
         self.save()
         self.chat = TwitchChat(ch, self.events)
         self.chat.start()
+
+        def emotes(ch=ch):
+            names = load_channel_emotes(ch)
+            CHANNEL_EMOTES.clear()
+            CHANNEL_EMOTES.update(names)
+            if names:
+                self.root.after(0, lambda: self.log(f"Skipping {len(names)} 7TV/BTTV/FFZ emotes", "sys"))
+
+        threading.Thread(target=emotes, daemon=True).start()
         self.connect_btn.config(text="Disconnect")
         if self.embedded:  # Reel Studio gathers the clips viewers make, for review when the stream ends
             try:

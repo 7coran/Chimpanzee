@@ -124,9 +124,12 @@ class App:
         # key: (frame, label, notebook it sits in). "edit" and "styles" appear when they're needed
         # (or always, with View > Show all tabs).
         # Clips sub-tabs, in the order you'd use them: get clips, look them over, upload
+        from .tab_look import LookTab
+        self.look = LookTab(self.cnb, self)
         self.tabs = {"home": (self.home.frame, "Get clips", self.cnb),
                      "clips": (self.clips.frame, "My clips", self.cnb),
                      "edit": (self.edit.frame, "Edit", self.cnb),
+                     "look": (self.look.frame, "Look", self.cnb),
                      "upload": (self.upload_box, "Upload", self.cnb),
                      "moments": (self.moments.frame, "Find moments in VODs", self.cnb),
                      "settings": (self.settings_tab.frame, "General", self.snb),
@@ -192,8 +195,9 @@ class App:
     # a quiet line under each Clips tab: what this step is for, and a link to the next one
     GUIDE = {"home": ("Step 1 · Pull clips from Twitch. Each one becomes a reel with captions.", "clips"),
              "clips": ("Step 2 · Every reel you've got, newest first. Double-click to edit; right-click to play, "
-                       "post or compare presets.", "upload"),
-             "upload": ("Step 3 · Tick where reels go and the preset each account uses. Test two versions "
+                       "post or compare presets.", "look"),
+             "look": ("Step 3 · How your reels look. Set it once.", "upload"),
+             "upload": ("Step 4 · Tick where reels go and the preset each account uses. Test two versions "
                         "below.", None),
              "moments": ("Extra · Find clip-worthy moments in a whole stream; they land in My clips.", "clips")}
     ALIASES = {"accounts": "upload", "ab": "upload", "recent": "clips"}
@@ -277,6 +281,8 @@ class App:
     def presets_changed(self, select=None):
         self.presets_tab.refresh(select)
         self.accounts_tab.refresh()
+        if hasattr(self, "look"):
+            self.look.refresh()
         self.home.refresh_accounts()
 
     # ------------------------------------------------------------------ startup
@@ -304,7 +310,7 @@ class App:
         m = tk.Menu(self.root)
         f = tk.Menu(m, tearoff=0)
         f.add_command(label="Add clips...", accelerator="Ctrl+O", command=self.add_clips_dialog)
-        f.add_command(label="Add a Twitch clip from its link...", accelerator="Ctrl+L", command=self.add_clip_link)
+        f.add_command(label="Add a clip or stream from its link...", accelerator="Ctrl+L", command=self.add_clip_link)
         f.add_command(label="Open videos folder", command=lambda: open_path(self.settings.get("output_dir")))
         f.add_separator()
         f.add_command(label="Exit", command=self._on_close)
@@ -488,6 +494,33 @@ class App:
             self.settings.set("last_dir", str(Path(files[0]).parent))
             self.add_clips(files)
 
+    def open_link(self, link):
+        """Get clips' paste box: a clip link gets the clip, a stream link opens that stream, a channel link
+        looks for its clips."""
+        from .. import importer
+        link = (link or "").strip()
+        if not link:
+            return
+        if importer.clip_slug(link):
+            self.add_clip_link(link)
+        elif importer.vod_id(link):
+            self.status("Looking up that stream…")
+
+            def work(job, progress):
+                return importer.vod_from_link(link)
+
+            self.jobs.submit("import", "Looking up the stream", work, None, lambda job: self.streams(vod=job.result),
+                             lambda job, e: messagebox.showerror(APP_NAME, f"Couldn't find that stream:\n\n{e}"))
+        else:
+            try:
+                ch = importer.channel_name(link)
+            except RuntimeError:
+                messagebox.showinfo(APP_NAME, "Paste a Twitch clip link, a stream (VOD) link or a channel name.")
+                return
+            self.home.channel.set(ch)
+            self.home._tidy_channel()
+            self.home.look()
+
     def add_clip_link(self, link=None, post=False):
         """Get one Twitch clip from its link and make it into a reel (posting only if asked)."""
         from .. import importer
@@ -497,12 +530,15 @@ class App:
                 clip = self.root.clipboard_get()
             except Exception:
                 clip = ""
-            link = ask_text(self.root, "Add a Twitch clip", "Paste the clip's link:",
-                            clip if importer.clip_slug(clip) else "")
+            link = ask_text(self.root, "Add a clip or stream", "Paste a Twitch clip or stream (VOD) link:",
+                            clip if (importer.clip_slug(clip) or importer.vod_id(clip)) else "")
         if not link:
             return
+        if importer.vod_id(link):
+            self.open_link(link)
+            return
         if not importer.clip_slug(link):
-            messagebox.showinfo(APP_NAME, "That doesn't look like a Twitch clip link.")
+            messagebox.showinfo(APP_NAME, "That doesn't look like a Twitch clip or stream link.")
             return
         h = self.home
         opts = {"accounts": h.ticked_ids() if post else [], "gap": 0, "review": bool(h.review.get()),
@@ -731,8 +767,11 @@ class App:
         title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
         self.jobs.submit("render", title, work, pid, done, fail)
 
-    def streams(self, channel=None):
+    def streams(self, channel=None, vod=None):
         from .streams import StreamsWindow
+        if vod:
+            StreamsWindow(self, vod["channel"], vods=[vod])
+            return
         ch = channel or self.home.channel.get().strip() or self.settings.get("twitch_channel") or ""
         if not ch:
             messagebox.showinfo(APP_NAME, "Type the Twitch channel on Get clips first.")

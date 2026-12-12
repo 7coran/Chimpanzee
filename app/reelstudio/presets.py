@@ -8,7 +8,7 @@ from . import ab, paths
 from .util import load_json, save_json
 
 FILE = paths.CONFIG_DIR / "presets.json"
-LETTERS = "ABCDEFGHIJKL"
+LETTERS = "ABCDEFGHIJKLMNOP"
 
 # Ready-made recipes, per site. Each one leans on what that site's feed rewards right now: people not
 # swiping away in the first 1-2 seconds, watching to the end (and replaying), and sending it on.
@@ -80,6 +80,11 @@ STARTERS = [
      "why": "Normal-size captions where the key words (shouts, numbers, swears, hype words) blow up big in red. "
             "Small face, lots of gameplay.",
      "settings": _p("big_word", layout="split_top", ratio=0.33, caption_pos="split", hook_style="box")},
+    {"letter": "M", "name": "Story subtitles", "sites": ["all"],
+     "why": "Proper subtitles like a long-form gaming channel: full sentences in normal case, each person in "
+            "their own colour, sounds in small brackets (laughing), (explosion). No pauses cut.",
+     "settings": _p("story", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box",
+                    cut_pauses="off")},
 ]
 
 
@@ -97,6 +102,16 @@ def load():
     if not isinstance(data, list) or {p.get("name") for p in data} <= OLD_STARTERS:
         data = [dict(p, settings=dict(p["settings"])) for p in STARTERS]   # first run, or only the old starters
         save(data)
+    elif {p.get("name") for p in data} & {st["name"] for st in STARTERS}:
+        # the ready-made set from an earlier version: add any new ready-made ones in their own letters
+        used, have = {p["letter"] for p in data}, {p.get("name") for p in data}
+        added = False
+        for st in STARTERS:
+            if st["name"] not in have and st["letter"] not in used:
+                data.append(dict(st, settings=dict(st["settings"])))
+                added = True
+        if added:
+            save(data)
     elif not any(p.get("sites") for p in data):   # someone's own presets: add the site recipes in the free letters
         have = {p.get("name") for p in data}
         for st in STARTERS:
@@ -123,7 +138,7 @@ def next_letter(items):
 def new(items, name=None, settings=None):
     letter = next_letter(items)
     if not letter:
-        raise RuntimeError("There are already 12 presets (A to L).")
+        raise RuntimeError("There are already 16 presets (A to P).")
     p = {"letter": letter, "name": name or f"Preset {letter}", "settings": dict(settings or {})}
     items.append(p)
     save(items)

@@ -97,6 +97,11 @@ class EditTab:
         tip(self.play_btn, "Plays the finished reel with sound - captions, cuts and all (Space)")
         self.time_lbl = ttk.Label(tr, text="0:00 / 0:00", width=16)
         self.time_lbl.pack(side="left", padx=8)
+        ttk.Label(tr, text="🔊").pack(side="left")
+        self.vol = tk.DoubleVar(value=float(self.app.settings.get("preview_volume") or 0.8))
+        vs = ttk.Scale(tr, from_=0, to=1, variable=self.vol, length=90, command=lambda v: self._set_vol())
+        vs.pack(side="left", padx=(2, 8))
+        tip(vs, "Preview volume (or scroll over the preview)")
         ttk.Separator(tr, orient="vertical").pack(side="left", fill="y", padx=6)
         b = ttk.Button(tr, text="Start here", command=self._set_start)
         b.pack(side="left")
@@ -120,6 +125,11 @@ class EditTab:
         self.prev_note.pack(pady=(4, 0))
         from .player import Player
         self.player = Player(self.prev, (PREV_W, PREV_H), on_time=self._play_time, on_end=self._play_ended)
+        self.player.volume = float(self.app.settings.get("preview_volume") or 0.8)
+        for w in (self.prev, right):
+            w.bind("<MouseWheel>", self._wheel_vol)
+            w.bind("<Button-4>", lambda e: self._nudge_vol(0.05))
+            w.bind("<Button-5>", lambda e: self._nudge_vol(-0.05))
 
         # bottom tabs
         self._build_layout_tab()
@@ -507,6 +517,20 @@ class EditTab:
             off += e - s
         return self._trim_range()[1]
 
+    def _set_vol(self):
+        v = round(float(self.vol.get()), 2)
+        self.player.set_volume(v)
+        self.app.settings.set("preview_volume", v, save=False)
+
+    def _nudge_vol(self, d):
+        self.vol.set(max(0.0, min(1.0, float(self.vol.get()) + d)))
+        self._set_vol()
+        self.prev_note.configure(text=f"Volume {int(float(self.vol.get()) * 100)}%")
+
+    def _wheel_vol(self, e):
+        self._nudge_vol(0.05 if e.delta > 0 else -0.05)
+        return "break"
+
     def _set_play_btn(self):
         if self._preview_busy:
             self.play_btn.configure(text="Making…")
@@ -540,7 +564,7 @@ class EditTab:
         p = self.proj
         snap = copy.deepcopy(p)
         out = paths.WORK_DIR / f"play-{p['id']}.mp4"
-        settings = dict(self.app.settings.data, save_srt=False, quality="small")
+        settings = dict(self.app.settings.data, save_srt=False, quality="small", fast_preview=True, loudnorm=False)
         self._preview_busy = True
         self._set_play_btn()
         self.player.close()

@@ -42,6 +42,7 @@ class Player:
         self._audio_open = False
         self._img = None
         self._after = None
+        self.volume = 0.8
 
     # ------------------------------------------------------------------ media
     def load(self, video):
@@ -66,6 +67,7 @@ class Player:
             _mci(f'open "{self.wav}" type waveaudio alias {self._alias}')
             _mci(f"set {self._alias} time format milliseconds")
             self._audio_open = True
+            self.set_volume(self.volume)
         except Exception as e:
             log.warning("preview sound: %s", e)
 
@@ -192,6 +194,14 @@ class Player:
                 pass
         if not keep_audio:
             self._close_audio()
+
+    def set_volume(self, v):
+        self.volume = max(0.0, min(1.0, float(v)))
+        if self._audio_open:
+            try:
+                _mci(f"setaudio {self._alias} volume to {int(self.volume * 1000)}")
+            except Exception as e:
+                log.info("preview volume: %s", e)
 
     def close(self):
         self.stop()

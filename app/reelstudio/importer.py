@@ -411,6 +411,37 @@ def fetch(item, settings, progress=None, cancel=None):
 
 
 # ------------------------------------------------------------------ Twitch VODs: find the moments ourselves
+def vod_id(text):
+    m = re.search(r"twitch\.tv/(?:[A-Za-z0-9_]+/)?(?:videos?|v)/(\d+)", text or "")
+    return m.group(1) if m else None
+
+
+def vod_from_link(text):
+    """A past stream (VOD) from its link, ready for the Streams window."""
+    import calendar
+    from .moments import chat as chatmod
+    vid = vod_id(text)
+    if not vid:
+        raise RuntimeError("That doesn't look like a Twitch stream (VOD) link.")
+    n = None
+    try:
+        d = chatmod._gql([{"query": 'query{video(id:"%s"){id title createdAt lengthSeconds owner{login}}}' % vid}])
+        d = d[0] if isinstance(d, list) else d
+        n = ((d or {}).get("data") or {}).get("video")
+    except Exception as e:
+        log_import(f"stream lookup failed ({e}); asking yt-dlp")
+    if n:
+        ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S")) if n.get("createdAt") else 0
+        return {"id": vid, "url": f"https://www.twitch.tv/videos/{vid}", "title": (n.get("title") or vid).strip(),
+                "duration": float(n.get("lengthSeconds") or 0), "created": ts,
+                "channel": ((n.get("owner") or {}).get("login") or "twitch").lower()}
+    with _ydl({}) as ydl:
+        info = ydl.extract_info(f"https://www.twitch.tv/videos/{vid}", download=False)
+    return {"id": vid, "url": f"https://www.twitch.tv/videos/{vid}", "title": (info.get("title") or vid).strip(),
+            "duration": float(info.get("duration") or 0), "created": info.get("timestamp") or 0,
+            "channel": (info.get("uploader_id") or info.get("channel") or "twitch").lower()}
+
+
 def _gql_vods(ch, limit=30):
     """Past broadcasts with their dates, from Twitch's own site API."""
     import calendar

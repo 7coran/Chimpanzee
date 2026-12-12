@@ -158,6 +158,8 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
         style = captions.get_style(styles, project.get("style_id") or "bold_pop")
         ov = project.get("style_overrides") or {}
         style = dict(style, **ov)
+        if project.get("sound_tags", True):
+            style["show_sound_tags"] = True   # (laughing), (explosion)... as small text
         trim = project.get("trim") or [0, None]
         if words is None:
             src_words, trim_range = (project.get("transcript") or {}).get("words") or [], (float(trim[0] or 0), trim[1])
@@ -273,10 +275,18 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
                 args += ["-loop", "1", "-i", "mask.png", "-loop", "1", "-i", "ring.png"]
             audio_map = ["-map", "[cata]"]
         enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
-        args += ["-filter_complex", graph, "-map", "[vout]"]
+        fast = bool(settings.get("fast_preview"))
+        if fast:   # the editor's Play: small and quick, it's only for watching
+            graph += ";[vout]scale=540:960:flags=fast_bilinear,fps=30[vfast]"
+        args += ["-filter_complex", graph, "-map", "[vfast]" if fast else "[vout]"]
         if info.get("has_audio"):
-            args += audio_map + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
-        args += ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"), dur)
+            args += audio_map + ["-c:a", "aac", "-b:a", "128k" if fast else "192k", "-ar", "48000", "-ac", "2"]
+        if fast:
+            args += (["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "vbr", "-cq", "30", "-b:v", "0"]
+                     if enc == "h264_nvenc" else ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"]) + \
+                ["-pix_fmt", "yuv420p"]
+        else:
+            args += ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"), dur)
         args += ["-movflags", "+faststart", "-t", f"{dur:.3f}"]
         tmp_out = d / "out.mp4"
         args.append(str(tmp_out))

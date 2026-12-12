@@ -152,9 +152,16 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
             res = run_worker(asr_id, "asr", asr_audio, opts, work, sub(base), cancel, on_line, hf)
         base += span
         words = res.get("words") or []
-        if not words:  # e.g. only game sounds or a scream: the reel is made without captions
-            projmod.set_transcript(proj, [], res.get("language", ""), asr_id)
-            p(1.0, "No speech in this clip - no captions")
+        tags = []
+        if settings.get("sound_tags", True):
+            try:
+                from . import sound_tags
+                tags = sound_tags.tag(wav, words)
+            except Exception as e:
+                log.info("sound tags: %s", e)
+        if not words:  # e.g. only game sounds or a scream: captions are just the sounds (if any)
+            projmod.set_transcript(proj, sound_tags_words(tags), res.get("language", ""), asr_id)
+            p(1.0, "No speech in this clip" + (" - sounds captioned" if tags else " - no captions"))
             return proj
         for w in words:
             w.setdefault("type", "word")
@@ -173,11 +180,18 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
             res3 = run_worker(align_id, "align", asr_audio, dict(opts, words=words), work, sub(base), cancel,
                               on_line, hf)
             words = res3.get("words") or words
+        if tags:
+            words = sorted(words + sound_tags_words(tags, words[0].get("spk") or "S1"), key=lambda w: float(w["s"]))
         projmod.set_transcript(proj, words, res.get("language", ""), asr_id)
         p(1.0, "Captions ready")
         return proj
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def sound_tags_words(tags, speaker="S1"):
+    from . import sound_tags
+    return sound_tags.as_words(tags, speaker)
 
 
 def check_gpu():

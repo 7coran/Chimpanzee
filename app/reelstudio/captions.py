@@ -135,6 +135,10 @@ BUILTIN = [
          uppercase=True, mode="dim", highlight_style="color", highlight_color="#FFFFFF", highlight_scale=1.1,
          outline=8, words_per_caption=5, max_chars=24, max_lines=2, animation="none", speaker_colors="none",
          soft_shadow=True),
+    dict(id="story", name="Story Subtitles (each person in their colour)", font="Poppins Bold", size=70,
+         uppercase=False, mode="static", highlight_style="none", outline=6, outline_color="#000000", shadow=2,
+         words_per_caption=10, max_chars=30, max_lines=2, animation="none", speaker_colors="text",
+         linger=0.7, strip_punctuation=False, show_sound_tags=True, soft_shadow=False),
     dict(id="duo_tags", name="Duo Chat (names + colours)", font="Montserrat ExtraBold", size=100,
          mode="highlight", highlight_color="#FFFFFF", outline=9, words_per_caption=4, max_chars=18,
          animation="pop", speaker_colors="text", speaker_names=True, max_lines=1),
@@ -437,7 +441,7 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
                 for k, wi in enumerate(line):
                     w = chunk[wi]
                     tags = ""
-                    if first_event and anim in ("pop", "bounce"):
+                    if first_event and anim in ("pop", "bounce") and not is_event:
                         start = 70 if anim == "pop" else 60
                         peak = 112 if anim == "pop" else 120
                         tags += (f"\\fscx{start if anim == 'pop' else 55}\\fscy{start if anim == 'pop' else 55}"
@@ -471,8 +475,8 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
                                    f"\\bord{(max(bord, 8) if box else bord):g}\\shad{shad:g}"
                                    f"\\fscx100\\fscy100\\1a&H00&\\3a&H00&\\4a{ass_color('#000000', shadow_a)[:4]}&")
                     piece = _ass_escape(w["t"])
-                    if is_event:
-                        piece = "{\\i1}" + piece + "{\\i0}"
+                    if is_event:   # sounds: small, italic, a little see-through
+                        piece = "{\\i1\\fscx58\\fscy58\\1a&H30&}" + piece + "{\\i0\\fscx100\\fscy100\\1a&H00&}"
                     sep = " \\h\\h" if st.get("highlight_style") == "box" and st["mode"] in ("highlight", "reveal") else " "
                     space = sep if k < len(line) - 1 else ""
                     parts.append((f"{{{tags}}}" if tags else "") + piece + (f"{{{restore}}}" if restore else "") + space)

@@ -27,7 +27,7 @@ class PresetsTab:
         bar.pack(fill="x", pady=(8, 6))
         b = ttk.Button(bar, text="New preset", command=self.new)
         b.pack(side="left")
-        tip(b, "Up to 12 presets, A to L.")
+        tip(b, "Up to 16 presets, A to P.")
         ttk.Button(bar, text="Edit…", command=self.edit).pack(side="left", padx=6)
         b = ttk.Button(bar, text="Copy", command=self.copy)
         b.pack(side="left")
