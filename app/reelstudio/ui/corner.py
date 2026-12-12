@@ -82,7 +82,9 @@ class Corner:
         ttk.Label(f, text=f"Reel Studio {info['version']} is out", style="Title.TLabel").pack(anchor="w")
         ttk.Label(f, style="Muted.TLabel", text=f"You have {VERSION}. Your settings, looks, clips and voices are "
                                                 "kept.").pack(anchor="w", pady=(2, 8))
-        notes = "\n".join(l for l in info.get("notes", "").splitlines() if l.strip())[:600]
+        raw = info.get("notes", "")
+        raw = raw.split("New in this version**", 1)[-1] if "New in this version**" in raw else raw
+        notes = "\n".join(l.replace("**", "") for l in raw.splitlines() if l.strip())[:700]
         if notes:
             t = tk.Text(f, height=7, width=60, wrap="word", relief="flat", padx=8, pady=6)
             from . import theme
