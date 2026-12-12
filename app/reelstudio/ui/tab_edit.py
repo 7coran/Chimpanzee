@@ -1,0 +1,1013 @@
+"""Edit tab: drag the face/gameplay boxes, pick layout and caption style, fix the
+transcript, and preview the reel."""
+import threading
+import tkinter as tk
+from tkinter import colorchooser, messagebox, ttk
+
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
+
+from .. import ffmpeg_tools, paths, project as projmod, render
+from ..captions import get_style
+from ..layout import BUBBLE_RADIUS, CAPTION_POSITIONS, GAME_MODES, LAYOUTS, OUT_H, OUT_W, SPLITS, panels, panel_aspect
+from ..util import fmt_time, log
+from . import theme
+
+FACE_C, GAME_C = "#FFD400", "#00C8FF"
+PREV_W = 230
+PREV_H = int(PREV_W * OUT_H / OUT_W)
+
+
+class EditTab:
+    def __init__(self, parent, app):
+        self.app = app
+        self.pid = None
+        self.proj = None
+        self.frame_img = None      # PIL image of the current source frame
+        self.frame_t = None
+        self.t = 0.0
+        self.drag = None
+        self._grab_token = 0
+        self._still_token = 0
+        self._still_after = None
+        self._loading = False
+        self.frame = ttk.Frame(parent, padding=8)
+        self._build()
+        self.load(None)
+
+    # ------------------------------------------------------------------ build
+    def _build(self):
+        head = ttk.Frame(self.frame)
+        head.pack(fill="x")
+        self.title_var = tk.StringVar(value="No clip selected")
+        ttk.Label(head, textvariable=self.title_var, style="Title.TLabel").pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.job_var = tk.StringVar()
+        ttk.Label(head, textvariable=self.job_var, style="Muted.TLabel").pack(side="left", padx=12)
+        ttk.Button(head, text="Render reel", command=self._render).pack(side="right")
+        ttk.Button(head, text="Test render (5 s)", command=self._test_render).pack(side="right", padx=6)
+        ttk.Button(head, text="Post…", command=self._post).pack(side="right")
+        ttk.Button(head, text="A/B test…", command=self._ab).pack(side="right", padx=6)
+
+        # the settings tabs go at the bottom first so they always get their full height
+        self.tabs = ttk.Notebook(self.frame)
+        self.tabs.pack(side="bottom", fill="x", pady=(8, 0))
+        top = ttk.Frame(self.frame)
+        top.pack(fill="both", expand=True, pady=(8, 0))
+        # source
+        left = ttk.LabelFrame(top, text=" Source clip — drag the yellow box onto the face, the blue box over the gameplay ",
+                              padding=6)
+        left.pack(side="left", fill="both", expand=True)
+        self.src = tk.Canvas(left, height=260, cursor="crosshair")
+        self.src.pack(fill="both", expand=True)
+        self.src.bind("<Configure>", lambda e: self.redraw())
+        self.src.bind("<ButtonPress-1>", self._press)
+        self.src.bind("<B1-Motion>", self._move)
+        self.src.bind("<ButtonRelease-1>", self._release)
+        self.src.bind("<Motion>", self._hover)
+        self.src.bind("<Double-1>", self._dbl)
+        tl = ttk.Frame(left)
+        tl.pack(fill="x", pady=(6, 0))
+        self.time_var = tk.DoubleVar(value=0)
+        self.scale = ttk.Scale(tl, from_=0, to=1, variable=self.time_var, command=self._scrub)
+        self.scale.pack(side="left", fill="x", expand=True)
+        self.time_lbl = ttk.Label(tl, text="0:00 / 0:00", width=14)
+        self.time_lbl.pack(side="left", padx=6)
+        tr = ttk.Frame(left)
+        tr.pack(fill="x", pady=(4, 0))
+        ttk.Button(tr, text="Start here", command=self._set_start).pack(side="left")
+        ttk.Button(tr, text="End here", command=self._set_end).pack(side="left", padx=4)
+        ttk.Button(tr, text="Use whole clip", command=self._clear_trim).pack(side="left")
+        self.trim_lbl = ttk.Label(tr, style="Muted.TLabel")
+        self.trim_lbl.pack(side="left", padx=8)
+        # preview
+        right = ttk.LabelFrame(top, text=" Reel preview ", padding=6)
+        right.pack(side="left", fill="y", padx=(8, 0))
+        self.prev = tk.Canvas(right, width=PREV_W, height=PREV_H)
+        self.prev.pack()
+        self.prev_note = ttk.Label(right, style="Muted.TLabel", text="Captions appear a moment after you stop moving things.")
+        self.prev_note.pack(pady=(4, 0))
+
+        # bottom tabs
+        self._build_layout_tab()
+        self._build_captions_tab()
+        self._build_hook_tab()
+        self._build_transcript_tab()
+        self._build_post_tab()
+
+    def _build_layout_tab(self):
+        f = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(f, text=" Layout ")
+        self.layout_var = tk.StringVar()
+        self.split_var = tk.StringVar()
+        self.game_var = tk.StringVar()
+        self.follow_var = tk.BooleanVar()
+        self.which_var = tk.StringVar()
+        r = 0
+        ttk.Label(f, text="Layout").grid(row=r, column=0, sticky="w")
+        cb = ttk.Combobox(f, textvariable=self.layout_var, values=list(LAYOUTS.values()), state="readonly", width=40)
+        cb.grid(row=r, column=1, sticky="w", padx=6)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._layout_changed())
+        ttk.Label(f, text="Face size").grid(row=r, column=2, sticky="w", padx=(18, 0))
+        cb = ttk.Combobox(f, textvariable=self.split_var, values=list(SPLITS.values()), state="readonly", width=16)
+        cb.grid(row=r, column=3, sticky="w", padx=6)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._layout_changed())
+        r += 1
+        ttk.Label(f, text="Gameplay").grid(row=r, column=0, sticky="w", pady=(6, 0))
+        cb = ttk.Combobox(f, textvariable=self.game_var, values=list(GAME_MODES.values()), state="readonly", width=40)
+        cb.grid(row=r, column=1, sticky="w", padx=6, pady=(6, 0))
+        cb.bind("<<ComboboxSelected>>", lambda e: self._layout_changed())
+        ttk.Label(f, text="Which face").grid(row=r, column=2, sticky="w", padx=(18, 0), pady=(6, 0))
+        self.which_cb = ttk.Combobox(f, textvariable=self.which_var, state="readonly", width=16)
+        self.which_cb.grid(row=r, column=3, sticky="w", padx=6, pady=(6, 0))
+        self.which_cb.bind("<<ComboboxSelected>>", lambda e: self._which_changed())
+        r += 1
+        ttk.Label(f, text="Bottom pane").grid(row=r, column=0, sticky="w", pady=(6, 0))
+        self.region_var = tk.StringVar()
+        self.region_cb = ttk.Combobox(f, textvariable=self.region_var, state="readonly", width=40)
+        self.region_cb.grid(row=r, column=1, sticky="w", padx=6, pady=(6, 0))
+        self.region_cb.bind("<<ComboboxSelected>>", lambda e: self._region_changed())
+        ttk.Label(f, text="Tip: double-click a window in the source to show it here", style="Muted.TLabel").grid(
+            row=r, column=2, columnspan=2, sticky="w", padx=(18, 0), pady=(6, 0))
+        r += 1
+        self.follow_cb = ttk.Checkbutton(f, text="Follow the face as it moves (for full-screen cameras)",
+                                         variable=self.follow_var, command=self._follow_changed)
+        self.follow_cb.grid(row=r, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
+        r += 1
+        b = ttk.Frame(f)
+        b.grid(row=r, column=1, columnspan=3, sticky="w", padx=6, pady=(8, 0))
+        ttk.Button(b, text="Find the face again", command=self._redetect).pack(side="left")
+        ttk.Button(b, text="Reset boxes to automatic", command=self._reset_boxes).pack(side="left", padx=6)
+        self.face_lbl = ttk.Label(f, style="Muted.TLabel")
+        self.face_lbl.grid(row=r + 1, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
+        self.cover_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text="Hide captions that are already in the clip (keep them out of the crop, blur the rest)",
+                        variable=self.cover_var, command=self._cover_changed).grid(row=r + 2, column=1, columnspan=3,
+                                                                                   sticky="w", padx=6, pady=(6, 0))
+        self.cover_lbl = ttk.Label(f, style="Muted.TLabel")
+        self.cover_lbl.grid(row=r + 3, column=1, columnspan=3, sticky="w", padx=6)
+
+    def _build_captions_tab(self):
+        f = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(f, text=" Captions ")
+        self.caps_on = tk.BooleanVar(value=True)
+        self.style_var = tk.StringVar()
+        self.pos_var = tk.StringVar()
+        ttk.Checkbutton(f, text="Burn captions into the video", variable=self.caps_on,
+                        command=self._caps_changed).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(f, text="Style").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.style_cb = ttk.Combobox(f, textvariable=self.style_var, state="readonly", width=36)
+        self.style_cb.grid(row=1, column=1, sticky="w", padx=6, pady=(6, 0))
+        self.style_cb.bind("<<ComboboxSelected>>", lambda e: self._caps_changed())
+        ttk.Label(f, text="Position").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        cb = ttk.Combobox(f, textvariable=self.pos_var, values=list(CAPTION_POSITIONS.values()), state="readonly",
+                          width=36)
+        cb.grid(row=2, column=1, sticky="w", padx=6, pady=(6, 0))
+        cb.bind("<<ComboboxSelected>>", lambda e: self._caps_changed())
+        bb = ttk.Frame(f)
+        bb.grid(row=3, column=1, sticky="w", padx=6, pady=(8, 0))
+        ttk.Button(bb, text="Make captions again", command=self._retranscribe).pack(side="left")
+        self.eng_lbl = ttk.Label(f, style="Muted.TLabel")
+        self.eng_lbl.grid(row=4, column=1, sticky="w", padx=6, pady=(6, 0))
+        sp = ttk.LabelFrame(f, text=" Speakers (name and colour) ", padding=6)
+        sp.grid(row=0, column=2, rowspan=6, sticky="nw", padx=(24, 0))
+        self.spk_frame = sp
+
+    def _build_hook_tab(self):
+        from ..captions import HOOK_STYLES
+        f = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(f, text=" Hook & timing ")
+        self.hook_text = tk.StringVar()
+        self.hook_look = tk.StringVar()
+        self.hook_secs = tk.StringVar(value="2.5")
+        self.tight_var = tk.BooleanVar()
+        self.cut_var = tk.BooleanVar()
+        self.pause_var = tk.StringVar(value="0.8")
+        self.cold_var = tk.BooleanVar()
+        self.cold_s = tk.StringVar()
+        self.cold_e = tk.StringVar()
+        ttk.Label(f, text="Hook title").grid(row=0, column=0, sticky="w")
+        e = ttk.Entry(f, textvariable=self.hook_text, width=44)
+        e.grid(row=0, column=1, columnspan=3, sticky="w", padx=6)
+        e.bind("<FocusOut>", lambda ev: self._hook_changed())
+        e.bind("<Return>", lambda ev: self._hook_changed())
+        ttk.Label(f, text="Look").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        cb = ttk.Combobox(f, textvariable=self.hook_look, values=list(HOOK_STYLES.values()), state="readonly", width=24)
+        cb.grid(row=1, column=1, sticky="w", padx=6, pady=(4, 0))
+        cb.bind("<<ComboboxSelected>>", lambda ev: self._hook_changed())
+        ttk.Label(f, text="Seconds").grid(row=1, column=2, sticky="e", pady=(4, 0))
+        sp = ttk.Spinbox(f, from_=1, to=6, increment=0.5, textvariable=self.hook_secs, width=5,
+                         command=self._hook_changed)
+        sp.grid(row=1, column=3, sticky="w", padx=6, pady=(4, 0))
+        ttk.Label(f, text="A short title for the first seconds gives people a reason not to swipe.",
+                  style="Muted.TLabel").grid(row=2, column=1, columnspan=3, sticky="w", padx=6)
+        ttk.Checkbutton(f, text="Start on the first word and end right after the last (loops better)",
+                        variable=self.tight_var, command=self._hook_changed).grid(row=0, column=4, columnspan=3,
+                                                                                  sticky="w", padx=(24, 0))
+        r1 = ttk.Frame(f)
+        r1.grid(row=1, column=4, columnspan=3, sticky="w", padx=(24, 0), pady=(4, 0))
+        ttk.Checkbutton(r1, text="Cut pauses longer than", variable=self.cut_var,
+                        command=self._hook_changed).pack(side="left")
+        ttk.Spinbox(r1, from_=0.4, to=3, increment=0.1, textvariable=self.pause_var, width=5,
+                    command=self._hook_changed).pack(side="left", padx=4)
+        ttk.Label(r1, text="seconds").pack(side="left")
+        r2 = ttk.Frame(f)
+        r2.grid(row=2, column=4, columnspan=3, sticky="w", padx=(24, 0), pady=(4, 0))
+        ttk.Checkbutton(r2, text="Cold open: play this bit first", variable=self.cold_var,
+                        command=self._hook_changed).pack(side="left")
+        for v in (self.cold_s, self.cold_e):
+            w = ttk.Entry(r2, textvariable=v, width=7)
+            w.pack(side="left", padx=2)
+            w.bind("<FocusOut>", lambda ev: self._hook_changed())
+        ttk.Button(r2, text="Find the best moment", command=self._find_cold).pack(side="left", padx=4)
+        self.len_lbl = ttk.Label(f, style="Muted.TLabel")
+        self.len_lbl.grid(row=3, column=4, columnspan=3, sticky="w", padx=(24, 0), pady=(6, 0))
+
+    def _hook_changed(self):
+        if self._loading or not self.proj:
+            return
+        from ..captions import HOOK_STYLES
+        ed = self.proj.setdefault("edit", {})
+        ed["hook_text"] = self.hook_text.get().strip()
+        ed["hook_style"] = next((k for k, v in HOOK_STYLES.items() if v == self.hook_look.get()), "box")
+        try:
+            ed["hook_dur"] = max(0.8, float(self.hook_secs.get()))
+        except ValueError:
+            pass
+        ed["tight"] = bool(self.tight_var.get())
+        ed["cut_pauses"] = bool(self.cut_var.get())
+        try:
+            ed["pause"] = max(0.4, float(self.pause_var.get()))
+        except ValueError:
+            pass
+        if self.cold_var.get():
+            try:
+                ed["cold_open"] = [float(self.cold_s.get()), float(self.cold_e.get())]
+            except ValueError:
+                ed["cold_open"] = None
+        else:
+            ed["cold_open"] = None
+        self.app.project_changed(self.pid)
+
+    def _find_cold(self):
+        if not self.proj:
+            return
+        from .. import edit as edit_mod
+        try:
+            hl = edit_mod.find_highlight(self.proj)
+        except Exception as e:
+            messagebox.showerror("Reel Studio", str(e))
+            return
+        if not hl:
+            messagebox.showinfo("Reel Studio", "Couldn't find a stand-out moment (the clip may be too short).")
+            return
+        self.cold_s.set(f"{hl[0]:.2f}")
+        self.cold_e.set(f"{hl[1]:.2f}")
+        self.cold_var.set(True)
+        self._hook_changed()
+
+    def _build_transcript_tab(self):
+        f = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(f, text=" Transcript ")
+        wrap = ttk.Frame(f)
+        wrap.pack(side="left", fill="both", expand=True)
+        self.tt = ttk.Treeview(wrap, columns=("time", "spk", "text"), show="headings", height=6)
+        for c, t, w in (("time", "Time", 70), ("spk", "Speaker", 120), ("text", "What was said", 700)):
+            self.tt.heading(c, text=t)
+            self.tt.column(c, width=w, anchor="w", stretch=(c == "text"))
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tt.yview)
+        self.tt.configure(yscrollcommand=sb.set)
+        self.tt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.tt.bind("<Double-1>", lambda e: self._edit_line())
+        self.tt.bind("<Button-3>", self._line_menu)
+        self.tt.bind("<<TreeviewSelect>>", lambda e: self._jump_line())
+        b = ttk.Frame(f)
+        b.pack(side="left", fill="y", padx=(8, 0))
+        ttk.Button(b, text="Edit line…", command=self._edit_line).pack(fill="x")
+        ttk.Button(b, text="Change speaker…", command=self._change_speaker).pack(fill="x", pady=4)
+        ttk.Button(b, text="Delete line", command=self._delete_line).pack(fill="x")
+        ttk.Label(b, text="Click a line to jump\nthere in the preview.", style="Muted.TLabel").pack(pady=(10, 0))
+
+    def _build_post_tab(self):
+        f = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(f, text=" Post text ")
+        self.ptitle = tk.StringVar()
+        self.ptags = tk.StringVar()
+        ttk.Label(f, text="Title").grid(row=0, column=0, sticky="w")
+        e = ttk.Entry(f, textvariable=self.ptitle, width=70)
+        e.grid(row=0, column=1, sticky="w", padx=6)
+        e.bind("<FocusOut>", lambda ev: self._save_post_text())
+        ttk.Label(f, text="Caption").grid(row=1, column=0, sticky="nw", pady=(6, 0))
+        self.pcap = tk.Text(f, width=70, height=3, wrap="word", font=("Segoe UI", 9))
+        self.pcap.grid(row=1, column=1, sticky="w", padx=6, pady=(6, 0))
+        self.pcap.bind("<FocusOut>", lambda ev: self._save_post_text())
+        ttk.Label(f, text="Hashtags").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        e = ttk.Entry(f, textvariable=self.ptags, width=70)
+        e.grid(row=2, column=1, sticky="w", padx=6, pady=(6, 0))
+        e.bind("<FocusOut>", lambda ev: self._save_post_text())
+        ttk.Label(f, text="Leave the caption or hashtags empty to use the defaults from the Accounts tab. "
+                          "YouTube uses the title; TikTok/Instagram/Facebook use the caption (or the title if empty).",
+                  style="Muted.TLabel", wraplength=700).grid(row=3, column=1, sticky="w", padx=6, pady=(6, 0))
+
+    # ------------------------------------------------------------------ loading
+    def load(self, pid):
+        self.pid = pid
+        self.proj = self.app.projects.get(pid) if pid else None
+        self.frame_img = None
+        self.frame_t = None
+        if not self.proj:
+            self.title_var.set("No clip selected — double-click a clip on the Clips tab")
+            self.src.delete("all")
+            self.prev.delete("all")
+            return
+        p = self.proj
+        self.title_var.set(p["name"])
+        dur = p["info"]["duration"]
+        self.scale.configure(to=max(0.1, dur))
+        trim = p.get("trim") or [0, None]
+        self.t = min(dur, float(trim[0] or 0) + min(1.0, dur / 3))
+        self.time_var.set(self.t)
+        self.refresh_controls()
+        self._grab(self.t)
+
+    def on_project_changed(self):
+        if self.proj and not self.drag:
+            self.refresh_controls()
+            self.redraw()
+            self._schedule_still()
+
+    def on_job(self, job):
+        if job.status == "running":
+            self.job_var.set(f"{job.title}: {job.message} {int(job.progress * 100)}%")
+        else:
+            self.job_var.set("")
+
+    def refresh_controls(self):
+        p = self.proj
+        if not p:
+            return
+        self._loading = True
+        lay = p["layout"]
+        self.layout_var.set(LAYOUTS.get(lay["type"], ""))
+        r = min(SPLITS, key=lambda k: abs(k - float(lay.get("ratio", 0.4))))
+        self.split_var.set(SPLITS[r])
+        self.game_var.set(GAME_MODES.get(lay.get("game_mode", "crop")))
+        a = p.get("analysis") or {}
+        faces = a.get("faces") or []
+        self.which_cb.configure(values=[f"Face {i + 1}" + (" (main)" if i == 0 else "") for i in range(len(faces))]
+                                or ["—"])
+        self.which_var.set(f"Face {lay.get('face_index', 0) + 1}" + (" (main)" if lay.get("face_index", 0) == 0 else "")
+                           if faces else "—")
+        regs = a.get("regions") or []
+        auto = "Automatic (everything next to the cam)"
+        self.region_cb.configure(values=[auto] + [r["label"] for r in regs])
+        gi = lay.get("game_region")
+        self.region_var.set(regs[gi]["label"] if isinstance(gi, int) and gi < len(regs) else auto)
+        self.region_cb.configure(state="readonly" if regs else "disabled")
+        self.follow_var.set(bool(lay.get("face_follow")))
+        self.follow_cb.configure(state="normal" if lay.get("face_track") else "disabled")
+        st = p["status"].get("face")
+        msg = {"found": "Face found" + (" inside a webcam overlay." if a.get("cam_rect") else "."),
+               "missing": ("No face in this clip. If it was cut down to vertical from a stream recording, the "
+                           "facecam was probably cropped off: add the original landscape clip instead."
+                           if p["info"]["width"] < p["info"]["height"] else
+                           "No face found. Drag the yellow box onto the facecam."),
+               "running": "Looking for the face…", "failed": "Face search failed — drag the box by hand."}.get(st, "")
+        if lay.get("face_manual"):
+            msg = "Face box set by hand."
+        self.face_lbl.configure(text=msg)
+        # captions
+        names = [s["name"] for s in self.app.styles]
+        self.style_cb.configure(values=names)
+        self.style_var.set(get_style(self.app.styles, p.get("style_id") or "bold_pop")["name"])
+        self.pos_var.set(CAPTION_POSITIONS.get(p.get("caption_pos", "split")))
+        self.caps_on.set(bool(p.get("captions_on", True)))
+        tr = p.get("transcript") or {}
+        if tr.get("words"):
+            from ..engines.registry import info
+            self.eng_lbl.configure(text=f"Made with {info(tr.get('engine')).get('name', tr.get('engine', '?'))}"
+                                        + (f" · language: {tr.get('language')}" if tr.get("language") else ""))
+        else:
+            self.eng_lbl.configure(text="No captions yet.")
+        self._build_speakers()
+        self._fill_transcript()
+        # trim
+        trim = p.get("trim") or [0, None]
+        t1 = trim[1] if trim[1] else p["info"]["duration"]
+        self.trim_lbl.configure(text=f"Using {fmt_time(trim[0] or 0)} – {fmt_time(t1)}")
+        # hook & timing
+        from .. import edit as edit_mod
+        from ..captions import HOOK_STYLES
+        ed = edit_mod.settings_of(p)
+        self.hook_text.set(ed.get("hook_text", ""))
+        self.hook_look.set(HOOK_STYLES.get(ed.get("hook_style", "box")))
+        self.hook_secs.set(str(ed.get("hook_dur", 2.5)))
+        self.tight_var.set(bool(ed.get("tight")))
+        self.cut_var.set(bool(ed.get("cut_pauses")))
+        self.pause_var.set(str(ed.get("pause", 0.8)))
+        co = ed.get("cold_open")
+        self.cold_var.set(bool(co))
+        if co:
+            self.cold_s.set(f"{co[0]:.2f}")
+            self.cold_e.set(f"{co[1]:.2f}")
+        try:
+            segs = edit_mod.segments(p)
+            new_len = edit_mod.duration(segs)
+            t1_ = (p.get("trim") or [0, None])[1] or p["info"]["duration"]
+            old_len = t1_ - float((p.get("trim") or [0])[0] or 0)
+            self.len_lbl.configure(text=f"Reel length: {fmt_time(new_len, ms=True)} (clip {fmt_time(old_len, ms=True)})"
+                                   + (f", {len(segs)} pieces" if len(segs) > 1 else ""))
+        except Exception:
+            pass
+        self.cover_var.set(bool(p.get("cover_old_captions", True)))
+        cov = projmod.lay_avoid(p) if p.get("cover_old_captions", True) else (p.get("analysis") or {}).get("burned_captions")
+        self.cover_lbl.configure(text="Captions found in the clip (red box)." if cov else
+                                 "No captions found in the clip.")
+        # post text
+        self.ptitle.set(p.get("title") or "")
+        self.pcap.delete("1.0", "end")
+        self.pcap.insert("1.0", p.get("caption_text") or "")
+        self.ptags.set(p.get("hashtags") or "")
+        self._loading = False
+
+    def _build_speakers(self):
+        for w in self.spk_frame.winfo_children():
+            w.destroy()
+        tr = (self.proj or {}).get("transcript") or {}
+        spk = tr.get("speakers") or {}
+        if not spk:
+            ttk.Label(self.spk_frame, text="Speakers appear after captions are made.", style="Muted.TLabel").pack()
+            return
+        for i, (sid, info) in enumerate(spk.items()):
+            row = ttk.Frame(self.spk_frame)
+            row.pack(fill="x", pady=2)
+            btn = tk.Button(row, width=3, bg=info.get("color", "#FFFFFF"), activebackground=info.get("color"),
+                            relief="flat", command=lambda s=sid: self._pick_color(s))
+            btn.pack(side="left")
+            var = tk.StringVar(value=info.get("name", sid))
+            ent = ttk.Entry(row, textvariable=var, width=18)
+            ent.pack(side="left", padx=6)
+            ent.bind("<FocusOut>", lambda e, s=sid, v=var: self._rename(s, v.get()))
+            ent.bind("<Return>", lambda e, s=sid, v=var: self._rename(s, v.get()))
+            n = sum(1 for w in tr.get("words", []) if w.get("spk") == sid)
+            ttk.Label(row, text=f"{n} words", style="Muted.TLabel").pack(side="left")
+
+    def _fill_transcript(self):
+        self.tt.delete(*self.tt.get_children())
+        p = self.proj
+        tr = (p or {}).get("transcript") or {}
+        words = tr.get("words") or []
+        spk = tr.get("speakers") or {}
+        self._lines = projmod.transcript_lines(p) if words else []
+        for i, idxs in enumerate(self._lines):
+            ws = [words[k] for k in idxs]
+            name = (spk.get(ws[0].get("spk")) or {}).get("name", ws[0].get("spk"))
+            self.tt.insert("", "end", iid=str(i), values=(fmt_time(ws[0]["s"], ms=True), name,
+                                                         " ".join(w["w"] for w in ws)))
+
+    # ------------------------------------------------------------------ frames
+    def _scrub(self, _=None):
+        if not self.proj:
+            return
+        self.t = float(self.time_var.get())
+        self.time_lbl.configure(text=f"{fmt_time(self.t, ms=True)} / {fmt_time(self.proj['info']['duration'])}")
+        self._grab_token += 1
+        tok = self._grab_token
+        self.app.root.after(160, lambda: tok == self._grab_token and self._grab(self.t))
+
+    def _grab(self, t):
+        p = self.proj
+        if not p or not ffmpeg_tools.have_ffmpeg():
+            return
+        self._grab_token += 1
+        tok = self._grab_token
+        src, info = p["source"], p["info"]
+
+        def work():
+            try:
+                arr = ffmpeg_tools.grab_frame(src, t, width=min(1280, info["width"]))
+                img = Image.fromarray(arr)
+            except Exception as e:
+                log.warning("frame grab failed: %s", e)
+                img = None
+            self.app.jobs.call(self._got_frame, tok, t, img)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _got_frame(self, tok, t, img):
+        if tok != self._grab_token or img is None:
+            return
+        self.frame_img = img
+        self.frame_t = t
+        self.time_lbl.configure(text=f"{fmt_time(t, ms=True)} / {fmt_time(self.proj['info']['duration'])}")
+        self.redraw()
+        self._schedule_still()
+
+    # ------------------------------------------------------------------ drawing
+    def _geom(self):
+        """(scale, ox, oy) mapping source px -> canvas px."""
+        p = self.proj
+        cw, ch = max(10, self.src.winfo_width()), max(10, self.src.winfo_height())
+        sw, sh = p["info"]["width"], p["info"]["height"]
+        s = min(cw / sw, ch / sh)
+        return s, (cw - sw * s) / 2, (ch - sh * s) / 2
+
+    def redraw(self):
+        theme.style_text(self.src)
+        theme.style_text(self.prev)
+        self.src.delete("all")
+        if not self.proj or self.frame_img is None:
+            return
+        s, ox, oy = self._geom()
+        sw, sh = self.proj["info"]["width"], self.proj["info"]["height"]
+        disp = self.frame_img.resize((max(1, int(sw * s)), max(1, int(sh * s))), Image.BILINEAR)
+        self._src_tk = ImageTk.PhotoImage(disp)
+        self.src.create_image(ox, oy, image=self._src_tk, anchor="nw")
+        lay = self.proj["layout"]
+        for i, r in enumerate((self.proj.get("analysis") or {}).get("regions") or []):
+            if r["kind"] == "cam":
+                continue
+            x, y, w, h = r["rect"]
+            chosen = lay.get("game_region") == i
+            self.src.create_rectangle(ox + x * s + 3, oy + y * s + 3, ox + (x + w) * s - 3, oy + (y + h) * s - 3,
+                                      outline="#FFFFFF" if not chosen else GAME_C, dash=(4, 4), width=1)
+            self.src.create_text(ox + (x + w) * s - 8, oy + (y + h) * s - 8, anchor="se", text=r["label"],
+                                 fill="#FFFFFF", font=("Tahoma", 8, "bold"))
+        cov = projmod.lay_avoid(self.proj)
+        if cov:
+            self._draw_box(cov, "#FF4040", "OLD CAPTIONS (hidden)", s, ox, oy)
+        if lay.get("game_box") and lay["type"] != "cam_only":
+            self._draw_box(lay["game_box"], GAME_C, "GAMEPLAY", s, ox, oy)
+        if lay["type"] != "gameplay_only" and lay.get("face_box"):
+            label = "FACE" + (" (follows movement)" if lay.get("face_follow") and lay.get("face_track") else "")
+            box = self._face_box_now()
+            self._draw_box(box, FACE_C, label, s, ox, oy)
+        self._compose_preview()
+
+    def _face_box_now(self):
+        lay = self.proj["layout"]
+        if lay.get("face_follow") and lay.get("face_track") and not lay.get("face_manual"):
+            w, h, path = lay["face_track"]
+            best = min(path, key=lambda q: abs(q[0] - self.t))
+            return [best[1], best[2], w, h]
+        return lay["face_box"]
+
+    def _draw_box(self, box, color, label, s, ox, oy):
+        x, y, w, h = box
+        x0, y0, x1, y1 = ox + x * s, oy + y * s, ox + (x + w) * s, oy + (y + h) * s
+        self.src.create_rectangle(x0, y0, x1, y1, outline="#000000", width=4)
+        self.src.create_rectangle(x0, y0, x1, y1, outline=color, width=2)
+        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            self.src.create_rectangle(cx - 5, cy - 5, cx + 5, cy + 5, fill=color, outline="#000000")
+        self.src.create_text(x0 + 6, y0 + 6, text=label, anchor="nw", fill=color,
+                             font=("Segoe UI", 9, "bold"))
+
+    def _compose_preview(self):
+        """Fast approximate preview (no captions) while dragging."""
+        p = self.proj
+        if not p or self.frame_img is None:
+            return
+        lay = p["layout"]
+        k = PREV_W / OUT_W
+        img = Image.new("RGB", (PREV_W, PREV_H), (0, 0, 0))
+        fs = self.frame_img.width / p["info"]["width"]
+        pn = panels(lay["type"], float(lay.get("ratio", 0.4)))
+
+        def crop(box):
+            x, y, w, h = box
+            return self.frame_img.crop((int(x * fs), int(y * fs), int((x + w) * fs), int((y + h) * fs)))
+
+        gx = gy = gw = gh = 0
+        if pn["game"]:
+            gx, gy, gw, gh = (int(round(v * k)) for v in pn["game"])
+            gb = lay.get("game_box") or [0, 0, p["info"]["width"], p["info"]["height"]]
+            g = crop(gb)
+        if not pn["game"]:
+            pass
+        elif lay.get("game_mode") == "fit_blur":
+            bg = g.copy()
+            r = max(gw / bg.width, gh / bg.height)
+            bg = bg.resize((max(1, int(bg.width * r)), max(1, int(bg.height * r))))
+            bg = bg.crop(((bg.width - gw) // 2, (bg.height - gh) // 2, (bg.width - gw) // 2 + gw,
+                          (bg.height - gh) // 2 + gh)).filter(ImageFilter.GaussianBlur(6))
+            img.paste(bg, (gx, gy))
+            r = min(gw / g.width, gh / g.height)
+            fg = g.resize((max(1, int(g.width * r)), max(1, int(g.height * r))))
+            img.paste(fg, (gx + (gw - fg.width) // 2, gy + (gh - fg.height) // 2))
+        else:
+            img.paste(g.resize((max(1, gw), max(1, gh))), (gx, gy))
+        if pn["face"] and lay.get("face_box"):
+            fx, fy, fw, fh = (int(round(v * k)) for v in pn["face"])
+            f = crop(self._face_box_now()).resize((max(1, fw), max(1, fh)))
+            if lay["type"] == "face_bubble":
+                m = Image.new("L", (fw, fh), 0)
+                ImageDraw.Draw(m).rounded_rectangle([0, 0, fw - 1, fh - 1], radius=int(BUBBLE_RADIUS * k), fill=255)
+                img.paste(f, (fx, fy), m)
+                ImageDraw.Draw(img).rounded_rectangle([fx, fy, fx + fw - 1, fy + fh - 1],
+                                                      radius=int(BUBBLE_RADIUS * k), outline="white", width=2)
+            else:
+                img.paste(f, (fx, fy))
+        self._show_preview(img)
+
+    def _show_preview(self, img):
+        self._prev_tk = ImageTk.PhotoImage(img)
+        self.prev.delete("all")
+        self.prev.create_image(0, 0, image=self._prev_tk, anchor="nw")
+
+    def _schedule_still(self):
+        """Accurate preview with captions, rendered by FFmpeg after a short pause."""
+        if self._still_after:
+            self.app.root.after_cancel(self._still_after)
+        self._still_after = self.app.root.after(700, self._render_still)
+
+    def _render_still(self):
+        self._still_after = None
+        p = self.proj
+        if not p or self.frame_img is None or self.drag:
+            return
+        self._still_token += 1
+        tok = self._still_token
+        snapshot = __import__("copy").deepcopy(p)
+        t = self.t
+        out = paths.WORK_DIR / f"still-{p['id']}-{tok}.png"
+
+        def work():
+            img = None
+            try:
+                render.render_still(snapshot, t, out, self.app.styles)
+                img = Image.open(out).convert("RGB").resize((PREV_W, PREV_H), Image.LANCZOS)
+            except Exception as e:
+                log.warning("still preview failed: %s", e)
+            finally:
+                try:
+                    out.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self.app.jobs.call(lambda: tok == self._still_token and img is not None and self._show_preview(img))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------------ box dragging
+    def _hit(self, ex, ey):
+        if not self.proj or self.frame_img is None:
+            return None
+        s, ox, oy = self._geom()
+        lay = self.proj["layout"]
+        order = []
+        if lay["type"] != "gameplay_only" and lay.get("face_box"):
+            order.append(("face", self._face_box_now()))
+        if lay.get("game_box") and lay["type"] != "cam_only":
+            order.append(("game", lay["game_box"]))
+        cov = projmod.lay_avoid(self.proj)
+        if cov:
+            order.append(("cover", cov))
+        for name, (x, y, w, h) in order:
+            corners = {"nw": (x, y), "ne": (x + w, y), "sw": (x, y + h), "se": (x + w, y + h)}
+            for cn, (cx, cy) in corners.items():
+                if abs(ox + cx * s - ex) <= 8 and abs(oy + cy * s - ey) <= 8:
+                    return name, cn
+        for name, (x, y, w, h) in order:
+            if ox + x * s <= ex <= ox + (x + w) * s and oy + y * s <= ey <= oy + (y + h) * s:
+                return name, "move"
+        return None
+
+    def _hover(self, e):
+        h = self._hit(e.x, e.y)
+        cur = "crosshair"
+        if h:
+            cur = "fleur" if h[1] == "move" else ("size_nw_se" if h[1] in ("nw", "se") else "size_ne_sw")
+        try:
+            self.src.configure(cursor=cur)
+        except tk.TclError:
+            self.src.configure(cursor="crosshair")
+
+    def _press(self, e):
+        h = self._hit(e.x, e.y)
+        if not h:
+            return
+        name, mode = h
+        lay = self.proj["layout"]
+        box = list(self._face_box_now() if name == "face" else
+                   (projmod.lay_avoid(self.proj) if name == "cover" else lay["game_box"]))
+        self.drag = {"name": name, "mode": mode, "start": (e.x, e.y), "box": box}
+
+    def _move(self, e):
+        if not self.drag:
+            return
+        p = self.proj
+        s, ox, oy = self._geom()
+        sw, sh = p["info"]["width"], p["info"]["height"]
+        dx, dy = (e.x - self.drag["start"][0]) / s, (e.y - self.drag["start"][1]) / s
+        x, y, w, h = self.drag["box"]
+        name, mode = self.drag["name"], self.drag["mode"]
+        lay = p["layout"]
+        aspect = None
+        if name == "face":
+            aspect = panel_aspect(lay["type"], float(lay.get("ratio", 0.4)), "face")
+        elif name == "cover":
+            aspect = None
+        elif lay.get("game_mode") != "fit_blur":
+            aspect = panel_aspect(lay["type"], float(lay.get("ratio", 0.4)), "game")
+        if mode == "move":
+            nx = min(max(0, x + dx), sw - w)
+            ny = min(max(0, y + dy), sh - h)
+            new = [nx, ny, w, h]
+        else:
+            ax = x + w if "w" in mode else x          # anchor corner (opposite)
+            ay = y + h if "n" in mode else y
+            mx = (e.x - ox) / s
+            my = (e.y - oy) / s
+            nw = max(32, abs(mx - ax))
+            nh = max(32, abs(my - ay))
+            if aspect:
+                if nw / nh > aspect:
+                    nh = nw / aspect
+                else:
+                    nw = nh * aspect
+            # keep inside the frame
+            maxw = ax if "w" in mode else sw - ax
+            maxh = ay if "n" in mode else sh - ay
+            if nw > maxw:
+                nw = maxw
+                if aspect:
+                    nh = nw / aspect
+            if nh > maxh:
+                nh = maxh
+                if aspect:
+                    nw = nh * aspect
+            nx = ax - nw if "w" in mode else ax
+            ny = ay - nh if "n" in mode else ay
+            new = [nx, ny, nw, nh]
+        new = [int(round(v)) for v in new]
+        if name == "face":
+            lay["face_box"] = new
+            lay["face_manual"] = True
+            lay["face_follow"] = False
+        elif name == "cover":
+            p["cover_rect"] = new
+        else:
+            lay["game_box"] = new
+            lay["game_manual"] = True
+        self.redraw()
+
+    def _release(self, e):
+        if not self.drag:
+            return
+        self.drag = None
+        self.app.project_changed(self.pid)
+
+    # ------------------------------------------------------------------ control handlers
+    def _rev(self, mapping, label):
+        for k, v in mapping.items():
+            if v == label:
+                return k
+        return None
+
+    def _layout_changed(self):
+        if self._loading or not self.proj:
+            return
+        lay = self.proj["layout"]
+        new_type = self._rev(LAYOUTS, self.layout_var.get()) or lay["type"]
+        was_only = lay["type"] == "gameplay_only"
+        lay["type"] = new_type
+        lay["ratio"] = self._rev(SPLITS, self.split_var.get()) or lay.get("ratio", 0.4)
+        new_mode = self._rev(GAME_MODES, self.game_var.get()) or lay.get("game_mode", "crop")
+        if new_mode != lay.get("game_mode"):
+            lay["region_mode_auto"] = False
+        lay["game_mode"] = new_mode
+        projmod.refresh_boxes(self.proj)
+        self.app.project_changed(self.pid)
+        if was_only and new_type != "gameplay_only" and not self.proj.get("analysis"):
+            self.app.analyse(self.pid)
+
+    def _region_changed(self, idx=None):
+        if self._loading or not self.proj:
+            return
+        lay = self.proj["layout"]
+        regs = (self.proj.get("analysis") or {}).get("regions") or []
+        if idx is None:
+            label = self.region_var.get()
+            idx = next((i for i, r in enumerate(regs) if r["label"] == label), None)
+        lay["game_region"] = idx
+        lay["game_manual"] = False
+        lay["region_mode_auto"] = True
+        if lay["type"] in ("gameplay_only", "cam_only") and idx is not None:
+            lay["type"] = "split_top"
+        projmod.refresh_boxes(self.proj)
+        self.app.project_changed(self.pid)
+
+    def _dbl(self, e):
+        """Double-click a detected window to show it in the bottom pane."""
+        if not self.proj or self.frame_img is None:
+            return
+        regs = (self.proj.get("analysis") or {}).get("regions") or []
+        s, ox, oy = self._geom()
+        sx, sy = (e.x - ox) / s, (e.y - oy) / s
+        hits = [(r["rect"][2] * r["rect"][3], i) for i, r in enumerate(regs)
+                if r["rect"][0] <= sx <= r["rect"][0] + r["rect"][2] and r["rect"][1] <= sy <= r["rect"][1] + r["rect"][3]]
+        if hits:
+            self._region_changed(min(hits)[1])
+        else:
+            self.app.status("No window found there — drag the blue box instead.")
+
+    def _which_changed(self):
+        if self._loading or not self.proj:
+            return
+        try:
+            idx = int(self.which_var.get().split()[1]) - 1
+        except (IndexError, ValueError):
+            return
+        self.proj["layout"]["face_index"] = idx
+        self.proj["layout"]["face_manual"] = False
+        projmod.refresh_boxes(self.proj)
+        self.app.project_changed(self.pid)
+
+    def _follow_changed(self):
+        if self._loading or not self.proj:
+            return
+        lay = self.proj["layout"]
+        lay["face_follow"] = bool(self.follow_var.get()) and bool(lay.get("face_track"))
+        if lay["face_follow"]:
+            lay["face_manual"] = False
+        self.app.project_changed(self.pid)
+
+    def _cover_changed(self):
+        if self._loading or not self.proj:
+            return
+        self.proj["cover_old_captions"] = bool(self.cover_var.get())
+        projmod.refresh_boxes(self.proj)
+        self.app.project_changed(self.pid)
+
+    def _ab(self):
+        if self.pid:
+            self.app.show_tab("ab")
+            self.app.ab_tab.quick_test(self.pid)
+
+    def _redetect(self):
+        if self.proj:
+            self.proj["layout"]["face_manual"] = False
+            self.app.analyse(self.pid)
+
+    def _reset_boxes(self):
+        if not self.proj:
+            return
+        lay = self.proj["layout"]
+        lay["face_manual"] = False
+        lay["game_manual"] = False
+        projmod.refresh_boxes(self.proj)
+        self.app.project_changed(self.pid)
+
+    def _caps_changed(self):
+        if self._loading or not self.proj:
+            return
+        p = self.proj
+        p["captions_on"] = bool(self.caps_on.get())
+        name = self.style_var.get()
+        for s in self.app.styles:
+            if s["name"] == name:
+                p["style_id"] = s["id"]
+        p["caption_pos"] = self._rev(CAPTION_POSITIONS, self.pos_var.get()) or p.get("caption_pos", "split")
+        self.app.project_changed(self.pid)
+
+    def _retranscribe(self):
+        if self.proj:
+            if (self.proj.get("transcript") or {}).get("words") and not messagebox.askyesno(
+                    "Reel Studio", "Make the captions again? Any edits you made to the transcript will be replaced."):
+                return
+            self.app.transcribe(self.pid)
+
+    def _pick_color(self, sid):
+        info = self.proj["transcript"]["speakers"][sid]
+        c = colorchooser.askcolor(color=info.get("color"), title=f"Colour for {info.get('name')}")
+        if c and c[1]:
+            info["color"] = c[1].upper()
+            self.app.project_changed(self.pid)
+
+    def _rename(self, sid, name):
+        if self._loading or not self.proj:
+            return
+        info = self.proj["transcript"]["speakers"][sid]
+        name = name.strip() or info.get("name")
+        if name != info.get("name"):
+            info["name"] = name
+            self.app.project_changed(self.pid)
+
+    def _set_start(self):
+        if self.proj:
+            tr = self.proj.setdefault("trim", [0, None])
+            if tr[1] and self.t >= tr[1] - 0.5:
+                return
+            tr[0] = round(self.t, 2)
+            self.app.project_changed(self.pid)
+
+    def _set_end(self):
+        if self.proj:
+            tr = self.proj.setdefault("trim", [0, None])
+            if self.t <= (tr[0] or 0) + 0.5:
+                return
+            tr[1] = round(self.t, 2)
+            self.app.project_changed(self.pid)
+
+    def _clear_trim(self):
+        if self.proj:
+            self.proj["trim"] = [0.0, None]
+            self.app.project_changed(self.pid)
+
+    def _save_post_text(self):
+        if self._loading or not self.proj:
+            return
+        p = self.proj
+        new = (self.ptitle.get().strip(), self.pcap.get("1.0", "end").strip(), self.ptags.get().strip())
+        if new != (p.get("title", ""), p.get("caption_text", ""), p.get("hashtags") or ""):
+            p["title"], p["caption_text"] = new[0], new[1]
+            p["hashtags"] = new[2] or None
+            self.app.project_changed(self.pid)
+
+    # ------------------------------------------------------------------ transcript editing
+    def _sel_line(self):
+        sel = self.tt.selection()
+        if not sel:
+            return None
+        return int(sel[0])
+
+    def _jump_line(self):
+        i = self._sel_line()
+        if i is None or not self.proj:
+            return
+        w = self.proj["transcript"]["words"][self._lines[i][0]]
+        self.t = float(w["s"]) + 0.15
+        self.time_var.set(self.t)
+        self._grab(self.t)
+
+    def _line_menu(self, e):
+        row = self.tt.identify_row(e.y)
+        if row:
+            self.tt.selection_set(row)
+        m = tk.Menu(self.tt, tearoff=0)
+        m.add_command(label="Edit line…", command=self._edit_line)
+        sm = tk.Menu(m, tearoff=0)
+        for sid, info in ((self.proj or {}).get("transcript") or {}).get("speakers", {}).items():
+            sm.add_command(label=info.get("name", sid), command=lambda s=sid: self._set_speaker(s))
+        sm.add_command(label="New speaker", command=lambda: self._set_speaker(self._new_spk()))
+        m.add_cascade(label="Change speaker", menu=sm)
+        m.add_command(label="Delete line", command=self._delete_line)
+        m.tk_popup(e.x_root, e.y_root)
+
+    def _new_spk(self):
+        spk = self.proj["transcript"]["speakers"]
+        i = 1
+        while f"S{i}" in spk:
+            i += 1
+        return f"S{i}"
+
+    def _edit_line(self):
+        i = self._sel_line()
+        if i is None:
+            return
+        words = self.proj["transcript"]["words"]
+        idxs = self._lines[i]
+        old = " ".join(words[k]["w"] for k in idxs)
+        from .dialogs import ask_text
+        new = ask_text(self.app.root, "Edit line", "Fix the words (timings are kept):", old)
+        if new is not None and new.strip() != old:
+            projmod.edit_line(self.proj, idxs, new.strip())
+            self.app.project_changed(self.pid)
+
+    def _set_speaker(self, sid):
+        i = self._sel_line()
+        if i is None:
+            return
+        words = self.proj["transcript"]["words"]
+        idxs = self._lines[i]
+        projmod.edit_line(self.proj, idxs, " ".join(words[k]["w"] for k in idxs), new_spk=sid)
+        self.app.project_changed(self.pid)
+
+    def _change_speaker(self):
+        i = self._sel_line()
+        if i is None:
+            return
+        m = tk.Menu(self.tt, tearoff=0)
+        for sid, info in self.proj["transcript"]["speakers"].items():
+            m.add_command(label=info.get("name", sid), command=lambda s=sid: self._set_speaker(s))
+        m.add_command(label="New speaker", command=lambda: self._set_speaker(self._new_spk()))
+        m.tk_popup(self.tt.winfo_rootx() + 200, self.tt.winfo_rooty() + 30)
+
+    def _delete_line(self):
+        i = self._sel_line()
+        if i is None:
+            return
+        projmod.edit_line(self.proj, self._lines[i], "")
+        self.app.project_changed(self.pid)
+
+    # ------------------------------------------------------------------ actions
+    def _render(self):
+        if self.pid:
+            self.app.render(self.pid)
+
+    def _test_render(self):
+        if self.pid:
+            self.app.render(self.pid, preview_seconds=5, preview_from=self.t, open_after=True)
+
+    def _post(self):
+        if self.pid:
+            from .dialogs import PostDialog
+            PostDialog(self.app, [self.pid])

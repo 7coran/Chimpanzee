@@ -1,0 +1,994 @@
+"""Main window: holds the clips, settings and background jobs, and wires the tabs."""
+import sys
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from .. import APP_NAME, envs, face, ffmpeg_tools, paths, project as projmod, render, transcribe
+from ..captions import load_styles
+from ..engines.registry import ENGINES, GROUPS, group_of
+from ..settings import Settings
+from ..upload import browser as ub
+from ..upload import platforms as up
+from ..util import log, now_stamp, setup_logging
+from . import theme
+from .jobs import JobManager
+
+VIDEO_TYPES = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv", ".m4v", ".ts")
+
+
+class App:
+    def __init__(self):
+        setup_logging()
+        paths.ensure_dirs()
+        self.settings = Settings()
+        self.styles = load_styles()
+        self.projects = {p["id"]: p for p in projmod.load_all()}
+        self.accounts = ub.load_accounts()
+        self.dnd = False
+        try:
+            from tkinterdnd2 import TkinterDnD
+            self.root = TkinterDnD.Tk()
+            self.dnd = True
+        except Exception:
+            self.root = tk.Tk()
+        self.root.title(f"{APP_NAME}")
+        self.root.minsize(1100, 720)
+        geo = self.settings.get("geometry")
+        self.root.geometry(geo if geo else "1320x860")
+        try:
+            self._icon = tk.PhotoImage(file=str(paths.ASSETS / "icon.png"))
+            self.root.iconphoto(True, self._icon)
+            if sys.platform == "win32":
+                self.root.iconbitmap(default=str(paths.ASSETS / "icon.ico"))
+        except tk.TclError:
+            pass
+        theme.apply(self.root, self.settings.get("theme"))
+        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1,
+                                           "render": max(1, int(self.settings.get("parallel_renders") or 1))},
+                               self._job_changed)
+        self.user_post_done = {}
+        self._resume = []
+        self._shown_errors = set()
+        self._recover_posts()
+        self._build()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(300, self._first_run)
+        self.root.after(5000, self._tick)
+
+    # ------------------------------------------------------------------ layout
+    def _build(self):
+        from .tab_ab import ABTab
+        from .tab_accounts import AccountsTab
+        from .tab_clips import ClipsTab
+        from .tab_edit import EditTab
+        from .tab_engines import EnginesTab
+        from .tab_settings import SettingsTab
+        from .tab_styles import StylesTab
+        from .tab_home import HomeTab
+        from .tab_presets import PresetsTab
+        self.nb = ttk.Notebook(self.root)
+        self.nb.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        self.presets_tab = None
+        self.clips = ClipsTab(self.nb, self)
+        self.edit = EditTab(self.nb, self)
+        self.style_tab = StylesTab(self.nb, self)
+        self.engines = EnginesTab(self.nb, self)
+        self.ab_tab = ABTab(self.nb, self)
+        self.accounts_tab = AccountsTab(self.nb, self)
+        self.settings_tab = SettingsTab(self.nb, self)
+        self.presets_tab = PresetsTab(self.nb, self)
+        from ..moments.ui.app import App as MomentsApp
+        self.moments = MomentsApp(self, self.nb)
+        self.home = HomeTab(self.nb, self)
+        self.tts_frame = ttk.Frame(self.nb, padding=(6, 2, 6, 6))
+        self.tts = None
+        try:
+            from ..tts.chat_tts import App as ChatTTS
+            self.tts = ChatTTS(self.root, self.tts_frame, host=self)
+        except Exception as e:
+            import traceback
+            log.error("Chat TTS didn't start:\n%s", traceback.format_exc())
+            ttk.Label(self.tts_frame, text=f"Chat TTS couldn't start: {e}\n\nDetails are in the log "
+                                           "(Tools → Logs).", justify="left").pack(padx=20, pady=20)
+        # The main tabs. The rest are under View > Show all tabs.
+        self.tabs = {"tts": (self.tts_frame, "Chat TTS"), "home": (self.home.frame, "Home"), "moments": (self.moments.frame, "Find moments"),
+                     "clips": (self.clips.frame, "Clips"),
+                     "edit": (self.edit.frame, "Edit"), "presets": (self.presets_tab.frame, "Presets"),
+                     "accounts": (self.accounts_tab.frame, "Accounts"),
+                     "ab": (self.ab_tab.frame, "A/B tests"), "styles": (self.style_tab.frame, "Caption styles"),
+                     "engines": (self.engines.frame, "Transcription"),
+                     "settings": (self.settings_tab.frame, "Settings")}
+        self.advanced = ("styles", "engines")
+        self._layout_tabs()
+        bar = ttk.Frame(self.root)
+        bar.pack(fill="x", padx=4, pady=(2, 4))
+        self.status_var = tk.StringVar(value="Ready")
+        ttk.Label(bar, textvariable=self.status_var, style="Status.TLabel").pack(side="left", fill="x", expand=True)
+        self.jobs_var = tk.StringVar(value="No jobs")
+        ttk.Label(bar, textvariable=self.jobs_var, style="Status.TLabel", width=18).pack(side="left", padx=(2, 0))
+        self.cancel_btn = ttk.Button(bar, text="Cancel all jobs", command=self.cancel_all)
+        self._build_menu()
+        theme.restyle_tree(self.root)
+
+    def retheme(self):
+        theme.apply(self.root, self.settings.get("theme"))
+        self._build_menu()
+        theme.restyle_tree(self.root)
+        self.edit.redraw()
+        self.style_tab.refresh_preview()
+        try:
+            self.moments._theme()
+        except Exception:
+            pass
+        if self.tts:
+            self.tts.apply_theme()
+        self.home.tree.tag_configure("bad", foreground=theme.current["bad"])
+        self.home.tree.tag_configure("ok", foreground=theme.current["ok"])
+        self.home.refresh()
+
+    def _layout_tabs(self):
+        show_all = bool(self.settings.get("advanced_tabs"))
+        cur = self.nb.select()
+        for t in self.nb.tabs():
+            self.nb.forget(t)
+        for key, (frame, label) in self.tabs.items():
+            if key in self.advanced and not show_all:
+                continue
+            self.nb.add(frame, text=f"  {label}  ")
+        if cur and cur in self.nb.tabs():
+            self.nb.select(cur)
+
+    def show_tab(self, key):
+        frame, label = self.tabs[key]
+        if str(frame) not in self.nb.tabs():
+            keys = list(self.tabs)
+            after = [str(self.tabs[k][0]) for k in keys[keys.index(key) + 1:] if str(self.tabs[k][0]) in self.nb.tabs()]
+            if after:
+                self.nb.insert(after[0], frame, text=f"  {label}  ")
+            else:
+                self.nb.add(frame, text=f"  {label}  ")
+        self.nb.select(frame)
+
+    def is_dark(self):
+        return theme.is_dark(self.settings.get("theme"))
+
+    def compare_engines(self):
+        from .compare_dialog import CompareDialog
+        sel = self.clips.tree.selection() if hasattr(self.clips, "tree") else ()
+        CompareDialog(self, [p for p in sel if p in self.projects])
+
+    def open_in_editor(self, pid):
+        if pid in self.projects:
+            self.edit.load(pid)
+            self.show_tab("edit")
+
+    def accounts_changed(self):
+        self.home.refresh_accounts()
+        if self.presets_tab:
+            self.presets_tab.refresh()
+
+    def set_preset(self, account, letter):
+        account["preset"] = letter
+        ub.save_accounts(self.accounts)
+        self.accounts_tab.refresh()
+        self.accounts_changed()
+        self.ab_tab.acc_panel.refresh()
+
+    def presets_changed(self, select=None):
+        self.presets_tab.refresh(select)
+        self.accounts_tab.refresh()
+        self.home.refresh_accounts()
+
+    # ------------------------------------------------------------------ startup
+    def _first_run(self):
+        for pid in self._resume:          # imports that hadn't finished when the app closed
+            p = self.projects.get(pid)
+            if not p:
+                continue
+            if p["status"].get("captions") == "done":
+                self._autopost(pid)
+            else:
+                self.analyse(pid, then_pipeline=True)
+        self._resume = []
+        self.home.refresh()
+        if not ffmpeg_tools.have_ffmpeg():
+            if messagebox.askyesno(APP_NAME, "Reel Studio needs FFmpeg to read and make videos (about 150 MB, "
+                                             "downloaded once).\n\nDownload it now?"):
+                self.download_ffmpeg()
+        self.clips.refresh()
+        self.status("Ready. Add clips to get started." if not self.projects else f"{len(self.projects)} clips")
+
+    def _build_menu(self):
+        from .. import paths as P
+        from ..util import open_path
+        m = tk.Menu(self.root)
+        f = tk.Menu(m, tearoff=0)
+        f.add_command(label="Add clips...", accelerator="Ctrl+O", command=self.add_clips_dialog)
+        f.add_command(label="Open videos folder", command=lambda: open_path(self.settings.get("output_dir")))
+        f.add_separator()
+        f.add_command(label="Exit", command=self._on_close)
+        m.add_cascade(label="File", menu=f, underline=0)
+        c = tk.Menu(m, tearoff=0)
+        c.add_command(label="Edit", command=self.clips.edit_selected)
+        c.add_command(label="Make captions", command=self.clips.transcribe_selected)
+        c.add_command(label="Render", command=self.clips.render_selected)
+        c.add_command(label="Post...", command=self.clips.post_selected)
+        c.add_separator()
+        c.add_command(label="A/B test this clip...", command=lambda: (self.show_tab("ab"),
+                                                                     self.ab_tab.quick_test(
+                                                                         (self.clips.selected() or [None])[0])))
+        m.add_cascade(label="Clip", menu=c, underline=0)
+        v = tk.Menu(m, tearoff=0)
+        self.theme_var = tk.StringVar(value=self.settings.get("theme"))
+        for key, label in theme.NAMES.items():
+            v.add_radiobutton(label=label, value=key, variable=self.theme_var,
+                              command=lambda: (self.settings.set("theme", self.theme_var.get()), self.retheme()))
+        v.add_separator()
+        self.adv_var = tk.BooleanVar(value=bool(self.settings.get("advanced_tabs")))
+        v.add_checkbutton(label="Show all tabs (Caption styles, Transcription)", variable=self.adv_var,
+                          command=lambda: (self.settings.set("advanced_tabs", bool(self.adv_var.get())),
+                                           self._layout_tabs()))
+        m.add_cascade(label="View", menu=v, underline=0)
+        t = tk.Menu(m, tearoff=0)
+        t.add_command(label="Compare speech engines…", command=self.compare_engines)
+        t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
+        t.add_command(label="Transcription engines", command=lambda: self.show_tab("engines"))
+        t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
+        t.add_separator()
+        t.add_command(label="Chat TTS: voice speed test…", command=lambda: self.tts and self.tts.open_bench())
+        t.add_command(label="Chat TTS: custom voices…", command=lambda: self.tts and self.tts.open_custom_voices())
+        t.add_separator()
+        t.add_command(label="Download / update FFmpeg", command=self.download_ffmpeg)
+        t.add_command(label="Forget which clips were imported…", command=self._forget_imported)
+        t.add_command(label="Settings folder", command=lambda: open_path(P.CONFIG_DIR))
+        t.add_command(label="Engines and models folder", command=lambda: open_path(P.LOCAL_DIR))
+        t.add_command(label="Logs", command=lambda: open_path(P.LOG_DIR))
+        m.add_cascade(label="Tools", menu=t, underline=0)
+        h = tk.Menu(m, tearoff=0)
+        h.add_command(label="How to use", command=self._help)
+        h.add_command(label="About Reel Studio", command=lambda: messagebox.showinfo(
+            "About Reel Studio", f"Reel Studio {__import__('reelstudio').VERSION}\n\nGaming clips in, reels out."))
+        m.add_cascade(label="Help", menu=h, underline=0)
+        self.root.configure(menu=m)
+        self.menu = m
+        self.root.bind_all("<Control-o>", lambda e: self.add_clips_dialog())
+
+    def _help(self):
+        from ..util import open_path
+        guide = paths.APP_ROOT.parent / "How to use.txt"
+        if guide.exists():
+            open_path(guide)
+
+    def _tick(self):
+        try:
+            self.run_due_posts()
+            if self.home.due_auto():
+                self.home.start(True, auto=True)
+            self.home.update_next()
+        finally:
+            self.root.after(60000, self._tick)
+
+    def _forget_imported(self):
+        from .. import importer
+        n = len(importer.load_imported())
+        if not n:
+            messagebox.showinfo(APP_NAME, "Nothing has been imported yet.")
+            return
+        if messagebox.askyesno(APP_NAME, f"Reel Studio remembers {n} clip(s) it has imported so it never imports "
+                                         "them twice.\n\nForget them all? The next import could bring the same "
+                                         "clips in again."):
+            importer.forget_imported(list(importer.load_imported()))
+
+    def download_ffmpeg(self, then=None):
+        def work(job, progress):
+            ffmpeg_tools.download_ffmpeg(progress, job.cancel)
+
+        def done(job):
+            self.status("FFmpeg is ready.")
+            self.settings_tab.refresh()
+            if then:
+                then()
+
+        self.jobs.submit("install", "Downloading FFmpeg", work, on_done=done,
+                         on_error=lambda j, e: self.error("Couldn't download FFmpeg", e))
+
+    def _on_close(self):
+        running = [j for j in self.jobs.active() if j.status == "running"]
+        if running and not messagebox.askyesno(APP_NAME, f"{len(running)} job(s) still running. Quit anyway?"):
+            return
+        self.jobs.cancel_all()
+        try:
+            self.moments.close()
+        except Exception:
+            pass
+        try:
+            if self.tts:
+                self.tts.close()
+        except Exception:
+            pass
+        try:
+            self.settings.set("geometry", self.root.geometry())
+        except Exception:
+            pass
+        self.root.destroy()
+
+    # ------------------------------------------------------------------ helpers
+    def status(self, text):
+        self.status_var.set(text)
+
+    def error(self, title, err):
+        msg = str(err)
+        if isinstance(err, transcribe.EngineMissing):
+            self.offer_install(err.engine)
+            return
+        messagebox.showerror(APP_NAME, f"{title}\n\n{msg}")
+
+    def cancel_all(self):
+        self.jobs.cancel_all()
+
+    def save_project(self, proj):
+        self.projects[proj["id"]] = proj
+        projmod.save(proj)
+
+    def project_changed(self, pid, save=True):
+        p = self.projects.get(pid)
+        if not p:
+            return
+        if save:
+            projmod.save(p)
+        self.clips.update_row(pid)
+        if self.edit.pid == pid:
+            self.edit.on_project_changed()
+
+    def _job_changed(self, job):
+        if job.pid:
+            self.clips.update_row(job.pid)
+            if self.edit.pid == job.pid:
+                self.edit.on_job(job)
+        act = self.jobs.active()
+        running = [j for j in act if j.status == "running"]
+        self.jobs_var.set(f"{len(act)} job(s) running" if act else "No jobs")
+        if running:
+            j = running[0]
+            more = f"  (+{len(act) - 1} more)" if len(act) > 1 else ""
+            self.status(f"{j.title}: {j.message} {int(j.progress * 100)}%{more}")
+            if not self.cancel_btn.winfo_ismapped():
+                self.cancel_btn.pack(side="right")
+        else:
+            if self.cancel_btn.winfo_ismapped():
+                self.cancel_btn.pack_forget()
+            if job.status == "done":
+                self.status(f"{job.title}: done")
+            elif job.status == "failed":
+                self.status(f"{job.title}: failed — {job.message}")
+        if job.lane == "install":
+            self.engines.refresh()
+        if job.lane == "import" and job.status == "running":
+            self.home.import_progress(job)
+        if job.pid and job.pid in self.projects and self.projects[job.pid].get("origin"):
+            self.home.refresh()
+        if "[" in job.title and job.status in ("done", "failed"):
+            self.ab_tab.refresh()
+
+    # ------------------------------------------------------------------ clips
+    def add_clips_dialog(self):
+        files = filedialog.askopenfilenames(
+            title="Add clips", initialdir=self.settings.get("last_dir") or str(Path.home() / "Videos"),
+            filetypes=[("Videos", " ".join("*" + e for e in VIDEO_TYPES)), ("All files", "*.*")])
+        if files:
+            self.settings.set("last_dir", str(Path(files[0]).parent))
+            self.add_clips(files)
+
+    def add_clips(self, files):
+        if not ffmpeg_tools.have_ffmpeg():
+            self.download_ffmpeg(then=lambda: self.add_clips(files))
+            return
+        added = []
+        for f in files:
+            f = str(f).strip("{}")
+            if Path(f).is_dir():
+                for g in sorted(Path(f).iterdir()):
+                    if g.suffix.lower() in VIDEO_TYPES:
+                        files_ = str(g)
+                        p = self._new(files_)
+                        if p:
+                            added.append(p)
+                continue
+            p = self._new(f)
+            if p:
+                added.append(p)
+        self.clips.refresh()
+        for p in added:
+            self.analyse(p["id"], then_pipeline=self.settings.get("auto_pipeline"))
+        if added:
+            self.clips.select(added[-1]["id"])
+            self.status(f"Added {len(added)} clip(s)")
+
+    def _new(self, path):
+        try:
+            p = projmod.new_project(path, self.settings)
+            self.save_project(p)
+            return p
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Couldn't add {Path(path).name}:\n\n{e}")
+            return None
+
+    def remove_clips(self, pids):
+        for pid in pids:
+            self.jobs.cancel_all(pid)
+            self.projects.pop(pid, None)
+            projmod.delete(pid)
+            if self.edit.pid == pid:
+                self.edit.load(None)
+        self.clips.refresh()
+
+    # ------------------------------------------------------------------ pipeline
+    def analyse(self, pid, then_pipeline=False):
+        p = self.projects[pid]
+        if p["layout"]["type"] == "gameplay_only":
+            p["status"]["face"] = "skipped"
+            self.project_changed(pid)
+            if then_pipeline:
+                self.transcribe(pid, then_render=True)
+            return
+        p["status"]["face"] = "running"
+
+        def work(job, progress):
+            return face.analyse(p["source"], p["info"], progress, job.cancel)
+
+        def done(job):
+            p["analysis"] = job.result
+            p["status"]["face"] = "found" if job.result.get("faces") else "missing"
+            projmod.auto_layout(p)
+            projmod.refresh_boxes(p)
+            self.project_changed(pid)
+            if then_pipeline:
+                self.transcribe(pid, then_render=True)
+
+        def fail(job, e):
+            p["status"]["face"] = "failed"
+            p["error"] = str(e)
+            projmod.refresh_boxes(p)
+            self.project_changed(pid)
+
+        self.project_changed(pid)
+        self.jobs.submit("analyse", f"Finding the face in {p['name']}", work, pid, done, fail)
+
+    def transcribe(self, pid, then_render=False):
+        p = self.projects[pid]
+        try:
+            self._check_engines()
+        except transcribe.EngineMissing as e:
+            p["status"]["captions"] = "needs_engine"
+            self.project_changed(pid)
+            self.offer_install(e.engine)
+            return
+        p["status"]["captions"] = "running"
+
+        def work(job, progress):
+            res = transcribe.transcribe(p, self.settings, progress, job.cancel,
+                                        on_line=lambda m: job.update(None, m))
+            if self.settings.get("chat_tts", True):
+                from .. import chatvoice
+                progress(0.99, "Looking for chat messages read out by TTS…")
+                msgs = chatvoice.fetch_for(p, job.cancel)
+                p["chat_found"] = len(msgs)
+                if msgs:
+                    chatvoice.apply(p, msgs)
+            return res
+
+        def done(job):
+            p["status"]["captions"] = "done"
+            p["error"] = ""
+            self._shown_errors.clear()
+            if (self.settings.get("default_edit") or {}).get("auto_cold_open") and \
+                    not (p.get("edit") or {}).get("cold_open"):
+                try:
+                    from .. import edit as edit_mod
+                    hl = edit_mod.find_highlight(p)
+                    if hl:
+                        p.setdefault("edit", {})["cold_open"] = list(hl)
+                except Exception:
+                    pass
+            if p.get("autopost") and not p["autopost"].get("started"):
+                if p.get("title_from_words"):
+                    p["title"] = _title_from_words(p) or p["title"]
+                self.project_changed(pid)
+                self._autopost(pid)
+                return
+            self.project_changed(pid)
+            if then_render:
+                self.render(pid)
+
+        def fail(job, e):
+            p["status"]["captions"] = "failed"
+            p["error"] = str(e)
+            self.project_changed(pid)
+            if isinstance(e, transcribe.EngineMissing):
+                self.offer_install(e.engine)
+            elif str(e) not in self._shown_errors:   # same problem on many clips: say it once
+                self._shown_errors.add(str(e))
+                self.error(f"Couldn't make captions for {p['name']}", e)
+
+        self.project_changed(pid)
+        self.jobs.submit("speech", f"Transcribing {p['name']}", work, pid, done, fail)
+
+    def _check_engines(self):
+        s = self.settings
+        asr = ENGINES.get(s.get("asr_engine"), {})
+        ids = [s.get("asr_engine")]
+        for k in ("separator", "diar_engine", "aligner"):
+            if k == "diar_engine" and (asr.get("speakers") or int(s.get("num_speakers") or 0) == 1):
+                continue   # the speech engine labels speakers itself / only one person talking
+            if s.get(k) not in (None, "none", "auto"):
+                ids.append(s.get(k))
+        for eid in ids:
+            g = group_of(eid)
+            if g and not envs.is_installed(g):
+                raise transcribe.EngineMissing(eid)
+
+    def offer_install(self, eid):
+        info = ENGINES.get(eid, {})
+        g = group_of(eid)
+        if not g:
+            return
+        if any(j.title.endswith(GROUPS[g]["label"]) for j in self.jobs.active(lane="install")):
+            return
+        if messagebox.askyesno(APP_NAME, f"{info.get('name', eid)} isn't installed yet.\n\n"
+                                         f"Install it now? ({GROUPS[g].get('size', '')}, downloaded once.)\n\n"
+                                         "Other engines are under Tools → Transcription engines."):
+            self.install_group(g)
+            self.show_tab("engines")
+
+    def install_group(self, group, then=None):
+        def work(job, progress):
+            envs.install(group, on_line=lambda m: (job.update(None, m[:120]), self.jobs.call(self.engines.log, m)),
+                         cancel=job.cancel)
+
+        def done(job):
+            self.engines.refresh()
+            self.status(f"{GROUPS[group]['label']} installed")
+            for p in self.projects.values():
+                if p["status"].get("captions") == "needs_engine":
+                    p["status"]["captions"] = "none"
+                    self.project_changed(p["id"])
+                    if p.get("autopost") and not p["autopost"].get("started"):
+                        self.transcribe(p["id"], then_render=True)   # carry on where it stopped
+            if then:
+                then()
+
+        self.jobs.submit("install", f"Installing {GROUPS[group]['label']}", work, on_done=done,
+                         on_error=lambda j, e: self.error("Install failed", e))
+
+    def render(self, pid, preview_seconds=None, preview_from=None, open_after=False):
+        p = self.projects[pid]
+        if not preview_seconds:
+            p["status"]["render"] = "queued"
+        out = (render.output_name(p, self.settings) if not preview_seconds
+               else paths.WORK_DIR / f"preview-{pid}.mp4")
+
+        def work(job, progress):
+            if not preview_seconds:
+                p["status"]["render"] = "running"
+            return render.render(p, out, self.settings, self.styles, progress, job.cancel,
+                                 preview_seconds=preview_seconds, preview_from=preview_from)
+
+        def done(job):
+            if not preview_seconds:
+                p["status"]["render"] = "done"
+                p["error"] = ""
+                p["output"] = str(job.result)
+                p["rendered_at"] = now_stamp()
+                self.project_changed(pid)
+            if open_after:
+                from ..util import open_path
+                open_path(job.result)
+
+        def fail(job, e):
+            if not preview_seconds:
+                p["status"]["render"] = "failed"
+                p["error"] = str(e)
+                self.project_changed(pid)
+            self.error("Rendering failed", e)
+
+        self.project_changed(pid)
+        title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
+        self.jobs.submit("render", title, work, pid, done, fail)
+
+    # ------------------------------------------------------------------ posting
+    def post(self, pids, account_ids, review, overrides=None):
+        accounts = [a for a in self.accounts if a["id"] in account_ids]
+        for pid in pids:
+            p = self.projects[pid]
+            if not p.get("output") or not Path(p["output"]).exists():
+                messagebox.showwarning(APP_NAME, f"'{p['name']}' hasn't been rendered yet.")
+                continue
+            for acc in accounts:
+                self._post_one(p, acc, review, (overrides or {}).get(pid))
+
+    def _post_one(self, p, acc, review, override, entry=None):
+        key = (p["id"], acc["id"])
+        import threading
+        ev = threading.Event()
+        self.user_post_done[key] = ev
+        if entry is None:
+            entry = {"account": acc["id"], "platform": acc["platform"], "label": acc["label"], "time": now_stamp(),
+                     "url": ""}
+            p.setdefault("posts", []).append(entry)
+        entry.update(status="queued", preset=acc.get("preset") or "", error="")
+
+        def work(job, progress):
+            from .. import ab, sticky
+            entry["status"] = "posting"
+            video, vp = p.get("output"), p
+            changes = sticky.changes_for(acc, p)
+            if changes:
+                # this account has a preset / sticky settings: post its own version of the clip.
+                # Accounts with the same preset share one render.
+                vp = ab.apply(p, changes)
+                key = sticky.render_key(p, changes)
+                renders = p.setdefault("account_renders", {})
+                cache = next((c for c in [renders.get(acc["id"]) or {}] + list(renders.values())
+                              if c.get("key") == key and Path(c.get("path", "")).exists()), None)
+                if cache:
+                    video = cache["path"]
+                else:
+                    tag = f"Preset {acc['preset']}" if acc.get("preset") else acc["label"]
+                    progress(0, f"Making the {tag} version…")
+                    base = render.output_name(p, self.settings)
+                    out = base.with_name(f"{base.stem} - {tag}.mp4")
+                    video = str(render.render(vp, out, self.settings, self.styles, progress, job.cancel))
+                renders[acc["id"]] = {"key": key, "path": video}
+                entry["sticky"] = sticky.summary(acc, self.styles)
+            elif not video or not Path(video).exists():
+                progress(0, "Making the reel…")
+                video = str(render.render(p, render.output_name(p, self.settings), self.settings, self.styles,
+                                          progress, job.cancel))
+                p["output"] = video
+                p["status"]["render"] = "done"
+            entry["video"] = video
+            meta = up.build_meta(vp, self.settings, acc["platform"])
+            if override:
+                meta.update({k: v for k, v in override.get(acc["platform"], {}).items() if v is not None})
+            meta["trial"] = bool(sticky.of(acc).get("trial")) and acc["platform"] == "instagram"
+            entry["trial"] = meta["trial"]
+            return up.post(acc, video, meta, self.settings, review=review,
+                           status=lambda m: progress(None, m), cancel=job.cancel, user_done=ev)
+
+        def done(job):
+            res = job.result
+            entry["status"] = "posted" if res.ok else "unconfirmed"
+            entry["url"] = res.url
+            entry["posted"] = now_stamp()
+            acc["last_post"] = now_stamp()
+            acc["signed_in"] = True
+            ub.save_accounts(self.accounts)
+            self.accounts_tab.refresh()
+            self.project_changed(p["id"])
+            self.ab_tab.acc_panel.refresh()
+            if not review:
+                ub.BrowserSession(acc).close()
+
+        def fail(job, e):
+            entry["status"] = "failed"
+            entry["error"] = str(e)
+            if isinstance(e, up.NotSignedIn):
+                acc["signed_in"] = False
+                ub.save_accounts(self.accounts)
+                self.accounts_tab.refresh()
+            self.project_changed(p["id"])
+            self.error(f"Posting to {acc['label']} failed", e)
+
+        self.project_changed(p["id"])
+        name = ub.PLATFORMS[acc["platform"]]["name"]
+        self.jobs.submit("post", f"Posting {p['name']} to {name} ({acc['label']})", work, p["id"], done, fail)
+
+    # ------------------------------------------------------------------ import and post
+    def start_import(self, opts):
+        """Home tab's Import and post: list new clips, download each, then run each
+        through face → captions → per-preset render → post."""
+        from .. import importer
+        if not ffmpeg_tools.have_ffmpeg():
+            self.download_ffmpeg(then=lambda: self.start_import(opts))
+            return
+        try:
+            self._check_engines()
+        except transcribe.EngineMissing as e:
+            g = group_of(e.engine)
+            if g and messagebox.askyesno(APP_NAME, f"Captions need {ENGINES.get(e.engine, {}).get('name', e.engine)}, "
+                                                   f"which isn't installed yet ({GROUPS[g].get('size', '')}, "
+                                                   "downloaded once).\n\nInstall it now and then import?"):
+                self.install_group(g, then=lambda: self.start_import(opts))
+            return
+        if opts["accounts"] and not opts.get("review"):
+            out = [a["label"] for a in self.accounts if a["id"] in opts["accounts"] and not a.get("signed_in")]
+            if out and not opts.get("auto") and not messagebox.askyesno(
+                    APP_NAME, "These accounts may need signing in again:\n" + "\n".join(out) +
+                    "\n\nCarry on anyway? (Posts to them fail if they're signed out; try again from the "
+                    "Recent list after signing in.)"):
+                return
+        settings = self.settings
+        result = {"found": 0, "skipped": 0}
+
+        def work(job, progress):
+            progress(0, "Looking for new clips…")
+            src = opts["source"]
+            items, skipped = [], 0
+            if src in ("twitch", "both"):
+                items, skipped = importer.list_twitch(opts["channel"], opts["hours"], opts["min_views"], opts["limit"])
+            if src in ("vods", "both"):
+                ms, sk = importer.list_vod_moments(
+                    opts["channel"], opts["hours"], opts["top"], opts["limit"],
+                    progress=lambda f, m: progress(None, m), cancel=job.cancel)
+                if src == "both":
+                    ms = importer.drop_overlaps(ms, items)
+                items, skipped = items + ms, skipped + sk
+            if src == "scanned":
+                items, skipped = importer.list_vodscout(opts["hours"], opts["which"], opts["top"], opts["limit"])
+            result.update(found=len(items), skipped=skipped)
+            got = 0
+            for i, it in enumerate(items):
+                if job.cancel.cancelled:
+                    break
+                n = len(items)
+                msg = f"Getting clip {i + 1} of {n}: {it['title'][:50]}"
+                progress(i / n, msg)
+                try:
+                    path = importer.fetch(it, settings, lambda f, m: progress((i + (f or 0)) / n, msg), job.cancel)
+                except Exception as e:
+                    if job.cancel.cancelled:
+                        break
+                    importer.log_import(f"failed {it['key']}: {e}")
+                    self.jobs.call(self._import_note, f"Couldn't get '{it['title'][:60]}': {str(e)[:200]}")
+                    continue
+                importer.mark_imported(it["key"], {"title": it["title"], "path": path})
+                got += 1
+                self.jobs.call(self._imported, path, it, opts)
+            result["found"] = got
+            return got
+
+        def done(job):
+            self.home.import_finished(job, result["found"], result["skipped"])
+            self.status(f"Imported {result['found']} new clip(s)")
+
+        def fail(job, e):
+            self.home.import_finished(job, err=e)
+
+        job = self.jobs.submit("import", "Importing from " + {"twitch": "Twitch clips", "vods": "the streams",
+                                                              "both": "Twitch", "scanned": "scanned VODs"}[opts["source"]],
+                               work, None, done, fail)
+        self.home.import_started(job)
+
+    def _import_note(self, text):
+        self.home.detail.configure(text=text)
+
+    def _imported(self, path, it, opts):
+        import time as _t
+        try:
+            p = projmod.new_project(path, self.settings)
+        except Exception as e:
+            self._import_note(f"Couldn't open '{it['title'][:60]}': {e}")
+            return
+        p["title"] = it["title"][:100]
+        p["name"] = it["title"][:80] or p["name"]
+        if it["kind"] == "twitch":
+            label = f"Twitch · {it['channel']}" + (f" · {it['views']} views" if it.get("views") else "")
+            p["twitch"] = {"clip": it.get("id"), "slug": it.get("slug") or it["url"].rstrip("/").rsplit("/", 1)[-1],
+                           "channel": it.get("channel")}
+        elif it["kind"] == "vodmoment":
+            label = f"Stream moment · {it['channel']}" + (f" · {it['why']}" if it.get("why") else "")
+            p["title_from_words"] = True
+            p["twitch"] = {"vod": it["vod_id"], "vod_offset": it["start"], "channel": it["channel"]}
+        else:
+            label = f"Moment · {it['name'][:30]}"
+            p["title_from_words"] = not it.get("title") or it["title"].startswith(it["name"][:40])
+            if it.get("vod_id"):
+                p["twitch"] = {"vod": it["vod_id"], "vod_offset": it.get("start", 0), "channel": it.get("channel")}
+        p["origin"] = {"kind": it["kind"], "key": it["key"], "label": label, "time": _t.time()}
+        if opts.get("accounts"):
+            p["autopost"] = {"accounts": list(opts["accounts"]), "gap": int(opts.get("gap") or 0),
+                             "review": bool(opts.get("review"))}
+        self.save_project(p)
+        self.home.run_pids.append(p["id"])
+        self.clips.refresh()
+        self.home.refresh()
+        self.analyse(p["id"], then_pipeline=True)
+
+    def add_imported(self, path, item, post=False):
+        """Add a clip that came from the Moments tab, optionally posting it with the
+        Home tab's accounts and options."""
+        h = self.home
+        from .tab_home import GAPS
+        opts = {"accounts": h.ticked_ids() if post else [], "gap": dict(GAPS).get(h.gap.get(), 0),
+                "review": bool(h.review.get())}
+        self._imported(path, item, opts)
+
+    def _autopost(self, pid):
+        """Captions are done: queue one post per account. Each account's preset decides
+        how its version looks; same-preset accounts share a render."""
+        import time as _t
+        p = self.projects[pid]
+        ap = p["autopost"]
+        ap["started"] = True
+        now = _t.time()
+        gap = int(ap.get("gap") or 0) * 60
+        accs = [a for a in self.accounts if a["id"] in ap["accounts"]]
+        if not accs:
+            self.render(pid)
+            return
+        for acc in accs:
+            due = now
+            if gap:
+                due = max(now, float(acc.get("next_slot") or 0))
+                acc["next_slot"] = due + gap
+            entry = {"account": acc["id"], "platform": acc["platform"], "label": acc["label"], "time": now_stamp(),
+                     "url": "", "auto": True, "review": bool(ap.get("review")), "due": due,
+                     "preset": acc.get("preset") or "", "status": "scheduled"}
+            p.setdefault("posts", []).append(entry)
+            if due <= now + 5:
+                self._post_one(p, acc, bool(ap.get("review")), None, entry=entry)
+        ub.save_accounts(self.accounts)
+        self.project_changed(pid)
+        self.home.refresh()
+
+    def retry_posts(self, pid):
+        p = self.projects.get(pid)
+        if not p:
+            return
+        for entry in p.get("posts") or []:
+            if entry.get("status") != "failed":
+                continue
+            acc = next((a for a in self.accounts if a["id"] == entry["account"]), None)
+            if acc:
+                self._post_one(p, acc, bool(entry.get("review")), None, entry=entry)
+        self.home.refresh()
+
+    def _recover_posts(self):
+        """Posts that were waiting when the app closed: queued ones go again; ones that
+        were mid-upload are marked so they can be checked (they may have gone up)."""
+        for p in self.projects.values():
+            changed = False
+            for e in p.get("posts") or []:
+                if e.get("status") == "queued":
+                    e["status"], e["due"] = "scheduled", 0
+                    changed = True
+                elif e.get("status") == "posting":
+                    e["status"], e["error"] = "unconfirmed", "Reel Studio closed during the upload"
+                    changed = True
+            ap = p.get("autopost")
+            if ap and not ap.get("started") and p["status"].get("captions") in ("running", "none", "done"):
+                if p["status"].get("captions") == "running":
+                    p["status"]["captions"] = "none"
+                    changed = True
+                self._resume.append(p["id"])
+            if changed:
+                projmod.save(p)
+
+    # ------------------------------------------------------------------ A/B tests
+    def render_variant(self, test, var):
+        from .. import ab
+        p = self.projects.get(test["pid"])
+        if not p:
+            return
+        vp = ab.apply(p, var["changes"])
+        base = render.output_name(p, self.settings)
+        out = base.with_name(f"{base.stem} - {var['label']}.mp4")
+
+        def work(job, progress):
+            return render.render(vp, out, self.settings, self.styles, progress, job.cancel)
+
+        def done(job):
+            var["output"] = str(job.result)
+            var.pop("waiting_render", None)
+            self.ab_tab.save()
+            self.ab_tab.refresh(test["id"])
+            self.run_due_posts()  # quick tests post as soon as their videos exist
+
+        def failed(job, e):
+            var.pop("waiting_render", None)
+            self.error(f"Rendering version {var['label']} failed", e)
+
+        var["waiting_render"] = True
+        self.jobs.submit("render", f"Rendering version {var['label']} of {p['name']} [{test['id']}]", work,
+                         p["id"], done, failed)
+
+    def run_due_posts(self):
+        import time as _t
+        from .. import ab
+        now = _t.time()
+        for p in list(self.projects.values()):
+            for entry in p.get("posts") or []:
+                if entry.get("status") != "scheduled" or entry.get("due", 0) > now:
+                    continue
+                acc = next((a for a in self.accounts if a["id"] == entry["account"]), None)
+                if not acc:
+                    entry["status"] = "failed"
+                    entry["error"] = "The account was removed"
+                    continue
+                self._post_one(p, acc, bool(entry.get("review")), None, entry=entry)
+        for test in self.ab_tab.tests:
+            p = self.projects.get(test["pid"])
+            for var in test["variants"]:
+                for post in var.get("posts") or []:
+                    if post.get("status") != "scheduled" or post.get("due", 0) > now:
+                        continue
+                    if var.get("waiting_render"):
+                        continue  # posts once the video is rendered
+                    acc = next((a for a in self.accounts if a["id"] == post["account"]), None)
+                    if not acc or not p or not var.get("output"):
+                        post["status"] = "failed"
+                        post["error"] = "Account, clip or video missing"
+                        continue
+                    post["status"] = "queued"
+                    self._post_variant(test, var, post, acc, ab.apply(p, var["changes"]))
+        self.ab_tab.save()
+        self.ab_tab.refresh()
+
+    def _post_variant(self, test, var, post, acc, vp):
+        import threading
+        ev = threading.Event()
+        self.user_post_done[(vp["id"], acc["id"] + var["id"])] = ev
+
+        def work(job, progress):
+            post["status"] = "posting"
+            meta = up.build_meta(vp, self.settings, acc["platform"])
+            meta["trial"] = bool(post.get("trial"))
+            return up.post(acc, var["output"], meta, self.settings, review=bool(post.get("review", True)),
+                           status=lambda m: progress(None, m), cancel=job.cancel, user_done=ev)
+
+        def done(job):
+            post["status"] = "posted" if job.result.ok else "unconfirmed"
+            post["url"] = job.result.url
+            post["posted"] = now_stamp()
+            acc["last_post"] = now_stamp()
+            ub.save_accounts(self.accounts)
+            self.ab_tab.save()
+            self.ab_tab.refresh(test["id"])
+            if not post.get("review", True):
+                ub.BrowserSession(acc).close()
+
+        def fail(job, e):
+            post["status"] = "failed"
+            post["error"] = str(e)
+            self.ab_tab.save()
+            self.ab_tab.refresh(test["id"])
+            self.error(f"Posting version {var['label']} to {acc['label']} failed", e)
+
+        name = ub.PLATFORMS[acc["platform"]]["name"]
+        self.jobs.submit("post", f"Posting version {var['label']} to {name} ({acc['label']})", work, vp["id"],
+                         done, fail)
+
+    def confirm_posted(self, pid):
+        for (p, a), ev in list(self.user_post_done.items()):
+            if p == pid:
+                ev.set()
+
+
+def _title_from_words(p):
+    """A post title from the first sentence that was said (VOD Scout moments with no text)."""
+    words = [str(w.get("w") or w.get("word") or "").strip() for w in ((p.get("transcript") or {}).get("words") or [])]
+    words = [w for w in words if w]
+    if not words:
+        return ""
+    out = []
+    for w in words:
+        out.append(w)
+        if len(out) >= 4 and w[-1:] in ".!?":
+            break
+        if len(out) >= 10:
+            break
+    t = " ".join(out).strip(" ,")
+    return t[:1].upper() + t[1:]
+
+
+def main():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ReelStudio.App")
+        except Exception:
+            pass
+    app = App()
+    app.root.mainloop()

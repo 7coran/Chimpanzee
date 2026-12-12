@@ -1,0 +1,203 @@
+"""Clips tab: the queue of clips and what's happened to each."""
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+
+from ..util import fmt_time, open_path, show_in_folder
+
+FACE = {"pending": "—", "running": "Looking…", "found": "Found", "missing": "Not in the clip",
+        "failed": "Failed", "skipped": "Not needed"}
+CAPS = {"none": "Not done", "running": "Transcribing…", "done": "Done", "failed": "Failed",
+        "needs_engine": "Install an engine"}
+VIDEO = {"none": "Not made", "queued": "Queued", "running": "Rendering…", "done": "Ready", "failed": "Failed"}
+
+
+class ClipsTab:
+    def __init__(self, parent, app):
+        self.app = app
+        self.frame = ttk.Frame(parent, padding=8)
+        bar = ttk.Frame(self.frame)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="Add clips…", command=app.add_clips_dialog).pack(side="left")
+        ttk.Button(bar, text="Edit", command=self.edit_selected).pack(side="left", padx=(6, 0))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Button(bar, text="Make captions", command=self.transcribe_selected).pack(side="left")
+        ttk.Button(bar, text="Render", command=self.render_selected).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Post…", command=self.post_selected).pack(side="left", padx=(6, 0))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Button(bar, text="Play video", command=self.play_selected).pack(side="left")
+        ttk.Button(bar, text="Show in folder", command=self.folder_selected).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Remove", command=self.remove_selected).pack(side="right")
+        self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_pipeline")))
+        ttk.Checkbutton(bar, text="Do everything automatically when clips are added", variable=self.auto_var,
+                        command=lambda: app.settings.set("auto_pipeline", self.auto_var.get())
+                        ).pack(side="right", padx=12)
+
+        cols = ("len", "face", "caps", "video", "posted")
+        wrap = ttk.Frame(self.frame)
+        wrap.pack(fill="both", expand=True, pady=(8, 0))
+        self.tree = ttk.Treeview(wrap, columns=cols, show="tree headings", selectmode="extended")
+        self.tree.heading("#0", text="Clip")
+        self.tree.column("#0", width=330)
+        for c, t, w in (("len", "Length", 70), ("face", "Facecam", 170), ("caps", "Captions", 220),
+                        ("video", "Video", 170), ("posted", "Posted", 240)):
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor="w")
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tree.bind("<Double-1>", lambda e: self.edit_selected())
+        self.tree.bind("<Delete>", lambda e: self.remove_selected())
+        self.tree.bind("<Button-3>", self._menu)
+        self.empty = ttk.Label(self.frame, style="Empty.TLabel", justify="center",
+                               text="Drop gaming clips here, or click 'Add clips…'.\n\n"
+                                    "Each clip gets its facecam found, captions made and a 9:16 reel rendered.")
+        if app.dnd:
+            try:
+                from tkinterdnd2 import DND_FILES
+                for w in (self.tree, self.frame):
+                    w.drop_target_register(DND_FILES)
+                    w.dnd_bind("<<Drop>>", self._drop)
+            except Exception:
+                pass
+
+    def _drop(self, event):
+        files = self.app.root.tk.splitlist(event.data)
+        self.app.add_clips(files)
+
+    def _menu(self, event):
+        row = self.tree.identify_row(event.y)
+        if row and row not in self.tree.selection():
+            self.tree.selection_set(row)
+        m = tk.Menu(self.tree, tearoff=0)
+        m.add_command(label="Edit", command=self.edit_selected)
+        m.add_command(label="Find the face again", command=lambda: [self.app.analyse(p) for p in self.selected()])
+        m.add_command(label="Make captions", command=self.transcribe_selected)
+        m.add_command(label="Render", command=self.render_selected)
+        m.add_command(label="Post…", command=self.post_selected)
+        m.add_command(label="A/B test this clip…", command=lambda: (self.app.show_tab("ab"),
+                                                                   self.app.ab_tab.quick_test(
+                                                                       (self.selected() or [None])[0])))
+        m.add_separator()
+        m.add_command(label="Open the original clip", command=lambda: [open_path(self.app.projects[p]["source"])
+                                                                        for p in self.selected()[:1]])
+        m.add_command(label="Cancel jobs for this clip", command=lambda: [self.app.jobs.cancel_all(p)
+                                                                          for p in self.selected()])
+        m.add_command(label="Remove from list", command=self.remove_selected)
+        m.tk_popup(event.x_root, event.y_root)
+
+    def selected(self):
+        return [i for i in self.tree.selection() if i in self.app.projects]
+
+    def select(self, pid):
+        if self.tree.exists(pid):
+            self.tree.selection_set(pid)
+            self.tree.see(pid)
+
+    def refresh(self):
+        have = set(self.tree.get_children())
+        want = list(self.app.projects)
+        for i in have - set(want):
+            self.tree.delete(i)
+        for pid in want:
+            if not self.tree.exists(pid):
+                self.tree.insert("", "end", iid=pid, text=self.app.projects[pid]["name"])
+            self.update_row(pid)
+        if want:
+            self.empty.place_forget()
+        else:
+            self.empty.place(relx=0.5, rely=0.5, anchor="center")
+
+    def update_row(self, pid):
+        p = self.app.projects.get(pid)
+        if not p or not self.tree.exists(pid):
+            if p:
+                self.refresh()
+            return
+        st = p.get("status", {})
+        jobs = {j.lane: j for j in self.app.jobs.active(pid)}
+        face = FACE.get(st.get("face"), "—")
+        if "analyse" in jobs:
+            face = f"Looking… {int(jobs['analyse'].progress * 100)}%"
+        elif p["layout"]["type"] == "gameplay_only":
+            face = "Not needed"
+        elif st.get("face") == "found" and p["layout"].get("face_follow"):
+            face = "Found (following)"
+        caps = CAPS.get(st.get("captions"), "—")
+        if "speech" in jobs:
+            j = jobs["speech"]
+            caps = f"{j.message[:40]} {int(j.progress * 100)}%" if j.status == "running" else "Waiting…"
+        elif st.get("captions") == "done":
+            tr = p.get("transcript") or {}
+            caps = f"{len(tr.get('words', []))} words, {len(tr.get('speakers', {}))} speaker(s)"
+        elif st.get("captions") == "failed":
+            caps = "Failed: " + (p.get("error") or "").splitlines()[0][:60] if p.get("error") else "Failed"
+        video = VIDEO.get(st.get("render"), "—")
+        if "render" in jobs:
+            j = jobs["render"]
+            video = f"Rendering {int(j.progress * 100)}%" if j.status == "running" else "Queued"
+        posts = p.get("posts") or []
+        if "post" in jobs:
+            posted = jobs["post"].message[:50]
+        elif posts:
+            done = [x["label"] for x in posts if x["status"] in ("posted", "unconfirmed")]
+            failed = [x for x in posts if x["status"] == "failed"]
+            posted = ", ".join(dict.fromkeys(done)) if done else ""
+            if failed and not done:
+                posted = "Failed"
+        else:
+            posted = "—"
+        self.tree.item(pid, text=p["name"], values=(fmt_time(p["info"]["duration"]), face, caps, video, posted or "—"))
+
+    # ------------------------------------------------------------------ actions
+    def _need(self):
+        sel = self.selected()
+        if not sel:
+            messagebox.showinfo("Reel Studio", "Select one or more clips first.")
+        return sel
+
+    def edit_selected(self):
+        sel = self._need()
+        if sel:
+            self.app.edit.load(sel[0])
+            self.app.show_tab("edit")
+
+    def transcribe_selected(self):
+        for pid in self._need():
+            self.app.transcribe(pid)
+
+    def render_selected(self):
+        for pid in self._need():
+            self.app.render(pid)
+
+    def post_selected(self):
+        sel = self._need()
+        if not sel:
+            return
+        from .dialogs import PostDialog
+        PostDialog(self.app, sel)
+
+    def play_selected(self):
+        for pid in self._need()[:1]:
+            out = self.app.projects[pid].get("output")
+            if out and Path(out).exists():
+                open_path(out)
+            else:
+                messagebox.showinfo("Reel Studio", "That clip hasn't been rendered yet.")
+
+    def folder_selected(self):
+        sel = self.selected()
+        p = self.app.projects.get(sel[0]) if sel else None
+        if p and p.get("output") and Path(p["output"]).exists():
+            show_in_folder(p["output"])
+        else:
+            d = Path(self.app.settings.get("output_dir"))
+            d.mkdir(parents=True, exist_ok=True)
+            open_path(d)
+
+    def remove_selected(self):
+        sel = self._need()
+        if sel and messagebox.askyesno("Reel Studio", f"Remove {len(sel)} clip(s) from the list?\n\n"
+                                                      "Your original clips and rendered videos aren't deleted."):
+            self.app.remove_clips(sel)

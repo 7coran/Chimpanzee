@@ -1,0 +1,188 @@
+"""Speech pipeline: (voice isolation) -> speech to text -> (speaker detection)
+-> (word re-timing) -> transcript on the project."""
+import json
+import shutil
+import subprocess
+import uuid
+
+from . import envs, ffmpeg_tools, paths, project as projmod
+from .engines import cloud
+from .engines.registry import ENGINES, group_of, info
+from .util import Cancelled, NO_WINDOW, log
+
+
+class EngineMissing(RuntimeError):
+    def __init__(self, eid):
+        self.engine = eid
+        super().__init__(f"{info(eid).get('name', eid)} isn't installed yet. Install it from Tools → Transcription engines.")
+
+
+def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, on_line=None, hf_token=""):
+    group = group_of(eid)
+    if not envs.is_installed(group):
+        raise EngineMissing(eid)
+    job_id = uuid.uuid4().hex[:8]
+    job = {"engine": eid, "task": task, "audio": str(audio), "options": options,
+           "out": str(workdir / f"{eid}-{job_id}.json")}
+    job_path = workdir / f"job-{job_id}.json"
+    job_path.write_text(json.dumps(job), encoding="utf-8")
+    cmd = [str(envs.python_path(group)), "-X", "utf8", "-m", "reelstudio.engines.worker", str(job_path)]
+    env = envs.worker_env({"HF_TOKEN": hf_token})
+    log.info("worker %s: %s", eid, cmd)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                            errors="replace", env=env, cwd=str(workdir), creationflags=NO_WINDOW)
+    tail = []
+    try:
+        for line in proc.stdout:
+            line = line.rstrip()
+            if cancel and cancel.cancelled:
+                proc.kill()
+                raise Cancelled()
+            if line.startswith("@@P "):
+                parts = line.split(" ", 2)
+                try:
+                    frac = float(parts[1])
+                except ValueError:
+                    frac = 0
+                if progress:
+                    progress(frac, parts[2] if len(parts) > 2 else "")
+            elif line.startswith("@@L "):
+                if on_line:
+                    on_line(line[4:])
+            elif line:
+                tail.append(line)
+                del tail[:-60]
+                log.info("[%s] %s", eid, line)
+        proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    try:
+        result = json.loads((workdir / f"{eid}-{job_id}.json").read_text(encoding="utf-8"))
+    except Exception:
+        result = {"error": "The engine stopped without a result.\n" + "\n".join(tail[-10:])}
+    if "error" in result:
+        detail = result["error"]
+        raise RuntimeError(f"{info(eid).get('name', eid)} failed: {detail}")
+    return result
+
+
+def assign_speakers(words, turns):
+    if not turns:
+        return words
+    turns = sorted(turns, key=lambda t: t["s"])
+    prev = turns[0]["spk"]
+    for w in words:
+        s, e = float(w["s"]), float(w["e"])
+        best, best_ov = None, 0.0
+        for t in turns:
+            if t["s"] > e:
+                break
+            ov = min(e, t["e"]) - max(s, t["s"])
+            if ov > best_ov:
+                best, best_ov = t["spk"], ov
+        if best is None:
+            mid = (s + e) / 2
+            near = min(turns, key=lambda t: min(abs(mid - t["s"]), abs(mid - t["e"])))
+            if min(abs(mid - near["s"]), abs(mid - near["e"])) < 1.0:
+                best = near["spk"]
+            else:
+                best = prev
+        w["spk"] = best
+        prev = best
+    # smooth single-word speaker flips inside another speaker's sentence
+    for i in range(1, len(words) - 1):
+        a, b, c = words[i - 1], words[i], words[i + 1]
+        if a["spk"] == c["spk"] != b["spk"] and float(c["s"]) - float(a["e"]) < 0.6:
+            b["spk"] = a["spk"]
+    return words
+
+
+def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
+    """Fill proj['transcript']. Raises EngineMissing if a chosen engine isn't installed."""
+    p = progress or (lambda f, m: None)
+    asr_id = settings.get("asr_engine", "whisper")
+    asr = info(asr_id)
+    if not asr:
+        raise RuntimeError(f"Unknown speech engine '{asr_id}'.")
+    hf = settings.api_key("huggingface")
+    n_spk = int(settings.get("num_speakers") or 0)
+    opts = {"model": (settings.get("asr_model") or {}).get(asr_id) or asr.get("default_model"),
+            "language": settings.get("language", "auto"), "vocabulary": settings.get("vocabulary", ""),
+            "device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": n_spk}
+    sep_id = settings.get("separator", "none")
+    diar_id = settings.get("diar_engine", "sherpa")
+    align_id = settings.get("aligner", "none")
+    # check installs up front so the user isn't told halfway through
+    need_diar = n_spk != 1 and not asr.get("speakers")
+    for eid in [x for x in (sep_id, diar_id if need_diar else "none", align_id) if x not in ("none", "auto")] + \
+            ([asr_id] if asr.get("tier") != "cloud" else []):
+        if ENGINES.get(eid) and ENGINES[eid].get("group") and not envs.is_installed(group_of(eid)):
+            raise EngineMissing(eid)
+
+    work = paths.WORK_DIR / f"tx-{proj['id']}-{uuid.uuid4().hex[:6]}"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        if not proj["info"].get("has_audio"):
+            raise RuntimeError("This clip has no audio track to transcribe.")
+        p(0.02, "Extracting audio…")
+        wav = ffmpeg_tools.extract_audio(proj["source"], work / "audio.wav")
+        asr_audio = wav
+        steps = 1 + (sep_id != "none") + (diar_id != "none" and not asr.get("speakers") and n_spk != 1) + \
+            (align_id != "none")
+        span = 0.95 / steps
+        base = 0.05
+
+        def sub(lo):
+            return lambda f, m: p(lo + span * max(0.0, min(1.0, f)), m)
+
+        if sep_id != "none":
+            hq = ffmpeg_tools.extract_audio(proj["source"], work / "audio44.wav", rate=44100, channels=2)
+            res = run_worker(sep_id, "sep", hq, dict(opts, model_file=info(sep_id).get("model_file")),
+                             work, sub(base), cancel, on_line, hf)
+            asr_audio = ffmpeg_tools.extract_audio(res["vocals"], work / "vocals16.wav")
+            base += span
+        p(base, f"Transcribing with {asr['name']}…")
+        if asr.get("tier") == "cloud":
+            key = settings.api_key(asr.get("key"))
+            res = cloud.run(asr_id, str(asr_audio), opts, key, sub(base), cancel)
+        else:
+            res = run_worker(asr_id, "asr", asr_audio, opts, work, sub(base), cancel, on_line, hf)
+        base += span
+        words = res.get("words") or []
+        if not words:
+            raise RuntimeError("No speech was found in this clip.")
+        for w in words:
+            w.setdefault("type", "word")
+        has_spk = any(w.get("spk") for w in words) and asr.get("speakers")
+        if n_spk == 1:
+            for w in words:
+                w["spk"] = "S1"
+        elif not has_spk and diar_id != "none":
+            res2 = run_worker(diar_id, "diar", asr_audio, opts, work, sub(base), cancel, on_line, hf)
+            words = assign_speakers(words, res2.get("turns") or [])
+            base += span
+        elif not has_spk:
+            for w in words:
+                w["spk"] = "S1"
+        if align_id == "qwen_aligner":
+            res3 = run_worker(align_id, "align", asr_audio, dict(opts, words=words), work, sub(base), cancel,
+                              on_line, hf)
+            words = res3.get("words") or words
+        projmod.set_transcript(proj, words, res.get("language", ""), asr_id)
+        p(1.0, "Captions ready")
+        return proj
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def check_gpu():
+    """Best-effort NVIDIA GPU name for the UI."""
+    try:
+        res = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip().splitlines()[0]
+    except Exception:
+        pass
+    return ""

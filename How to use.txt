@@ -1,0 +1,323 @@
+REEL STUDIO - HOW TO USE
+========================
+
+Reel Studio reads Twitch chat aloud while you stream (Chat TTS, a voice per viewer)
+and turns gaming clips into vertical (9:16) reels: facecam on top, gameplay
+underneath, captions coloured per speaker, then posts them to YouTube Shorts, TikTok,
+Instagram Reels and Facebook Reels.
+
+
+CHAT TTS TAB (the first tab - was the separate Chat TTS app)
+-------------------------------------------------------------
+Type the channel, press Connect. Viewers pick a voice with !voice <number or name>.
+Your old Chat TTS settings, voices and viewers are used as they are (%APPDATA%\Chat TTS).
+  Live         connect, pause, skip, volume, what's being read.
+  Voices       the numbered list viewers choose from. "Add voices" opens the library.
+  Viewers      who picked what; lock, mute, spotlight.
+  Settings     reading rules, who can use it, Test voices, Voice speed test.
+  Experimental clearly marked new features (see below).
+Voice library - the "Can I add it?" column says it plainly:
+  green  "Ready to add"           works straight away
+  blue   "Ready (needs internet)" Microsoft's online voices
+  amber  "NN MB download"         downloads once the first time it's used, then ready
+  grey   "In your list"           already one of your voices
+  red    "engine not installed"   can't be used on this PC
+  The "Show" filter lists just one of those groups, or "New voices (2025-26)".
+New voices (marked with a star, all run on this PC, downloaded once):
+  Supertonic (2026)  10 natural voices, very fast, 85 MB - the best new all-rounder
+  Kitten (2025)      8 small expressive voices, 27 MB
+  Matcha (2024)      1 very clear voice, fastest of all, 131 MB
+  Custom voices      Pocket (2026), 98 MB: copies any voice from a 5-15 s recording.
+                     Library -> "+ Custom voice..." -> from a file/clip or record 10 s
+                     from your mic. Slower than the others. Only copy voices of people
+                     who are happy for you to.
+Voice speed test (Chat TTS -> Settings, or Tools): makes a short, medium and long
+message with one voice of each kind and shows: first load time, how long before a
+message can be heard, speed, CPU while making it, CPU while reading non-stop, memory,
+GPU, and a plain verdict ("light - fine while gaming" / "OK" / "heavy"). Run it with
+your game open to see the real effect. Double-click a row to hear it.
+Experimental tab (each is a tick box; untick to undo):
+  - Wait until you stop talking before reading (listens to the mic level only,
+    never waits more than 8 s).
+  - Speed up when lots of messages are waiting: normal up to 3, then +6% each,
+    never more than 1.4x. Not adjustable on purpose.
+  - Skip a message that was just read (copypasta, emote walls).
+  - Don't repeat a viewer's name when they send messages back to back.
+  - Remember what was read (on by default): lets Reel Studio caption chat voices in
+    local recordings that have no Twitch chat replay.
+
+
+FIRST RUN
+---------
+1. Extract the WHOLE zip somewhere you'll keep it (for example Documents\Reel Studio).
+2. Double-click "Reel Studio.exe".
+   The first time, a black window downloads Python and the libraries the app needs
+   (about 150 MB, once). Then the app opens and offers to download FFmpeg (about
+   150 MB, once).
+3. The first import asks to install the speech engine for captions
+   (Parakeet int8, about 1.5 GB, once). Other engines are under Tools ->
+   Transcription engines.
+
+
+THE QUICK WAY: HOME TAB
+-----------------------
+1. Accounts: press "Add account...", pick the site and sign in normally in the
+   window that opens. Each new account gets the next free preset, so two YouTube
+   accounts start on preset A and preset B. Change it with "Change preset..." or by
+   double-clicking the account's preset.
+2. Type the Twitch channel (or paste its link) and pick how far back. Then where from:
+     Clips people made      the channel's Twitch clips, most viewed first (you can set
+                            the fewest views a clip needs).
+     Best moments from      listens to each stream in that time and reads its chat
+     the streams            replay to find the funniest / most hyped moments, then
+                            downloads just those bits. Nobody has to clip anything.
+                            About 1-3 minutes of listening per hour of stream, once.
+     Both                   clips plus the best moments nobody clipped (moments that
+                            overlap a clip are skipped).
+     VODs I opened in       moments from videos you opened on the Find moments tab.
+     Find moments
+   No Twitch login is needed. Anything imported before is always skipped.
+3. Tick the accounts to post to and press "Import and post". Each new clip is
+   downloaded, the face is found, captions are made, and it's rendered and posted to
+   every ticked account, each with its own preset. Accounts with the same preset share
+   one render, so it's only made once.
+   "Import only" makes the reels without posting (they wait on the Clips tab).
+
+Also on the Home tab:
+  Post                  Straight away, or spaced out (one every 30 min ... 8 hours per
+                        account) so a pile of reels doesn't land on one channel at once.
+                        Spaced posts go out while Reel Studio is open.
+  Let me check each     Off = posts go up by themselves. On = everything is filled in
+  post first            and you click Post in the browser.
+  Check for new clips   Runs Import and post by itself every hour ... once a day while
+                        Reel Studio is open.
+  Recent                Every imported clip and where it's posted (A/B = its preset,
+                        ✓ posted, ? couldn't confirm, ✗ failed, ⏲ scheduled time).
+                        Double-click to open it in the editor; right-click to play it,
+                        open the posts, or try failed posts again.
+If Reel Studio is closed part-way, it carries on with unfinished clips next time.
+Tools -> "Forget which clips were imported" lets old clips be imported again.
+
+
+FIND MOMENTS TAB (was the separate VOD Scout app)
+-------------------------------------------------
+Open a long recording (or drag it in). It's scanned once for: loud reactions compared
+with that stream's normal level, laughing/screaming/explosions/cheering, chat going wild
+(load or download the chat replay on the Chat tab), big changes on screen, and words like
+"clip that". The best moments are listed with why each was picked. Drag a moment's edges
+on the strip to change it, Play clip to preview, tick the good ones, then
+"Add ticked to my clips" (tick "...and post them" to post with the Home tab's accounts).
+VOD Scout's old scans are brought over automatically.
+
+
+CHAT READ OUT BY TTS
+--------------------
+If the stream has a TTS app reading chat aloud, Reel Studio gets the chat replay for
+each Twitch clip / stream moment and finds the messages that were read out. Those words
+are replaced with exactly what the viewer typed (TTS often mispronounces things) and
+shown as a chat card with the viewer's name in their Twitch colour, so it doesn't look
+like the streamer said it. Settings -> Chat TTS turns it off. It needs the stream's VOD
+to still be on Twitch.
+
+
+PRESETS (A to L)
+----------------
+Presets tab: up to 12 presets. Each one sets the caption style, caption position,
+hook title, cold open, start/end trimming, pause cutting, face size, longest reel,
+hashtags and (Instagram) Trial Reels. Three are ready to use:
+  A  Cold open + Bold Pop     best moment first, the title as a hook, tight start/end
+  B  Straight in + One Word   no hook title, no cold open, cuts pauses over 0.7 s
+  C  Karaoke, full clip       uses each clip's own timing
+"Copy" makes a new preset from one you have, so you can change a single thing for a
+fair test. After a week or two, "Enter results..." -> copy each post's numbers from the
+site's stats. Each preset gets a score, and the leader is shown underneath. Compare
+presets on the same site, and wait for a few hundred views each before trusting it.
+
+
+MAKING REELS
+------------
+Clips tab
+  Add clips (or drag video files onto the list). With "Do everything automatically"
+  ticked, each clip gets: facecam found -> captions made -> reel rendered into
+  Videos\Reel Studio. Right-click a clip for more options.
+
+Reel Studio looks at each clip and picks a layout by itself:
+  - webcam box + game/browser/image  -> face on top, the rest underneath
+  - webcam + several windows (e.g. a picture AND a browser) -> each window is found
+    and numbered; the one that changes most (gameplay, a scrolling page) goes in the
+    bottom pane. Pick another in Layout -> "Bottom pane", or just double-click a
+    window in the source picture.
+  - camera filling the whole frame   -> facecam only, framed on your face
+  - clip that's already vertical     -> kept whole, new captions added
+  - no face                          -> gameplay only
+    (A vertical clip cut down from a stream recording often has the facecam cropped
+    off. For the best reel, add the original landscape recording instead.)
+Captions that are already burned into a clip (like the purple-highlight ones) are
+found automatically: the crops avoid them where possible, anything left is blurred,
+and the new captions go over the top. You'll see them as a red box on the Edit tab
+(drag it if it's off; untick "Hide captions that are already in the clip" to keep them).
+
+Edit tab (double-click a clip)
+  Source clip   Yellow box = face, blue box = gameplay. Drag to move, drag a corner
+                to resize. "Start here" / "End here" trim the clip.
+  Preview       The reel as it'll look. Captions appear a moment after you stop
+                moving things.
+  Layout        Face on top / face on the bottom / face bubble / gameplay only,
+                face size (1/3, 2/5, half), crop the gameplay or show the whole frame
+                on a blurred background. "Follow the face" is for full-screen cameras.
+  Captions      Style, position, and each speaker's name and colour.
+  Transcript    Fix words (double-click a line), change who said a line, delete lines.
+  Hook & timing The things that stop people swiping:
+                - Hook title: big text for the first 2-3 seconds.
+                - Start on the first word / end right after the last: no dead air,
+                  and the video loops cleanly.
+                - Cut pauses: jump-cuts out silences longer than you choose.
+                - Cold open: plays the best moment first (Find the best moment
+                  picks the loudest bit), then the clip from the start.
+  Post text     Title, caption and hashtags for posting.
+  "Test render (5 s)" makes a short sample from where the slider is.
+
+
+A/B TESTS OF ONE CLIP
+---------------------
+QUICK WAY: right-click a clip -> "A/B test this clip..." (or A/B tests tab ->
+"+ Quick test..."). Pick the clip and accounts, press Start. Reel Studio picks what to
+test (whatever you've tested least), renders both versions and posts them:
+2+ accounts = each gets a different version at the same time (fairest);
+1 account = Instagram Trial Reels together, or a day apart elsewhere.
+After 48 hours the tab says "N tests are ready for results". The big "Next step"
+button (or double-clicking a test) always does whatever comes next:
+render -> post -> enter results -> pick winner.
+
+The rest of this section is the manual way (A/B tests -> More).
+A/B tests makes 2-3 versions of a clip that differ in ONE thing:
+  - Opening: start on the best moment     - Opening: hook title on screen
+  - Pace: cut the dead air                - Everything for retention (all three)
+  - Caption style                         - Layout                - Custom
+1. New test... -> pick the clip and what to test. The versions render as
+   "<name> - A.mp4", "<name> - B.mp4".
+2. Post versions... -> tick where each version goes.
+   Instagram: tick "post as Trial Reels" - trials go to people who don't follow you,
+   so it's a fair test. YouTube/TikTok/Facebook have no built-in test for shorts:
+   post to different accounts, or to one account a day apart (set the hours; later
+   posts wait in a queue and go out while Reel Studio is open).
+3. After a day or two: Enter results... -> copy the numbers from each post's stats.
+   The most important ones right now are "Stayed %" (YouTube: viewed vs swiped away)
+   and "Avg watched %". The score weights them heaviest, then shares and saves.
+4. Pick winner... -> optionally make the winner's settings the default for new clips.
+"What's winning so far" adds up your finished tests.
+
+Testing across accounts is done with presets (see PRESETS above).
+
+
+CAPTION STYLES
+--------------
+Built in: Bold Pop (Hormozi style), Highlight Box (Submagic style), Beast (MrBeast style),
+One Word, Tall Yellow (gaming clip style), Gaming Comic, Karaoke Fill, Clean (modern
+minimal), Duo Chat (names + colours). Weaker ones (Two-Tone, Neon, Spotlight, Gamer RGB,
+Classic Box) were removed; clips that used them switch to the closest one.
+Captions break at commas and full stops, never end on a dangling little word, and can
+colour key words (shouted, exclaimed, numbers, hype words) and add a soft drop shadow.
+Click Duplicate to make your own copy, then change the font, size, colours, how words
+appear, animation, speaker colours, swear-word hiding and more. "Use for new clips"
+makes it the default.
+
+
+SPEECH ENGINES
+--------------
+Settings -> Captions explains each choice in a sentence:
+  Cohere Transcribe 2   most accurate in testing, tight timing. NVIDIA card.
+                        About 20 s for a 1-minute clip.
+  Qwen3                 almost as accurate, best timing, about twice as slow.
+  MOSS                  accurate, and works out who's talking by itself. Experimental.
+  Parakeet              no graphics card needed, fastest, a few more mistakes.
+  Whisper large-v3      99 languages, but looser word timing.
+"Who's talking": Quick (no account) or pyannote (best with several people; press
+"Hugging Face sign-in..." - three steps with a button each, and a Check button that
+tells you if it worked).
+The full list of engines is under Tools -> Transcription engines.
+Not sure which is best for your voice and games? Tools -> "Compare speech engines..."
+(also in Settings). Tick a few clips with lots of talking and the engines to try
+("Install the ticked ones" downloads any that are missing). Each engine captions the
+same clips, and you get a report: every transcript side by side, words each one
+missed or made up, how well the word timings line up, speed, and a 20-second sample
+video from each. "Use ... from now on" switches to the winner. Compare 3 or more
+engines so there's a majority vote.
+
+Each local engine installs into its own folder the first time you use it.
+
+  Parakeet int8            Runs on the processor, no graphics card needed. A 30-second
+                           clip takes a few seconds. English (v2) or 25 languages (v3).
+  Whisper large-v3 turbo   Safe all-rounder, 99 languages. "Names and game words" helps.
+  Parakeet v2 / v3         Very fast, tight word timings, rarely invents words.
+                           v2 = English, v3 = 25 European languages.
+  Cohere Transcribe 2      NEW (7 Dec 2026). Most accurate open model, 14 languages.
+                           Needs a free Hugging Face token (see below).
+  Qwen3-ASR                Strong on fast or slurred speech, 52 languages.
+  MOSS-Transcribe-Diarize  EXPERIMENTAL. Writes the words and works out who's speaking
+                           in one go. Turn on "Re-time every word" with it.
+  Cloud engines            ElevenLabs Scribe v2 (also tags [laughter]), AssemblyAI,
+                           Deepgram Nova-3, OpenAI, Groq. Paste an API key under Keys.
+
+Extra steps
+  Who's speaking       Quick (no account) or pyannote Community-1 (best; needs the
+                       Hugging Face token and you must accept the model's terms once at
+                       huggingface.co/pyannote/speaker-diarization-community-1).
+  Isolate voices first Pulls voices out of loud game audio/music before transcribing.
+                       Slower, but a big help for chaotic clips.
+  Re-time every word   Qwen3 ForcedAligner re-times each word against the audio.
+
+Hugging Face token: make a free account at huggingface.co, then Settings ->
+Access Tokens -> Create (Read). Paste it under Keys (only pyannote needs it; open its
+page while logged in and accept its terms).
+
+Disk space: Whisper and Parakeet are about 1.5 GB each. The PyTorch engines (Cohere,
+Qwen, MOSS, pyannote, voice isolation) are about 4-5 GB each, but they share
+downloads, so adding a second one costs much less. Models download the first time an
+engine runs.
+
+
+ACCOUNTS AND POSTING
+--------------------
+Accounts tab -> Add account -> pick the platform, give it a name -> Open sign-in.
+A browser window opens: log in the normal way (2-step codes and passkeys work).
+Add as many accounts per platform as you like; each one has its own private browser
+profile and stays signed in.
+
+To post clips you added by hand: select them on the Clips tab -> Post... -> tick accounts.
+  "Let me check each post before it goes live" (recommended): Reel Studio uploads the
+  video and fills everything in, then you click Post / Share / Publish yourself.
+  Untick it for fully automatic posting.
+
+Good to know
+  - Reel Studio posts through each site's normal upload page, like you would by hand.
+    Sites change their pages sometimes. If a step fails, the browser window stays open
+    so you can finish by hand, and a screenshot goes in the logs folder.
+  - Sites can still treat automated posting as suspicious; checking each post yourself
+    is the safest way to use it.
+  - YouTube treats vertical videos under 3 minutes as Shorts automatically.
+
+
+LOOK
+----
+Settings -> Appearance (or the View menu): System (follows Windows' light or dark
+mode, the default), Light, Dark, plus Windows 98 and Windows 98 dark.
+
+
+WHERE THINGS ARE
+----------------
+  Settings, clip list, accounts list   %APPDATA%\Reel Studio
+  Engines, models, FFmpeg, browser     %LOCALAPPDATA%\Reel Studio
+  profiles, logs
+  Finished reels                       Videos\Reel Studio (change it in Settings)
+  Chat TTS settings, voices, viewers   %APPDATA%\Chat TTS
+
+Updating: close Reel Studio, extract the new zip over this folder and choose
+"Replace the files". Your settings, clips, accounts and engines are kept.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+  - Run "Troubleshoot (console).bat": it starts Reel Studio with a window that
+    shows any errors.
+  - Settings -> Logs opens the log folder (reelstudio.log, crash.log, upload screenshots).

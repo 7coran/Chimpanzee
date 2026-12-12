@@ -1,0 +1,17 @@
+THIRD-PARTY NOTICES
+- Fonts: Montserrat, Poppins, Anton, Bangers, Bebas Neue, Lilita One, Titan One are under the
+  SIL Open Font License 1.1 (app\reelstudio\assets\fonts\LICENSE-OFL.txt). Luckiest Guy is under
+  the Apache License 2.0.
+- Face detection model: YuNet (OpenCV Zoo), MIT License.
+- uv (Astral) is under the MIT / Apache-2.0 licenses.
+- Speech engines, FFmpeg and Python libraries are downloaded from their official sources when
+  you install them, under their own licences (shown on their project pages).
+yt-dlp (Unlicense) - downloads Twitch clips. https://github.com/yt-dlp/yt-dlp
+YAMNet sound tagging model by Google (Apache 2.0), converted to ONNX.
+Moonshine speech model (MIT) via sherpa-onnx (Apache 2.0), downloaded on first use.
+Chat TTS voices (downloaded on first use, from their official sources):
+  Supertonic (Supertone Inc., MIT), Kitten TTS (KittenML, Apache 2.0), Matcha-TTS LJSpeech
+  (icefall/k2-fsa, Apache 2.0; LJSpeech public domain) with Vocos (MIT), Pocket TTS (Kyutai,
+  weights CC-BY-4.0), Kokoro (Apache 2.0), Piper voices (per-voice licences, see each voice's
+  page), Microsoft online voices via edge-tts (LGPL/GPL-3.0 library). Run by sherpa-onnx
+  (Apache 2.0), kokoro-onnx (MIT), piper-tts (GPL-3.0).

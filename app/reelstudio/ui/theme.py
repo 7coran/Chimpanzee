@@ -1,0 +1,250 @@
+"""Plain native look (Windows 'vista' theme) with an optional dark mode."""
+import sys
+import tkinter as tk
+from tkinter import ttk
+
+LIGHT = {"bg": "#f0f0f0", "fg": "#000000", "field": "#ffffff", "muted": "#555555", "canvas": "#1e1e1e",
+         "select": "#0078d7", "selectfg": "#ffffff", "border": "#adadad", "accent": "#0067c0",
+         "ok": "#107c10", "warn": "#9d5d00", "bad": "#c42b1c", "trough": "#e6e6e6"}
+DARK = {"bg": "#202020", "fg": "#f2f2f2", "field": "#2b2b2b", "muted": "#a8a8a8", "canvas": "#111111",
+        "select": "#2f6fb0", "selectfg": "#ffffff", "border": "#4a4a4a", "accent": "#5aa9ff",
+        "ok": "#6ccb5f", "warn": "#f0b429", "bad": "#ff6b5e", "trough": "#3a3a3a"}
+
+# Windows 98/2000 "Classic": silver panels, bevelled edges, navy selection
+CLASSIC = {"bg": "#c0c0c0", "fg": "#000000", "field": "#ffffff", "muted": "#404040", "canvas": "#000000",
+           "select": "#000080", "selectfg": "#ffffff", "border": "#808080", "accent": "#000080",
+           "ok": "#006400", "warn": "#804000", "bad": "#a00000", "trough": "#dcdcdc",
+           "light": "#ffffff", "dark": "#808080", "darker": "#404040", "title1": "#000080", "title2": "#1084d0",
+           "titlefg": "#ffffff"}
+CLASSIC_DARK = {"bg": "#3c3c3c", "fg": "#eaeaea", "field": "#1e1e1e", "muted": "#b0b0b0", "canvas": "#000000",
+                "select": "#008080", "selectfg": "#ffffff", "border": "#202020", "accent": "#40c0c0",
+                "ok": "#7fdc7f", "warn": "#ffc040", "bad": "#ff7a7a", "trough": "#2a2a2a",
+                "light": "#6a6a6a", "dark": "#202020", "darker": "#101010", "title1": "#005858",
+                "title2": "#00a0a0", "titlefg": "#ffffff"}
+
+current = dict(LIGHT)
+
+NAMES = {"system": "System (follow Windows)", "light": "Light", "dark": "Dark",
+         "classic": "Windows 98", "classic_dark": "Windows 98 dark"}
+
+
+def windows_dark():
+    """True when Windows is set to dark mode for apps."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def resolve(mode):
+    if mode in (None, "", "system"):
+        return "dark" if windows_dark() else "light"
+    return mode if mode in NAMES else "light"
+
+
+def _font(size=9, bold=False):
+    if sys.platform == "win32":
+        fam = "Tahoma"
+    else:
+        fam = "DejaVu Sans"
+    return (fam, size, "bold") if bold else (fam, size)
+
+
+def _dark_titlebar(root, on):
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        val = ctypes.c_int(1 if on else 0)
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (new/old builds)
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)) == 0:
+                break
+    except Exception:
+        pass
+
+
+def is_dark(mode):
+    return resolve(mode) in ("dark", "classic_dark")
+
+
+def apply(root, mode="system"):
+    mode = resolve(mode)
+    style = ttk.Style(root)
+    if mode in ("classic", "classic_dark"):
+        return _apply_classic(root, style, CLASSIC if mode == "classic" else CLASSIC_DARK, mode == "classic_dark")
+    pal = DARK if mode == "dark" else LIGHT
+    current.clear()
+    current.update(pal)
+    root.option_add("*Font", "TkDefaultFont")
+    style.configure("Status.TLabel", padding=(4, 1))
+    if mode != "dark":
+        if sys.platform == "win32" and "vista" in style.theme_names():
+            style.theme_use("vista")
+        else:
+            style.theme_use("clam")
+            _configure_clam(style, pal)
+    else:
+        style.theme_use("clam")
+        _configure_clam(style, pal)
+    style.configure("Muted.TLabel", foreground=pal["muted"])
+    style.configure("Empty.TLabel", foreground=pal["muted"], background=pal["field"])
+    style.configure("Bold.TLabel", font=("Segoe UI", 9, "bold") if sys.platform == "win32" else ("TkDefaultFont", 10, "bold"))
+    style.configure("Head.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32" else ("TkDefaultFont", 12, "bold"))
+    style.configure("Title.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 12, "bold"), padding=(0, 2))
+    style.configure("Big.TButton", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 11, "bold"), padding=(16, 6))
+    style.configure("Ok.TLabel", foreground=pal["ok"])
+    style.configure("Warn.TLabel", foreground=pal["warn"])
+    style.configure("Bad.TLabel", foreground=pal["bad"])
+    style.configure("Treeview", rowheight=24)
+    style.configure("Accent.TButton", font=("Segoe UI", 9, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 10, "bold"))
+    style.configure("Tool.TButton", padding=(6, 2))
+    root.configure(bg=pal["bg"])
+    root.option_add("*TCombobox*Listbox.background", pal["field"])
+    root.option_add("*TCombobox*Listbox.foreground", pal["fg"])
+    root.option_add("*TCombobox*Listbox.selectBackground", pal["select"])
+    root.option_add("*Menu.background", pal["field"])
+    root.option_add("*Menu.foreground", pal["fg"])
+    _dark_titlebar(root, mode == "dark")
+    return pal
+
+
+def _apply_classic(root, style, p, dark):
+    current.clear()
+    current.update(p)
+    style.theme_use("alt")
+    f, fb, fh = _font(9), _font(9, True), _font(10, True)
+    root.option_add("*Font", f)
+    style.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"], font=f,
+                    bordercolor=p["dark"], lightcolor=p["light"], darkcolor=p["dark"], troughcolor=p["trough"],
+                    selectbackground=p["select"], selectforeground=p["selectfg"], insertcolor=p["fg"],
+                    focuscolor=p["fg"])
+    style.configure("TButton", padding=(10, 3), relief="raised", borderwidth=2, background=p["bg"],
+                    focusthickness=1, anchor="center")
+    style.map("TButton", relief=[("pressed", "sunken")], background=[("active", p["bg"]), ("disabled", p["bg"])],
+              foreground=[("disabled", p["dark"] if not dark else "#7a7a7a")])
+    style.configure("TEntry", fieldbackground=p["field"], foreground=p["fg"], relief="sunken", borderwidth=2,
+                    padding=2)
+    style.map("TEntry", fieldbackground=[("readonly", p["bg"]), ("disabled", p["bg"])])
+    style.configure("TCombobox", fieldbackground=p["field"], foreground=p["fg"], background=p["bg"],
+                    arrowcolor=p["fg"], relief="sunken", borderwidth=2, padding=1)
+    style.map("TCombobox", fieldbackground=[("readonly", p["field"]), ("disabled", p["bg"])],
+              foreground=[("readonly", p["fg"])], selectbackground=[("readonly", p["select"])],
+              selectforeground=[("readonly", p["selectfg"])])
+    style.configure("TSpinbox", fieldbackground=p["field"], foreground=p["fg"], background=p["bg"],
+                    arrowcolor=p["fg"], relief="sunken", borderwidth=2)
+    style.configure("TCheckbutton", background=p["bg"], foreground=p["fg"], indicatorbackground=p["field"],
+                    indicatorforeground=p["fg"], indicatorrelief="sunken")
+    style.map("TCheckbutton", indicatorbackground=[("disabled", p["bg"]), ("pressed", p["bg"])],
+              foreground=[("disabled", p["dark"] if not dark else "#7a7a7a")])
+    style.configure("TRadiobutton", background=p["bg"], foreground=p["fg"], indicatorbackground=p["field"])
+    style.configure("TNotebook", background=p["bg"], borderwidth=2, tabmargins=(2, 4, 2, 0))
+    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["fg"], padding=(10, 3), borderwidth=2)
+    style.map("TNotebook.Tab", background=[("selected", p["bg"])], expand=[("selected", (2, 2, 2, 0))])
+    style.configure("Treeview", background=p["field"], fieldbackground=p["field"], foreground=p["fg"],
+                    rowheight=20, borderwidth=2, relief="sunken")
+    style.map("Treeview", background=[("selected", p["select"])], foreground=[("selected", p["selectfg"])])
+    style.configure("Treeview.Heading", background=p["bg"], foreground=p["fg"], relief="raised", borderwidth=2,
+                    font=f, padding=(4, 1))
+    style.map("Treeview.Heading", relief=[("pressed", "sunken")], background=[("active", p["bg"])])
+    style.configure("TLabelframe", background=p["bg"], relief="groove", borderwidth=2)
+    style.configure("TLabelframe.Label", background=p["bg"], foreground=p["fg"], font=f)
+    style.configure("Horizontal.TProgressbar", background=p["select"], troughcolor=p["field"], borderwidth=2,
+                    lightcolor=p["select"], darkcolor=p["select"])
+    style.configure("TScale", background=p["bg"], troughcolor=p["trough"], sliderrelief="raised")
+    for sb in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(sb, background=p["bg"], troughcolor=p["trough"], arrowcolor=p["fg"], relief="raised")
+    style.configure("TSeparator", background=p["dark"])
+    style.configure("TPanedwindow", background=p["bg"])
+    style.configure("Muted.TLabel", foreground=p["muted"])
+    style.configure("Empty.TLabel", foreground=p["muted"], background=p["field"])
+    style.configure("Bold.TLabel", font=fb)
+    style.configure("Head.TLabel", font=fh)
+    style.configure("Title.TLabel", background=p["title1"], foreground=p["titlefg"], font=fb, padding=(6, 3))
+    style.configure("Big.TButton", font=_font(10, True), padding=(16, 5))
+    style.configure("Accent.TButton", font=_font(9, True))
+    style.configure("Tool.TButton", padding=(6, 2))
+    style.configure("Status.TLabel", relief="sunken", borderwidth=1, padding=(4, 1))
+    style.configure("Ok.TLabel", foreground=p["ok"])
+    style.configure("Warn.TLabel", foreground=p["warn"])
+    style.configure("Bad.TLabel", foreground=p["bad"])
+    root.configure(bg=p["bg"])
+    for opt, val in (("*TCombobox*Listbox.background", p["field"]), ("*TCombobox*Listbox.foreground", p["fg"]),
+                     ("*TCombobox*Listbox.selectBackground", p["select"]),
+                     ("*TCombobox*Listbox.selectForeground", p["selectfg"]),
+                     ("*Menu.background", p["bg"]), ("*Menu.foreground", p["fg"]),
+                     ("*Menu.activeBackground", p["select"]), ("*Menu.activeForeground", p["selectfg"]),
+                     ("*Menu.relief", "raised"), ("*Menu.borderWidth", 2), ("*Menu.activeBorderWidth", 0),
+                     ("*Menu.font", f)):
+        root.option_add(opt, val)
+    _dark_titlebar(root, dark)
+    return p
+
+
+def _configure_clam(style, p):
+    style.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"],
+                    bordercolor=p["border"], lightcolor=p["bg"], darkcolor=p["bg"], troughcolor=p["trough"],
+                    selectbackground=p["select"], selectforeground=p["selectfg"], insertcolor=p["fg"])
+    style.configure("TButton", padding=(10, 4), background=p["field"])
+    style.map("TButton", background=[("active", p["select"]), ("disabled", p["bg"])],
+              foreground=[("active", p["selectfg"]), ("disabled", p["muted"])])
+    style.configure("TEntry", fieldbackground=p["field"], foreground=p["fg"])
+    style.configure("TCombobox", fieldbackground=p["field"], foreground=p["fg"], arrowcolor=p["fg"],
+                    background=p["field"])
+    style.map("TCombobox", fieldbackground=[("readonly", p["field"])], foreground=[("readonly", p["fg"])],
+              selectbackground=[("readonly", p["field"])], selectforeground=[("readonly", p["fg"])])
+    style.configure("TSpinbox", fieldbackground=p["field"], foreground=p["fg"], arrowcolor=p["fg"])
+    style.configure("TNotebook", background=p["bg"], bordercolor=p["border"])
+    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["fg"], padding=(12, 4))
+    style.map("TNotebook.Tab", background=[("selected", p["field"])], foreground=[("selected", p["fg"])])
+    style.configure("Treeview", background=p["field"], fieldbackground=p["field"], foreground=p["fg"])
+    style.map("Treeview", background=[("selected", p["select"])], foreground=[("selected", p["selectfg"])])
+    style.configure("Treeview.Heading", background=p["bg"], foreground=p["fg"], bordercolor=p["border"])
+    style.map("Treeview.Heading", background=[("active", p["field"])])
+    style.configure("TCheckbutton", background=p["bg"], foreground=p["fg"], indicatorbackground=p["field"])
+    style.map("TCheckbutton", indicatorbackground=[("selected", p["select"])])
+    style.configure("TRadiobutton", background=p["bg"], foreground=p["fg"], indicatorbackground=p["field"])
+    style.map("TRadiobutton", indicatorbackground=[("selected", p["select"])], background=[("active", p["bg"])])
+    style.configure("TLabelframe", background=p["bg"], bordercolor=p["border"])
+    style.configure("TLabelframe.Label", background=p["bg"], foreground=p["fg"])
+    style.configure("Horizontal.TProgressbar", background=p["accent"], troughcolor=p["trough"])
+    style.configure("TScale", background=p["bg"], troughcolor=p["trough"])
+    style.configure("Vertical.TScrollbar", background=p["field"], troughcolor=p["bg"], arrowcolor=p["fg"])
+    style.configure("Horizontal.TScrollbar", background=p["field"], troughcolor=p["bg"], arrowcolor=p["fg"])
+
+
+def style_text(widget):
+    """Colour plain tk widgets (Text, Listbox, Canvas) to match."""
+    p = current
+    try:
+        classic = "title1" in p
+        if isinstance(widget, tk.Canvas):
+            widget.configure(bg=p["canvas"], highlightthickness=0, relief="sunken" if classic else "flat",
+                             bd=2 if classic else 0)
+        elif isinstance(widget, (tk.Text, tk.Listbox)):
+            widget.configure(bg=p["field"], fg=p["fg"], insertbackground=p["fg"], selectbackground=p["select"],
+                             selectforeground=p["selectfg"])
+            if classic:
+                widget.configure(relief="sunken", bd=2, highlightthickness=0)
+            else:
+                widget.configure(highlightthickness=1, highlightbackground=p["border"],
+                                 highlightcolor=p["accent"], relief="flat")
+        elif isinstance(widget, tk.Menu):
+            widget.configure(bg=p["bg"], fg=p["fg"], activebackground=p["select"], activeforeground=p["selectfg"])
+    except tk.TclError:
+        pass
+
+
+def restyle_tree(widget):
+    for child in widget.winfo_children():
+        style_text(child)
+        restyle_tree(child)

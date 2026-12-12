@@ -1,0 +1,461 @@
+"""Getting clips in automatically.
+
+  * Twitch: a channel's clips from the last N hours/days, via yt-dlp (no Twitch account
+    or developer key needed).
+  * VOD Scout (the clippable-moments tool): the moments it found in your VODs. Clips it
+    already exported are picked up as they are; ticked moments that weren't exported yet
+    (or the top-scoring ones, if you choose) are cut straight from the VOD.
+
+Everything imported is remembered in imported.json, so nothing is imported twice."""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from . import ffmpeg_tools, paths
+from .util import Cancelled, NO_WINDOW, load_json, log, safe_filename, save_json  # noqa: F401
+
+IMPORTED_FILE = paths.CONFIG_DIR / "imported.json"
+RANGES = [("Last 24 hours", 24), ("Last 3 days", 72), ("Last 7 days", 168), ("Last 14 days", 336),
+          ("Last 30 days", 720), ("Last 90 days", 2160)]
+
+
+def clips_dir(settings):
+    d = Path(settings.get("clips_dir") or (Path(settings.get("output_dir")) / "Imported clips"))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def load_imported():
+    return load_json(IMPORTED_FILE, {})
+
+
+def is_imported(key):
+    return key in load_imported()
+
+
+def mark_imported(key, info):
+    data = load_imported()
+    data[key] = dict(info, time=time.time())
+    save_json(IMPORTED_FILE, data)
+
+
+def forget_imported(keys):
+    data = load_imported()
+    for k in keys:
+        data.pop(k, None)
+    save_json(IMPORTED_FILE, data)
+
+
+# ------------------------------------------------------------------ Twitch
+def _ydl(extra=None, progress=None, cancel=None):
+    import yt_dlp
+
+    def hook(d):
+        if cancel and cancel.cancelled:
+            raise Cancelled()
+        if progress and d.get("status") == "downloading":
+            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            if tot:
+                progress(min(1.0, d.get("downloaded_bytes", 0) / tot), "Downloading")
+
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "progress_hooks": [hook],
+            "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 4, "socket_timeout": 30}
+    ff = ffmpeg_tools.find_ffmpeg()[0] if hasattr(ffmpeg_tools, "find_ffmpeg") else None
+    if ff:
+        opts["ffmpeg_location"] = str(Path(ff).parent)
+    opts.update(extra or {})
+    return yt_dlp.YoutubeDL(opts)
+
+
+def channel_name(text):
+    """Accepts 'name', '@name', 'twitch.tv/name' or a full channel/clips URL."""
+    text = (text or "").strip().rstrip("/")
+    m = re.search(r"twitch\.tv/([A-Za-z0-9_]+)", text)
+    name = m.group(1) if m else text.lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{2,30}", name or ""):
+        raise RuntimeError(f"'{text}' doesn't look like a Twitch channel name.")
+    return name.lower()
+
+
+def twitch_range(hours):
+    """Twitch only lists clips by 24h / 7d / 30d / all, so ask for the smallest
+    window that covers what was asked for and filter the rest by date."""
+    for code, h in (("24hr", 24), ("7d", 168), ("30d", 720)):
+        if hours <= h:
+            return code
+    return "all"
+
+
+def list_twitch(channel, hours=168, min_views=0, limit=20):
+    """Top clips made on the channel in the last `hours`, minus ones already imported.
+    Returns (clips, skipped_count)."""
+    ch = channel_name(channel)
+    url = f"https://www.twitch.tv/{ch}/clips?filter=clips&range={twitch_range(hours)}"
+    try:
+        with _ydl({"extract_flat": "in_playlist", "playlistend": 400}) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as e:
+        msg = str(e)
+        if "does not exist" in msg.lower() or "404" in msg:
+            raise RuntimeError(f"Couldn't find the Twitch channel '{ch}'.")
+        raise RuntimeError(f"Couldn't get the clip list from Twitch: {msg[:300]}")
+    done = load_imported()
+    cutoff = time.time() - hours * 3600
+    found, skipped = [], 0
+    for e in info.get("entries") or []:
+        if not e or not e.get("url"):
+            continue
+        cid = str(e.get("id") or e["url"].rstrip("/").rsplit("/", 1)[-1])
+        ts = e.get("timestamp") or 0
+        views = int(e.get("view_count") or 0)
+        if (ts and ts < cutoff) or views < min_views:
+            continue
+        key = f"twitch:{cid}"
+        if key in done:
+            skipped += 1
+            continue
+        found.append({"kind": "twitch", "key": key, "id": cid, "url": e["url"], "title": (e.get("title") or cid).strip(),
+                      "views": views, "duration": float(e.get("duration") or 0), "created": ts, "channel": ch})
+    found.sort(key=lambda c: -c["views"])
+    return found[:limit], skipped
+
+
+def fetch_twitch(clip, settings, progress=None, cancel=None):
+    d = clips_dir(settings) / clip["channel"]
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%d", time.localtime(clip["created"] or time.time()))
+    tmpl = str(d / f"{stamp} {safe_filename(clip['title'], 60)} [{safe_filename(clip['id'], 40)}].%(ext)s")
+    with _ydl({"format": "best[ext=mp4]/best", "outtmpl": tmpl}, progress, cancel) as ydl:
+        info = ydl.extract_info(clip["url"], download=True)
+        path = ydl.prepare_filename(info)
+    if not os.path.exists(path):
+        alt = os.path.splitext(path)[0] + ".mp4"
+        if not os.path.exists(alt):
+            raise RuntimeError("The download finished but the file is missing.")
+        path = alt
+    return path
+
+
+# ------------------------------------------------------------------ VOD Scout
+def vodscout_dirs():
+    if paths.IS_WINDOWS:
+        roaming = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        return roaming / "VOD Scout"
+    return Path(os.environ.get("VODSCOUT_HOME") or (Path.home() / ".vodscout" / "config"))
+
+
+def vodscout_found():
+    """True when there are scanned VODs to take moments from (the Find moments tab,
+    or the old separate VOD Scout app)."""
+    from .moments import paths as mp
+    return (mp.SCANS_DIR.is_dir() and any(mp.SCANS_DIR.glob("*.json"))) or \
+        (vodscout_dirs() / "settings.json").exists()
+
+
+def _scan_key(path):
+    # must match VOD Scout's own scan_key()
+    p = Path(path).resolve()
+    st = p.stat()
+    return hashlib.sha1(f"{str(p).lower()}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
+
+
+def _vs_settings():
+    try:
+        return json.loads((vodscout_dirs() / "settings.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def list_vodscout(hours=168, which="ticked", top=5, limit=20):
+    """Moments from VODs VOD Scout scanned in the last `hours`.
+    which = 'ticked' (ticked or exported moments) or 'top' (also the `top` best of each VOD).
+    Returns (clips, skipped_count)."""
+    from .moments import paths as mp
+    from .moments.settings import Settings as MS
+    if not vodscout_found():
+        raise RuntimeError("No VODs have been scanned yet. Open one on the Find moments tab first.")
+    done = load_imported()
+    cutoff = time.time() - hours * 3600
+    found, skipped = [], 0
+    vods = list(dict.fromkeys((MS().get("recent") or []) + (_vs_settings().get("recent") or [])))
+    for vod in vods:
+        try:
+            if not os.path.exists(vod):
+                continue
+            key = _scan_key(vod)
+            jf = mp.SCANS_DIR / f"{key}.json"
+            if not jf.exists():
+                jf = vodscout_dirs() / "scans" / f"{key}.json"
+            if not jf.exists() or jf.stat().st_mtime < cutoff:
+                continue
+            data = json.loads(jf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        moments = data.get("moments") or []
+        ranked = sorted(moments, key=lambda m: -(float(m.get("score") or 0) + float(m.get("word_boost") or 0)))
+        best = {m.get("id") for m in ranked[:top]} if which == "top" else set()
+        name = Path(vod).stem
+        for m in moments:
+            if not (m.get("kept") or m.get("exported") or m.get("id") in best):
+                continue
+            k = f"vodscout:{key}:{m.get('id')}"
+            if k in done:
+                skipped += 1
+                continue
+            why = ", ".join(r.get("label", "") for r in (m.get("reasons") or [])[:2] if r.get("label"))
+            exp = m.get("exported") if m.get("exported") and os.path.exists(m["exported"]) else ""
+            text = (m.get("text") or "").strip()
+            found.append({"kind": "vodscout", "key": k, "vod": vod, "start": float(m["start"]), "end": float(m["end"]),
+                          "exported": exp, "title": _moment_title(text, name, m["start"]), "why": why,
+                          "score": float(m.get("score") or 0), "name": name, "created": jf.stat().st_mtime})
+    found.sort(key=lambda c: (-c["created"], c["start"]))
+    return found[:limit], skipped
+
+
+def _moment_title(text, vod_name, start):
+    if text:
+        words = text.split()
+        t = " ".join(words[:9])
+        return (t[:1].upper() + t[1:]) + ("…" if len(words) > 9 else "")
+    return f"{vod_name[:40]} {int(start // 3600)}:{int(start % 3600 // 60):02d}:{int(start % 60):02d}"
+
+
+def fetch_vodscout(m, settings, progress=None, cancel=None):
+    if m.get("exported"):
+        return m["exported"]
+    return cut_file(m["vod"], m["start"], m["end"], settings, m["name"], cancel)
+
+
+def cut_file(source, start, end, settings, label=None, cancel=None):
+    """Cut a moment out of a recording. Re-encodes so it starts on the exact frame."""
+    src = Path(source)
+    d = clips_dir(settings) / "From VOD Scout" / safe_filename(label or src.stem, 50)
+    d.mkdir(parents=True, exist_ok=True)
+    out = d / f"{safe_filename(label or src.stem, 40)} {int(start // 3600)}h{int(start % 3600 // 60):02d}m{int(start % 60):02d}s.mp4"
+    enc = ffmpeg_tools.pick_encoder("auto")
+    args = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start - 3):.2f}",
+            "-i", str(src), "-ss", f"{min(3.0, start):.2f}", "-t", f"{end - start:.2f}", "-map", "0:v:0", "-map", "0:a:0?",
+            *ffmpeg_tools.encoder_args(enc, "high"), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+    while proc.poll() is None:
+        if cancel and cancel.cancelled:
+            proc.kill()
+            raise Cancelled()
+        time.sleep(0.2)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Couldn't cut the clip: {proc.stderr.read().decode(errors='replace')[-300:]}")
+    return str(out)
+
+
+def fetch(item, settings, progress=None, cancel=None):
+    if item["kind"] == "twitch":
+        return fetch_twitch(item, settings, progress, cancel)
+    if item["kind"] == "vodmoment":
+        return fetch_vod_section(item, settings, progress, cancel)
+    return fetch_vodscout(item, settings, progress, cancel)
+
+
+# ------------------------------------------------------------------ Twitch VODs: find the moments ourselves
+def list_vods(channel, hours=168, limit=10):
+    ch = channel_name(channel)
+    url = f"https://www.twitch.tv/{ch}/videos?filter=archives&sort=time"
+    with _ydl({"extract_flat": "in_playlist", "playlistend": 40}) as ydl:
+        info = ydl.extract_info(url, download=False)
+    cutoff = time.time() - hours * 3600
+    out = []
+    for e in info.get("entries") or []:
+        if not e or not e.get("url"):
+            continue
+        ts = e.get("timestamp") or 0
+        if ts and ts < cutoff:
+            continue
+        vid = str(e.get("id") or "").lstrip("v")
+        out.append({"id": vid, "url": e["url"], "title": (e.get("title") or vid).strip(),
+                    "duration": float(e.get("duration") or 0), "created": ts, "channel": ch})
+    return out[:limit]
+
+
+def scan_vod(vod, progress=None, cancel=None):
+    """Find the clippable moments in a Twitch VOD without downloading the video: its
+    audio (loudness + laughing/screaming/explosions) and its chat replay. The scan is
+    saved, so each VOD is only listened to once."""
+    from .moments import analysis as A
+    from .moments import chat as chatmod
+    from .moments import paths as mp
+    p = progress or (lambda f, m: None)
+    d = paths.WORK_DIR / "vods"
+    d.mkdir(parents=True, exist_ok=True)
+    audio = d / f"twitch-{vod['id']}.m4a"
+    if not audio.exists():
+        tmpl = str(d / f"twitch-{vod['id']}.%(ext)s")
+        with _ydl({"format": "Audio_Only/audio_only/bestaudio/worst", "outtmpl": tmpl},
+                  lambda f, m: p(0.4 * f, f"Downloading the stream's sound ({int(f * 100)}%)"), cancel) as ydl:
+            info = ydl.extract_info(vod["url"], download=True)
+            got = Path(ydl.prepare_filename(info))
+        if got != audio:
+            os.replace(got, audio)
+    scan = A.Scan(str(audio))
+    if scan.exists() and scan.load():
+        return scan
+    mp.ensure_dirs()
+    scan = A.run_scan(str(audio), 0, use_motion=False,
+                      progress=lambda f, m="": p(0.4 + 0.5 * f, m or "Listening for reactions…"),
+                      cancel=lambda: bool(cancel and cancel.cancelled))
+    try:
+        p(0.92, "Getting the chat replay…")
+        msgs = chatmod.fetch_twitch(vod["id"], vod.get("duration"), cancel=lambda: bool(cancel and cancel.cancelled))
+        scan.set_chat(msgs, "twitch")
+    except Exception as e:
+        log.info("chat replay for %s: %s", vod["id"], e)
+    scan.meta["twitch_vod"] = vod["id"]
+    scan.meta["title"] = vod["title"]
+    scan.save()
+    return scan
+
+
+def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length=30, progress=None, cancel=None):
+    """The best moments from the channel's VODs in the time range, minus ones already
+    imported. Returns (moments, skipped)."""
+    from .moments import analysis as A
+    p = progress or (lambda f, m: None)
+    vods = list_vods(channel, hours)
+    if not vods:
+        return [], 0
+    done = load_imported()
+    found, skipped = [], 0
+    for i, v in enumerate(vods):
+        if cancel and cancel.cancelled:
+            raise Cancelled()
+        scan = scan_vod(v, lambda f, m: p((i + f) / len(vods), f"VOD {i + 1} of {len(vods)}: {m}"), cancel)
+        sig = A.Signals(scan)
+        weights = A.PRESETS["funny"]
+        ms = A.find_moments(scan, sig, weights, length=length, count=per_vod * 3)
+        ms = sorted(ms, key=lambda m: -A.total_score(m))
+        took = 0
+        for m in ms:
+            key = f"vodmoment:{v['id']}:{int(m['start'] // 20)}"
+            if key in done:
+                skipped += 1
+                continue
+            if took >= per_vod:
+                break
+            took += 1
+            why = ", ".join(r.get("label", "") for r in (m.get("reasons") or [])[:2] if r.get("label"))
+            found.append({"kind": "vodmoment", "key": key, "vod_id": v["id"], "url": v["url"], "channel": v["channel"],
+                          "start": float(m["start"]), "end": float(m["end"]), "name": v["title"][:40],
+                          "title": f"{v['title'][:40]} {int(m['start'] // 3600)}:{int(m['start'] % 3600 // 60):02d}:"
+                                   f"{int(m['start'] % 60):02d}", "why": why, "score": A.total_score(m),
+                          "created": v["created"], "views": 0})
+    found.sort(key=lambda m: -m["score"])
+    return found[:limit], skipped
+
+
+def fetch_vod_section(item, settings, progress=None, cancel=None):
+    """Download just the moment from the VOD (video and sound)."""
+    from yt_dlp.utils import download_range_func
+    d = clips_dir(settings) / item["channel"] / "From VODs"
+    d.mkdir(parents=True, exist_ok=True)
+    s, e = item["start"], item["end"]
+    base = safe_filename(f"{item['name']} {int(s // 3600)}h{int(s % 3600 // 60):02d}m{int(s % 60):02d}s", 80)
+    opts = {"format": "best[height<=1080]/best", "outtmpl": str(d / f"{base}.%(ext)s"),
+            "download_ranges": download_range_func(None, [(s, e)]), "force_keyframes_at_cuts": True}
+    with _ydl(opts, progress, cancel) as ydl:
+        info = ydl.extract_info(item["url"], download=True)
+        path = ydl.prepare_filename(info)
+    if not os.path.exists(path):
+        alt = os.path.splitext(path)[0] + ".mp4"
+        if not os.path.exists(alt):
+            raise RuntimeError("The download finished but the file is missing.")
+        path = alt
+    return path
+
+
+# ------------------------------------------------------------------ chat for a clip (for the TTS lines)
+def clip_chat(slug, duration, cancel=None):
+    """The chat messages shown during a Twitch clip, with times relative to the clip's
+    start: [(seconds, user, text, colour)]. Empty when the VOD is gone."""
+    from .moments import chat as chatmod
+    q = [{"query": 'query{clip(slug:"%s"){videoOffsetSeconds durationSeconds video{id}}}' % slug.replace('"', "")}]
+    d = chatmod._gql(q)
+    d = d[0] if isinstance(d, list) else d
+    clip = ((d.get("data") or {}).get("clip")) or {}
+    vid = (clip.get("video") or {}).get("id")
+    off = clip.get("videoOffsetSeconds")
+    if not vid or off is None:
+        return [], None
+    return vod_chat(vid, float(off), float(duration), cancel), vid
+
+
+def vod_chat(vid, start, duration, cancel=None, lead=25.0):
+    """Chat between start-lead and start+duration of a VOD (the lead catches messages
+    that were still waiting to be read out when the clip starts)."""
+    from .moments import chat as chatmod
+    out, seen, offset = [], set(), max(0.0, start - lead)
+    end = start + duration
+    while offset < end:
+        if cancel and cancel.cancelled:
+            raise Cancelled()
+        body = [{"operationName": "VideoCommentsByOffsetOrCursor",
+                 "variables": {"videoID": str(vid), "contentOffsetSeconds": int(offset)},
+                 "extensions": {"persistedQuery": {"version": 1, "sha256Hash": chatmod.COMMENTS_HASH}}}]
+        d = chatmod._gql(body)
+        d = d[0] if isinstance(d, list) else d
+        video = ((d.get("data") or {}).get("video")) or {}
+        edges = ((video.get("comments") or {}).get("edges")) or []
+        last = offset
+        for e in edges:
+            n = e.get("node") or {}
+            if n.get("id") in seen:
+                continue
+            seen.add(n.get("id"))
+            t = float(n.get("contentOffsetSeconds") or 0)
+            last = max(last, t)
+            if t > end:
+                continue
+            msg = n.get("message") or {}
+            text = "".join(fr.get("text") or "" for fr in msg.get("fragments") or [])
+            user = ((n.get("commenter") or {}).get("displayName")) or ""
+            colour = msg.get("userColor") or ""
+            out.append((t - start, user, text, colour))
+        if not edges or last <= offset:
+            break
+        offset = last + 0.001
+    out.sort()
+    return out
+
+
+def log_import(msg):
+    log.info("import: %s", msg)
+
+
+def clip_position(slug):
+    """(vod_id, seconds into the VOD) for a Twitch clip, or (None, None)."""
+    from .moments import chat as chatmod
+    try:
+        d = chatmod._gql([{"query": 'query{clip(slug:"%s"){videoOffsetSeconds video{id}}}' % slug.replace('"', "")}])
+        d = d[0] if isinstance(d, list) else d
+        c = ((d.get("data") or {}).get("clip")) or {}
+        vid = (c.get("video") or {}).get("id")
+        return (vid, float(c["videoOffsetSeconds"])) if vid and c.get("videoOffsetSeconds") is not None else (None, None)
+    except Exception:
+        return None, None
+
+
+def drop_overlaps(moments, clips):
+    """Skip stream moments that people already clipped."""
+    spans = {}
+    for c in clips:
+        vid, off = clip_position(c["url"].rstrip("/").rsplit("/", 1)[-1])
+        if vid:
+            spans.setdefault(str(vid), []).append((off, off + (c.get("duration") or 30)))
+    out = []
+    for m in moments:
+        over = any(min(m["end"], b) - max(m["start"], a) > 0.4 * (m["end"] - m["start"])
+                   for a, b in spans.get(str(m["vod_id"]), []))
+        if not over:
+            out.append(m)
+    return out

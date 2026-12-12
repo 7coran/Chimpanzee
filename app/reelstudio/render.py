@@ -1,0 +1,352 @@
+"""Turns a clip project into the final 1080x1920 reel with one FFmpeg pass:
+crop face + gameplay, stack/overlay them, burn captions, normalise loudness and
+encode on the GPU (NVENC) when available."""
+import shutil
+import uuid
+from pathlib import Path
+
+from . import captions, edit as edit_mod, ffmpeg_tools, paths, project as projmod
+from .layout import BUBBLE, BUBBLE_RADIUS, OUT_H, OUT_W, panels
+from .util import log, safe_filename
+
+
+def _job_dir():
+    d = paths.WORK_DIR / ("job-" + uuid.uuid4().hex[:10])
+    d.mkdir(parents=True, exist_ok=True)
+    fonts = d / "fonts"
+    fonts.mkdir()
+    for f in paths.FONTS_DIR.glob("*.ttf"):
+        shutil.copyfile(f, fonts / f.name)
+    return d
+
+
+def _bubble_assets(d):
+    from PIL import Image, ImageDraw
+    scale = 4
+    big = BUBBLE * scale
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=BUBBLE_RADIUS * scale, fill=255)
+    mask = mask.resize((BUBBLE, BUBBLE), Image.LANCZOS)
+    mask.save(d / "mask.png")
+    ring = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    ImageDraw.Draw(ring).rounded_rectangle([0, 0, big - 1, big - 1], radius=BUBBLE_RADIUS * scale,
+                                           outline=(255, 255, 255, 255), width=7 * scale)
+    ring.resize((BUBBLE, BUBBLE), Image.LANCZOS).save(d / "ring.png")
+
+
+def _sendcmd(d, track, trim_start):
+    """Write a sendcmd file that moves the face crop along the tracking path."""
+    w, h, path = track
+    pts = [(t - trim_start, x, y) for t, x, y in path]
+    lines = []
+    step = 0.1
+    if not pts:
+        return None
+    t_end = pts[-1][0]
+    t = max(0.0, pts[0][0])
+    j = 0
+    while t <= t_end + 1e-6:
+        while j + 1 < len(pts) and pts[j + 1][0] < t:
+            j += 1
+        if j + 1 < len(pts) and pts[j + 1][0] > pts[j][0]:
+            a = (t - pts[j][0]) / (pts[j + 1][0] - pts[j][0])
+            a = max(0.0, min(1.0, a))
+            x = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * a
+            y = pts[j][2] + (pts[j + 1][2] - pts[j][2]) * a
+        else:
+            x, y = pts[j][1], pts[j][2]
+        lines.append(f"{t:.3f} crop@fc x {int(x)}, crop@fc y {int(y)};")
+        t += step
+    (d / "face.cmd").write_text("\n".join(lines), encoding="utf-8")
+    first = pts[0]
+    return int(first[1]), int(first[2])
+
+
+def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, src="[0:v]", words=None,
+                extra_base=1, pre=None):
+    """words: captions already on the output timeline (for edited timelines);
+    otherwise the project's words are trimmed to the clip range.
+    extra_base: index of the first extra input (bubble mask/ring)."""
+    lay = project["layout"]
+    ltype = lay.get("type", "split_top")
+    ratio = float(lay.get("ratio", 0.4))
+    p = panels(ltype, ratio)
+    trim_start = float((project.get("trim") or [0, None])[0] or 0)
+    chains = list(pre or [])
+    head = f"{src}setpts=PTS-STARTPTS+{offset:.3f}/TB"
+    face_panel = p["face"]
+    game_panel = p["game"]
+    gb = lay.get("game_box")
+    # blur over captions that were already burned into the clip
+    cover = projmod.lay_avoid(project)
+    if cover:
+        x, y, w, h = (int(v) for v in cover)
+        w, h = max(8, w - w % 2), max(8, h - h % 2)
+        sw2, sh2 = max(2, w // 8), max(2, h // 8)
+        chains.append(head + ",split=2[cvbase][cvsrc]")
+        chains.append(f"[cvsrc]crop={w}:{h}:{x}:{y},scale={sw2}:{sh2}:flags=area,boxblur=1:1,"
+                      f"scale={w}:{h}:flags=bicubic,eq=brightness=-0.12:saturation=0.25[cvb]")
+        chains.append(f"[cvbase][cvb]overlay={x}:{y}[src0]")
+        head = "[src0]null"
+    if face_panel and game_panel:
+        chains.append(head + ",split=2[fsrc][gsrc]")
+    elif face_panel:
+        chains.append(head + "[fsrc]")
+    else:
+        chains.append(head + "[gsrc]")
+    game_in = "[gsrc]"
+
+    # gameplay
+    if game_panel:
+        gx, gy, gw, gh = game_panel
+        cx, cy, cw, ch = (int(v) for v in gb)
+    if not game_panel:
+        pass
+    elif lay.get("game_mode") == "fit_blur":
+        q = 4
+        chains.append(f"{game_in}crop={cw}:{ch}:{cx}:{cy},split=2[g1][g2]")
+        chains.append(f"[g1]scale={gw // q}:{gh // q}:force_original_aspect_ratio=increase,"
+                      f"crop={gw // q}:{gh // q},boxblur=8:2,scale={gw}:{gh},eq=brightness=-0.07[gbg]")
+        chains.append(f"[g2]scale={gw}:{gh}:force_original_aspect_ratio=decrease:flags=lanczos[gfg]")
+        chains.append("[gbg][gfg]overlay=(W-w)/2:(H-h)/2,setsar=1[game]")
+    else:
+        chains.append(f"{game_in}crop={cw}:{ch}:{cx}:{cy},scale={gw}:{gh}:flags=lanczos,setsar=1[game]")
+    if not game_panel and not face_panel:
+        raise RuntimeError("This layout has nothing to show.")
+
+    # face
+    if face_panel:
+        fx, fy, fw, fh = face_panel
+        track = lay.get("face_track") if (lay.get("face_follow") and words is None) else None
+        if track and not lay.get("face_manual"):
+            first = _sendcmd(d, track, trim_start)
+            tw, th = int(track[0]), int(track[1])
+            x0, y0 = first if first else (0, 0)
+            chains.append(f"[fsrc]sendcmd=f=face.cmd,crop@fc={tw}:{th}:{x0}:{y0},"
+                          f"scale={fw}:{fh}:flags=lanczos,setsar=1[face]")
+        else:
+            bx, by, bw, bh = (int(v) for v in lay["face_box"])
+            chains.append(f"[fsrc]crop={bw}:{bh}:{bx}:{by},scale={fw}:{fh}:flags=lanczos,setsar=1[face]")
+        if ltype == "cam_only":
+            chains.append("[face]null[stack]")
+        elif ltype == "split_top":
+            chains.append("[face][game]vstack=inputs=2[stack]")
+        elif ltype == "split_bottom":
+            chains.append("[game][face]vstack=inputs=2[stack]")
+        else:  # bubble
+            _bubble_assets(d)
+            chains.append("[face]format=yuva420p[fa];[%d:v]format=gray,scale=%d:%d[mk];[fa][mk]alphamerge[fm]"
+                          % (extra_base, BUBBLE, BUBBLE))
+            chains.append(f"[game][fm]overlay={fx}:{fy}[ov1];[ov1][{extra_base + 1}:v]overlay={fx}:{fy}[stack]")
+    else:
+        chains.append("[game]null[stack]")
+
+    tail = "[stack]"
+    post = []
+    ed = edit_mod.settings_of(project)
+    has_words = bool((project.get("transcript") or {}).get("words"))
+    hook = ({"text": ed["hook_text"], "dur": float(ed["hook_dur"]), "style": ed.get("hook_style", "box")}
+            if ed.get("hook_text") else None)
+    if with_captions and ((project.get("captions_on", True) and has_words) or hook):
+        style = captions.get_style(styles, project.get("style_id") or "bold_pop")
+        ov = project.get("style_overrides") or {}
+        style = dict(style, **ov)
+        trim = project.get("trim") or [0, None]
+        if words is None:
+            src_words, trim_range = (project.get("transcript") or {}).get("words") or [], (float(trim[0] or 0), trim[1])
+        else:
+            src_words, trim_range = words, None
+        if not (project.get("captions_on", True) and has_words):
+            src_words = []
+        ass, _ = captions.build_ass(src_words, (project.get("transcript") or {}).get("speakers"),
+                                    style, ltype, ratio, project.get("caption_pos", "split"), trim_range,
+                                    y_override=caption_y_over_cover(project, cover), hook=hook)
+        (d / "subs.ass").write_text(ass, encoding="utf-8")
+        post.append("ass=subs.ass:fontsdir=fonts")
+    if fps:
+        post.append(f"fps={fps}")
+    post.append("format=yuv420p")
+    chains.append(tail + ",".join(post) + "[vout]")
+    return ";".join(chains)
+
+
+def caption_y_over_cover(project, cover):
+    """When old captions are blurred inside a full-frame (vertical) clip, put the
+    new captions right over them so the blur is hidden."""
+    lay = project["layout"]
+    if not cover or lay.get("type") != "gameplay_only" or project.get("caption_pos") not in ("lower", "cover"):
+        return None
+    gx, gy, gw, gh = lay.get("game_box") or [0, 0, 1, 1]
+    cy = cover[1] + cover[3] / 2
+    if not (gy < cy < gy + gh):
+        return None
+    if lay.get("game_mode") == "fit_blur":
+        return None
+    return int((cy - gy) / gh * OUT_H)
+
+
+def _inputs(project, start, dur, ltype):
+    args = []
+    if start > 0:
+        args += ["-ss", f"{start:.3f}"]
+    if dur:
+        args += ["-t", f"{dur:.3f}"]
+    args += ["-i", str(project["source"])]
+    if ltype == "face_bubble":
+        args += ["-loop", "1", "-i", "mask.png", "-loop", "1", "-i", "ring.png"]
+    return args
+
+
+def out_fps(project, setting):
+    src = float(project["info"].get("fps") or 30)
+    if setting == "30":
+        return 30
+    if setting == "60":
+        return 60 if src > 45 else None
+    return 60 if src > 61 else None   # keep the clip's rate, cap at 60
+
+
+def render(project, out_path, settings, styles, progress=None, cancel=None, preview_seconds=None,
+           preview_from=None):
+    """Render the reel. Returns the output path."""
+    info = project["info"]
+    trim = project.get("trim") or [0, None]
+    t0 = float(trim[0] or 0)
+    t1 = float(trim[1] or info["duration"])
+    ltype = project["layout"].get("type", "split_top")
+    fps = out_fps(project, settings.get("fps"))
+    plain = edit_mod.is_plain(project)
+    d = _job_dir()
+    try:
+        if plain:
+            start, dur = t0, max(0.1, t1 - t0)
+            offset = 0.0
+            if preview_seconds:
+                pf = max(t0, min(preview_from if preview_from is not None else t0, t1 - 0.5))
+                offset = pf - t0
+                start, dur = pf, min(preview_seconds, t1 - pf)
+            graph = build_graph(project, d, styles, offset=offset, fps=fps)
+            args = _inputs(project, start, dur, ltype)
+            audio_map = ["-map", "0:a:0"]
+            if info.get("has_audio") and settings.get("loudnorm", True):
+                audio_map = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] + audio_map
+        else:
+            # edited timeline: each piece is its own input, joined with concat
+            segs = edit_mod.segments(project)
+            dur = edit_mod.duration(segs)
+            if preview_seconds:
+                dur = min(dur, max(preview_seconds, 6.0))
+            args = []
+            pre = []
+            labels = ""
+            for i, (s0, e0) in enumerate(segs):
+                args += ["-ss", f"{s0:.3f}", "-t", f"{e0 - s0:.3f}", "-i", str(project["source"])]
+                if info.get("has_audio"):
+                    pre.append(f"[{i}:v]setpts=PTS-STARTPTS[sv{i}];[{i}:a]asetpts=PTS-STARTPTS,aresample=48000[sa{i}]")
+                    labels += f"[sv{i}][sa{i}]"
+                else:
+                    pre.append(f"[{i}:v]setpts=PTS-STARTPTS[sv{i}]")
+                    labels += f"[sv{i}]"
+            n = len(segs)
+            if info.get("has_audio"):
+                pre.append(f"{labels}concat=n={n}:v=1:a=1[catv][cata0]")
+                ln = ",loudnorm=I=-14:TP=-1.5:LRA=11" if settings.get("loudnorm", True) else ""
+                pre.append(f"[cata0]anull{ln}[cata]")
+            else:
+                pre.append(f"{labels}concat=n={n}:v=1:a=0[catv]")
+            words = edit_mod.timeline_words((project.get("transcript") or {}).get("words") or [], segs)
+            graph = build_graph(project, d, styles, fps=fps, src="[catv]", words=words, extra_base=n, pre=pre)
+            if ltype == "face_bubble":
+                args += ["-loop", "1", "-i", "mask.png", "-loop", "1", "-i", "ring.png"]
+            audio_map = ["-map", "[cata]"]
+        enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
+        args += ["-filter_complex", graph, "-map", "[vout]"]
+        if info.get("has_audio"):
+            args += audio_map + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+        args += ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"))
+        args += ["-movflags", "+faststart", "-t", f"{dur:.3f}"]
+        tmp_out = d / "out.mp4"
+        args.append(str(tmp_out))
+        try:
+            ffmpeg_tools.run_ffmpeg(args, dur, progress, cancel, cwd=str(d),
+                                    label="Rendering" if not preview_seconds else "Rendering preview")
+        except RuntimeError as e:
+            if enc == "h264_nvenc":   # GPU encoder hiccup: fall back to the CPU encoder once
+                log.warning("NVENC failed, retrying with x264: %s", e)
+                i = args.index("-c:v")
+                end = args.index("-movflags")
+                args[i:end] = ffmpeg_tools.encoder_args("libx264", settings.get("quality", "high"))
+                ffmpeg_tools.run_ffmpeg(args, dur, progress, cancel, cwd=str(d))
+            else:
+                raise
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(tmp_out), str(out_path))
+        if settings.get("save_srt") and not preview_seconds and (project.get("transcript") or {}).get("words"):
+            style = captions.get_style(styles, project.get("style_id") or "bold_pop")
+            if plain:
+                srt = captions.build_srt(project["transcript"]["words"], project["transcript"].get("speakers"),
+                                         style, (t0, t1))
+            else:
+                srt = captions.build_srt(words, project["transcript"].get("speakers"), style, None)
+            out_path.with_suffix(".srt").write_text(srt, encoding="utf-8")
+        if progress:
+            progress(1.0, "Done")
+        return out_path
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def render_still(project, t, out_png, styles, with_captions=True):
+    """One composed frame at source time t (for previews)."""
+    info = project["info"]
+    trim = project.get("trim") or [0, None]
+    t0 = float(trim[0] or 0)
+    t = max(0.0, min(t, info["duration"] - 0.05))
+    d = _job_dir()
+    try:
+        ltype = project["layout"].get("type", "split_top")
+        graph = build_graph(project, d, styles, offset=max(0.0, t - t0), with_captions=with_captions)
+        args = _inputs(project, t, None, ltype)
+        args += ["-filter_complex", graph, "-map", "[vout]", "-frames:v", "1", str(Path(out_png).resolve())]
+        ffmpeg_tools.run_ffmpeg(args, 1, None, None, cwd=str(d), label="Preview")
+        return out_png
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def style_preview(style, out_png, t=None, background=None):
+    """Render the sample captions in a style over a background (for the Styles tab)."""
+    words = captions.sample_words()
+    speakers = {"S1": {"name": "Clive", "color": captions.SPEAKER_COLORS[0]},
+                "S2": {"name": "You", "color": captions.SPEAKER_COLORS[1]}}
+    ass, chunks = captions.build_ass(words, speakers, style, "gameplay_only", 0.4, "center")
+    if t is None:
+        c = chunks[0]
+        t = c[min(1, len(c) - 1)]["s"] + 0.2
+    d = _job_dir()
+    try:
+        (d / "subs.ass").write_text(ass, encoding="utf-8")
+        if background is not None and Path(background).exists():
+            inp = ["-loop", "1", "-i", str(Path(background).resolve())]
+            pre = f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},"
+        else:
+            inp = ["-f", "lavfi", "-i", f"gradients=s={OUT_W}x{OUT_H}:c0=0x283048:c1=0x6a3093:x0=0:y0=0:x1={OUT_W}:y1={OUT_H}"]
+            pre = ""
+        graph = f"[0:v]{pre}setpts=PTS-STARTPTS+{t:.3f}/TB,ass=subs.ass:fontsdir=fonts,format=rgb24[v]"
+        args = inp + ["-filter_complex", graph, "-map", "[v]", "-frames:v", "1", str(Path(out_png).resolve())]
+        ffmpeg_tools.run_ffmpeg(args, 1, None, None, cwd=str(d), label="Preview")
+        return out_png
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def output_name(project, settings):
+    out_dir = Path(settings.get("output_dir") or paths.default_output_dir())
+    base = safe_filename(project.get("title") or project.get("name") or "reel")
+    p = out_dir / f"{base}.mp4"
+    n = 2
+    while p.exists() and str(p) != project.get("output"):
+        p = out_dir / f"{base} ({n}).mp4"
+        n += 1
+    return p
