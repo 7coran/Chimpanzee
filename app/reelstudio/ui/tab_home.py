@@ -445,7 +445,7 @@ class HomeTab:
                              importer.ago(o.get("created")) if o.get("created") else "", text, posted),
                      tags=(tag,) if tag else ())
             working += 0 if done else 1
-            failed += 1 if tag == "bad" else 0
+            failed += 1 if tag == "bad" and p["id"] in self.run_pids else 0   # only this run's clips
             if p["id"] in self.run_pids:
                 run_total += 1
                 run_done += 1 if done else 0
