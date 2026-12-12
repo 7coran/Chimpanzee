@@ -33,9 +33,10 @@ class App:
         except Exception:
             self.root = tk.Tk()
         self.root.title(f"{APP_NAME}")
-        self.root.minsize(1100, 720)
+        self.root.minsize(1000, 620)
         geo = self.settings.get("geometry")
         self.root.geometry(geo if geo else "1320x860")
+        self.root.after(200, self._fit_screen)
         try:
             self._icon = tk.PhotoImage(file=str(paths.ASSETS / "icon.png"))
             self.root.iconphoto(True, self._icon)
@@ -74,6 +75,14 @@ class App:
         self.nb = ttk.Notebook(top)
         self.nb.pack(fill="both", expand=True)
         self.clips_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
+        self.activity = ttk.Frame(self.clips_box)
+        self.act_lbl = ttk.Label(self.activity, style="Bold.TLabel")
+        self.act_lbl.pack(side="left")
+        self.act_bar = ttk.Progressbar(self.activity, mode="determinate", maximum=1.0, length=260)
+        self.act_bar.pack(side="left", padx=10)
+        self.act_more = ttk.Label(self.activity, style="Muted.TLabel")
+        self.act_more.pack(side="left")
+        ttk.Button(self.activity, text="Cancel", command=lambda: self._cancel_shown()).pack(side="right")
         self.cnb = ttk.Notebook(self.clips_box)
         self.cnb.pack(fill="both", expand=True)
         self.settings_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
@@ -425,6 +434,7 @@ class App:
         except Exception:
             pass
         try:
+            self.settings.set("zoomed", self.root.state() == "zoomed", save=False)
             self.settings.set("geometry", self.root.geometry())
         except Exception:
             pass
@@ -458,6 +468,51 @@ class App:
         if self.edit.pid == pid:
             self.edit.on_project_changed()
 
+    def _show_activity(self, act, running):
+        big = [j for j in running if j.lane in ("import", "render", "install", "speech")] or running
+        if not act:
+            self._shown_job = None
+            if self.activity.winfo_ismapped():
+                self.activity.pack_forget()
+            return
+        j = big[0] if big else act[0]
+        self._shown_job = j
+        pct = f" {int(j.progress * 100)}%" if j.progress else ""
+        self.act_lbl.configure(text=f"{j.title[:70]}: {(j.message or '')[:70]}{pct}")
+        if j.progress:
+            if str(self.act_bar.cget("mode")) != "determinate":
+                self.act_bar.stop()
+                self.act_bar.configure(mode="determinate")
+            self.act_bar.configure(value=j.progress)
+        elif str(self.act_bar.cget("mode")) != "indeterminate":
+            self.act_bar.configure(mode="indeterminate")
+            self.act_bar.start(12)
+        waiting = len(act) - 1
+        self.act_more.configure(text=f"+ {waiting} more waiting or running" if waiting > 0 else "")
+        if not self.activity.winfo_ismapped():
+            self.activity.pack(fill="x", pady=(0, 4), before=self.cnb)
+
+    def _cancel_shown(self):
+        j = getattr(self, "_shown_job", None)
+        if j:
+            j.cancel.cancel()
+            if j.status == "queued":
+                j.status = "cancelled"
+            self.status(f"Cancelling: {j.title}")
+
+    def _fit_screen(self):
+        """If the window is taller or wider than the screen (bits hidden under the taskbar), maximise it."""
+        try:
+            self.root.update_idletasks()
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            if self.settings.get("zoomed") or self.root.winfo_height() > sh - 80 or self.root.winfo_width() > sw:
+                if sys.platform == "win32":
+                    self.root.state("zoomed")
+                else:
+                    self.root.geometry(f"{sw - 40}x{sh - 120}+10+10")
+        except tk.TclError:
+            pass
+
     def _job_changed(self, job):
         if job.pid:
             self.clips.update_row(job.pid)
@@ -465,6 +520,7 @@ class App:
                 self.edit.on_job(job)
         act = self.jobs.active()
         running = [j for j in act if j.status == "running"]
+        self._show_activity(act, running)
         self.jobs_var.set(f"{len(act)} job(s) running" if act else "No jobs")
         if running:
             j = running[0]
@@ -895,8 +951,13 @@ class App:
             self.status(f"Side by side: {job.result}")
             open_path(job.result)
 
-        self.jobs.submit("render", f"Rendering {p['name']} in {what}", work, pid, done,
-                         lambda job, e: self.error("Rendering the comparison failed", e))
+        busy = [j for j in self.jobs.active(lane="render")]
+        job = self.jobs.submit("render", f"Side by side: {p['name'][:40]} in {what}", work, pid, done,
+                               lambda job, e: self.error("Rendering the comparison failed", e))
+        self.status(f"Making {what} side by side for '{p['name']}'" +
+                    (f" - it starts after the {len(busy)} render(s) already going" if busy else "") +
+                    ". It opens when it's done.")
+        return job
 
     # ------------------------------------------------------------------ posting
     def post(self, pids, account_ids, review, overrides=None):
@@ -1019,7 +1080,7 @@ class App:
                 skipped = 1 - len(items)
             elif opts.get("vod"):        # the best moments of one past stream (Streams window)
                 items = importer.vod_moments(opts["vod"], opts.get("limit", 5),
-                                             progress=lambda f, m: progress(None, m), cancel=job.cancel)
+                                             progress=lambda f, m: progress(0.5 * (f or 0), m), cancel=job.cancel)
             elif opts.get("items"):      # picked by hand in Look for clips
                 items = list(opts["items"])
             elif opts.get("best") and src in ("twitch", "both"):   # let it pick the most promising ones

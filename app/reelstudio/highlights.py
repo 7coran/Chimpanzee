@@ -70,10 +70,10 @@ def wide_ass(words, speakers):
 def make(vod, settings, n=8, length=40, progress=None, cancel=None):
     p = progress or (lambda f, m: None)
     p(0.0, "Finding the best moments…")
-    moments = importer.vod_moments(vod, count=n, length=length,
+    moments = importer.vod_moments(vod, count=n, length=length, skip_got=False,   # reels of them don't matter here
                                    progress=lambda f, m: p(0.25 * (f or 0), m), cancel=cancel)
     if not moments:
-        raise RuntimeError("No moments found in that stream (or you've already got them all as reels).")
+        raise RuntimeError("No moments found in that stream.")
     moments.sort(key=lambda m: m["start"])
     work = paths.WORK_DIR / f"highlights-{vod['id']}"
     shutil.rmtree(work, ignore_errors=True)

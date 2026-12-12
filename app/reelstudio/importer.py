@@ -487,7 +487,26 @@ def list_vods(channel, hours=168, limit=10):
     return out[:limit]
 
 
+_SCAN_LOCKS = {}
+_SCAN_LOCKS_GUARD = __import__("threading").Lock()
+
+
 def scan_vod(vod, progress=None, cancel=None):
+    """One at a time per stream: a second job on the same stream (say Highlights straight after Find the best
+    moments) waits for the first and then reuses its scan instead of fighting over the same files."""
+    with _SCAN_LOCKS_GUARD:
+        lock = _SCAN_LOCKS.setdefault(vod["id"], __import__("threading").Lock())
+    if not lock.acquire(blocking=False):
+        if progress:
+            progress(0.0, "Waiting for the other job on this stream to finish listening…")
+        lock.acquire()
+    try:
+        return _scan_vod(vod, progress, cancel)
+    finally:
+        lock.release()
+
+
+def _scan_vod(vod, progress=None, cancel=None):
     """Find the clippable moments in a Twitch VOD without downloading the video: its
     audio (loudness + laughing/screaming/explosions) and its chat replay. The scan is
     saved, so each VOD is only listened to once."""
@@ -525,7 +544,7 @@ def scan_vod(vod, progress=None, cancel=None):
     return scan
 
 
-def vod_moments(vod, count=5, length=30, progress=None, cancel=None):
+def vod_moments(vod, count=5, length=30, progress=None, cancel=None, skip_got=True):
     """The best moments in one past stream, found from its sound and chat (the video isn't downloaded).
     Returns import items, best first, minus ones already got."""
     from .moments import analysis as A
@@ -537,7 +556,7 @@ def vod_moments(vod, count=5, length=30, progress=None, cancel=None):
     out = []
     for m in ms:
         key = f"vodmoment:{vod['id']}:{int(m['start'] // 20)}"
-        if key in done:
+        if skip_got and key in done:
             continue
         why = ", ".join(r.get("label", "") for r in (m.get("reasons") or [])[:2] if r.get("label"))
         st = float(m["start"])
@@ -611,7 +630,15 @@ def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length=30, progres
 
 
 def fetch_vod_section(item, settings, progress=None, cancel=None):
-    """Download just the moment from the VOD (video and sound)."""
+    """Download just the moment from the VOD (video and sound). Two jobs wanting the same moment take turns;
+    the second gets the file the first made."""
+    with _SCAN_LOCKS_GUARD:
+        lock = _SCAN_LOCKS.setdefault("section:" + item["key"], __import__("threading").Lock())
+    with lock:
+        return _fetch_vod_section(item, settings, progress, cancel)
+
+
+def _fetch_vod_section(item, settings, progress=None, cancel=None):
     from yt_dlp.utils import download_range_func
     d = clips_dir(settings) / item["channel"] / "From VODs"
     d.mkdir(parents=True, exist_ok=True)
