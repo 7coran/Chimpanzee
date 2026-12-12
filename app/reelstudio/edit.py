@@ -14,7 +14,8 @@ from . import ffmpeg_tools, paths
 DEFAULT = {"tight": False, "cut_pauses": False, "pause": 0.8, "cold_open": None,
            "hook_text": "", "hook_dur": 2.5, "hook_style": "box",
            "zoom": "",          # "" none / "punch" (quick zoom-ins on the loudest moments) / "push" (slow push-in)
-           "progress": False}   # thin bar across the top that fills up as the reel plays
+           "progress": False,   # thin bar across the top that fills up as the reel plays
+           "speed": 1.0}        # play the whole reel faster (1.1 = 10% quicker; pitch stays the same)
 
 
 def settings_of(project):

@@ -122,6 +122,8 @@ class SpeakerTest:
                                                "otherwise there's nothing to mark the detectors against.",
                                 parent=self.win)
             return
+        if self.app.guard("the test"):
+            return
         todo = [e for e in speaker_test.detectors() if envs.is_installed(group_of(e))]
         if not todo:
             messagebox.showinfo("Reel Studio", "No who's-talking detector is installed yet "

@@ -28,10 +28,13 @@ FIELDS = [
                             "0.6": "3/5 (most face)"}),
     ("game_mode", "Gameplay", {"crop": "Zoomed to fill", "fit_blur": "Whole picture, blurred behind"}),
     ("zoom", "Camera", {"": "Still", "punch": "Zoom in on the loudest moments", "push": "Slow push-in"}),
-    ("progress", "Progress bar", {"off": "None", "on": "Along the top"}),
+    ("progress", "Progress bar", {"off": "None", "on": "Along the top (fills as it plays)"}),
     ("hook", "Title at the start", {"title": "The clip's title, for 2.5 s", "off": "None"}),
     ("hook_style", "Title look", dict(HOOK_STYLES)),
     ("cut_pauses", "Pauses", {"clip": "Keep them", "0.7": "Cut ones over 0.7 s", "1.0": "Cut ones over 1 s"}),
+    ("speed", "Speed", {"1.0": "Normal", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",
+                        "1.25": "Fast (1.25×)"}),
+    ("chat", "Chat read out by TTS", {"on": "In a little chat window (second subtitles)", "off": "Hidden"}),
 ]
 
 
@@ -45,8 +48,14 @@ class LookTab:
                                                 "(Upload) use theirs instead.").pack(anchor="w", pady=(2, 10))
         body = ttk.Frame(f)
         body.pack(fill="both", expand=True)
-        prev = ttk.LabelFrame(body, text=" Preview ", padding=8)
+        prev = ttk.LabelFrame(body, text=" On a clip ", padding=8)
         prev.pack(side="right", fill="y", padx=(12, 0))
+        dia = ttk.LabelFrame(body, text=" Layout (changes as you pick) ", padding=8)
+        dia.pack(side="right", fill="y", padx=(12, 0))
+        self.diagram = tk.Canvas(dia, width=PW, height=PH, highlightthickness=0, bg="#15161a")
+        self.diagram.pack()
+        ttk.Label(dia, style="Muted.TLabel", wraplength=PW, justify="center",
+                  text="A plain drawing - no video needed.").pack(pady=(6, 0))
         form = ttk.Frame(body)
         form.pack(side="left", fill="both", expand=True, anchor="n")
 
@@ -55,7 +64,7 @@ class LookTab:
         self.start_cb = ttk.Combobox(form, textvariable=self.start, state="readonly", width=40)
         self.start_cb.grid(row=0, column=1, sticky="w", padx=8)
         self.start_cb.bind("<<ComboboxSelected>>", lambda e: self._start_from())
-        lk = ttk.Label(form, text="see them all side by side", style="Link.TLabel", cursor="hand2")
+        lk = ttk.Label(form, text="compare all", style="Link.TLabel", cursor="hand2")
         lk.grid(row=0, column=2, sticky="w")
         lk.bind("<Button-1>", lambda e: app.compare_looks())
         ttk.Separator(form).grid(row=1, column=0, columnspan=3, sticky="ew", pady=8)
@@ -67,13 +76,17 @@ class LookTab:
             cb.grid(row=2 + i, column=1, sticky="w", padx=8)
             cb.bind("<<ComboboxSelected>>", lambda e: self._changed())
             self.vars[key], self.maps[key], self.boxes[key] = v, mp, cb
-        lk = ttk.Label(form, text="see every caption style side by side", style="Link.TLabel", cursor="hand2")
+        lk = ttk.Label(form, text="compare styles", style="Link.TLabel", cursor="hand2")
         lk.grid(row=2, column=2, sticky="w")
         lk.bind("<Button-1>", lambda e: app.compare_looks(styles=True))
+        sp = [i for i, (k, _, _) in enumerate(FIELDS) if k == "speed"][0]
+        lk = ttk.Label(form, text="compare speeds", style="Link.TLabel", cursor="hand2")
+        lk.grid(row=2 + sp, column=2, sticky="w")
+        lk.bind("<Button-1>", lambda e: app.compare_looks(styles="speeds"))
         r = 2 + len(FIELDS)
         self.sound = tk.BooleanVar(value=bool(app.settings.get("sound_tags", True)))
         c = ttk.Checkbutton(form, text="Name sounds as small text - (laughing), (explosion)", variable=self.sound,
-                            command=lambda: app.settings.set("sound_tags", bool(self.sound.get())))
+                            command=lambda: (app.settings.set("sound_tags", bool(self.sound.get())), self.draw()))
         c.grid(row=r, column=1, columnspan=2, sticky="w", pady=(8, 0))
         tip(c, "A best guess from the sound: clear for laughing, screaming, explosions and music, less sure about "
                "groans vs sighs. Wordless voice shows as (indistinct). Fix one by double-clicking it on the "
@@ -107,6 +120,7 @@ class LookTab:
         if cur:
             self.start.set(presets.label(cur))
             self._load(cur.get("settings") or {})
+        self.diagram.after(50, self.draw)
         theme.style_text(self.canvas)
         self.prev_note.configure(text="Press Show me to see it on your newest clip.")
 
@@ -131,6 +145,10 @@ class LookTab:
                 val = val or "box"
             elif key == "cut_pauses":
                 val = val if val in mp else "clip"
+            elif key == "chat":
+                val = "off" if val == "off" else "on"
+            elif key == "speed":
+                val = val if val in mp else "1.0"
             elif key == "style_id":
                 val = val or "condensed"
             self.vars[key].set(mp.get(val, next(iter(mp.values()))))
@@ -153,6 +171,98 @@ class LookTab:
 
     def _changed(self):
         self.saved.configure(text="not saved yet")
+        self.draw()
+
+    # ------------------------------------------------------------------ plain diagram (no video)
+    def draw(self):
+        from ..layout import BUBBLE, BUBBLE_TOP, caption_y, panels
+        c = self.diagram
+        c.delete("all")
+        v = self.values()
+        k = PW / OUT_W
+        lay = v.get("layout") or "split_top"
+        ratio = float(v.get("ratio") or 0.4)
+        pn = panels(lay, ratio)
+        st = next((x for x in self.app.styles if x["id"] == v.get("style_id")), {}) or {}
+
+        def box(r, fill, label, sub=""):
+            x, y, w, h = (q * k for q in r)
+            c.create_rectangle(x, y, x + w, y + h, fill=fill, outline="#2a2d36")
+            c.create_text(x + 6, y + h - 4, text=label + ("  " + sub if sub else ""), anchor="sw",
+                          fill="#c8c8d0", font=("Segoe UI", 7, "bold"))
+
+        if pn["game"]:
+            blur = v.get("game_mode") == "fit_blur"
+            box(pn["game"], "#24384f" if not blur else "#1f2a38", "GAMEPLAY",
+                "whole picture, blurred behind" if blur else "zoomed to fill")
+            if blur:
+                x, y, w, h = (q * k for q in pn["game"])
+                c.create_rectangle(x + w * 0.08, y + h * 0.3, x + w * 0.92, y + h * 0.7, outline="#5c7a9c",
+                                   dash=(3, 2))
+        if pn["face"]:
+            if lay == "face_bubble":
+                x = (OUT_W - BUBBLE) / 2 * k
+                y, sz = BUBBLE_TOP * k, BUBBLE * k
+                rr = sz * 0.12
+                c.create_polygon(x + rr, y, x + sz - rr, y, x + sz, y, x + sz, y + rr, x + sz, y + sz - rr,
+                                 x + sz, y + sz, x + sz - rr, y + sz, x + rr, y + sz, x, y + sz, x, y + sz - rr,
+                                 x, y + rr, x, y, smooth=True, fill="#4a3b52", outline="#ffffff", width=2)
+                c.create_text(x + sz / 2, y + sz / 2, text="FACE", fill="#e8e8ee", font=("Segoe UI", 10, "bold"))
+            else:
+                box(pn["face"], "#4a3b52", "FACECAM", f"{int(ratio * 100)}% of the screen")
+        if v.get("zoom") in ("punch", "push"):
+            m = 10
+            c.create_rectangle(m, m, PW - m, PH - m, outline="#FFD400", dash=(4, 3))
+            c.create_text(PW / 2, PH - 34, text="zooms in on loud moments" if v["zoom"] == "punch" else
+                          "slowly pushes in", fill="#FFD400", font=("Segoe UI", 8))
+        if v.get("progress"):
+            c.create_rectangle(0, 0, PW * 0.6, 4, fill="#FFD400", outline="")
+        if v.get("speed") not in (None, "", "1.0"):
+            c.create_rectangle(PW - 58, 12, PW - 10, 30, fill="#FFD400", outline="")
+            c.create_text(PW - 34, 21, text=f"{v['speed']}×", fill="#111", font=("Segoe UI", 8, "bold"))
+        if v.get("hook") == "title":
+            hs = v.get("hook_style") or "box"
+            y = 34
+            if hs == "box":
+                c.create_rectangle(PW / 2 - 70, y - 11, PW / 2 + 70, y + 11, fill="#ffffff", outline="")
+                c.create_text(PW / 2, y, text="The clip's title", fill="#111111", font=("Segoe UI", 9, "bold"))
+            elif hs == "red":
+                c.create_rectangle(PW / 2 - 70, y - 11, PW / 2 + 70, y + 11, fill="#e0242b", outline="")
+                c.create_text(PW / 2, y, text="The clip's title", fill="#ffffff", font=("Segoe UI", 9, "bold"))
+            else:
+                c.create_text(PW / 2 + 1, y + 1, text="THE CLIP'S TITLE", fill="#000000", font=("Segoe UI", 11, "bold"))
+                c.create_text(PW / 2, y, text="THE CLIP'S TITLE", fill="#ffffff", font=("Segoe UI", 11, "bold"))
+            c.create_text(PW / 2, y + 18, text="(first 2.5 s)", fill="#9aa0ad", font=("Segoe UI", 7))
+        # captions
+        pos = v.get("caption_pos") or "split"
+        cy = caption_y(lay, ratio, pos) * k
+        words = ["YOU", "SAID", "WHAT?"] if st.get("uppercase", True) else ["you", "said", "what?"]
+        txt_c, hi_c = st.get("text_color", "#FFFFFF"), st.get("highlight_color", "#FFE600")
+        fnt = ("Segoe UI", -max(11, min(26, int(float(st.get("size", 90)) * k * 0.8))), "bold")
+        if st.get("box"):
+            c.create_rectangle(PW / 2 - 70, cy - 12, PW / 2 + 70, cy + 12, fill=st.get("box_color", "#000000"),
+                               outline="")
+            c.create_text(PW / 2, cy, text=" ".join(words), fill=st.get("box_text_color", "#FFFFFF"), font=fnt)
+        else:
+            full = " ".join(words)
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1), (0, 2)):
+                c.create_text(PW / 2 + dx, cy + dy, text=full, fill=st.get("outline_color", "#000000"), font=fnt)
+            c.create_text(PW / 2, cy, text=full, fill=txt_c, font=fnt)
+            if st.get("highlight_style") != "none" and st.get("mode") in ("highlight", "reveal", "karaoke", "dim"):
+                from tkinter import font as tkfont
+                fm = tkfont.Font(font=fnt)
+                x0 = PW / 2 - fm.measure(full) / 2
+                c.create_text(x0 + fm.measure(words[0] + " "), cy, text=words[1], anchor="w", fill=hi_c, font=fnt)
+        c.create_text(PW - 6, cy + 16, text=st.get("name", ""), anchor="e", fill="#9aa0ad", font=("Segoe UI", 7))
+        y2 = cy + 26
+        if self.sound.get():
+            c.create_text(PW / 2, y2, text="(laughing)", fill="#d0d0d8", font=("Segoe UI", 8, "italic"))
+            y2 += 18
+        if v.get("chat") != "off":
+            c.create_rectangle(16, y2, 160, y2 + 26, fill="#18181b", outline="#9147ff")
+            c.create_text(22, y2 + 7, text="viewer", anchor="w", fill="#bf94ff", font=("Segoe UI", 7, "bold"))
+            c.create_text(22, y2 + 18, text="the message TTS read out", anchor="w", fill="#ffffff",
+                          font=("Segoe UI", 7))
 
     def save(self):
         items = presets.load()

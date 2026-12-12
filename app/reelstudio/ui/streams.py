@@ -53,12 +53,15 @@ class StreamsPanel:
         ttk.Checkbutton(a, text="and post them", variable=self.post).pack(side="left", padx=(12, 0))
         ttk.Button(a, text="Watch on Twitch", command=self.watch).pack(side="right")
         ttk.Button(a, text="Download whole stream", command=self.download).pack(side="right", padx=6)
-        hb = ttk.Button(a, text="🎬 Highlights video", command=self.highlights)
-        hb.pack(side="right")
+        tb = ttk.Button(a, text="😂 Laughs & TTS", command=lambda: self.review("tts"))
+        tb.pack(side="right", padx=(0, 6))
+        hb = ttk.Button(a, text="🎬 Review & highlights", command=lambda: self.review("best"))
+        hb.pack(side="right", padx=(0, 6))
         from .tooltip import tip
-        tip(hb, "One widescreen (16:9) video of the stream's best moments in order, each with proper subtitles - "
-                "each person in their own colour, sounds in small brackets. Uses \"how many\" (8-12 suits "
-                "a YouTube highlights video).")
+        tip(hb, "See the stream's best moments over a graph of its laughter. Watch them one by one or all in a "
+                "row, remove the bad ones, then make separate reels or one widescreen video with subtitles.")
+        tip(tb, "The biggest laughs, and the TTS messages that got the biggest laugh - with the laughter and the "
+                "messages around each one. Make a clip of one, or a compilation of the top ones.")
         self.msg = ttk.Label(f, style="Muted.TLabel", text="")
         self.msg.pack(anchor="w", pady=(4, 0))
         self.win = f.winfo_toplevel()
@@ -150,6 +153,8 @@ class StreamsPanel:
         v = self._sel()
         if not v:
             return
+        if self.app.guard("that"):
+            return
         hrs = (v.get("duration") or 0) / 3600
         if not messagebox.askyesno("Reel Studio", f"Download the whole stream ({_hm(v.get('duration') or 0)}, "
                                                   f"roughly {max(1, round(hrs * 2.5))} GB at 1080p)? It opens in "
@@ -166,11 +171,13 @@ class StreamsPanel:
 
         self.app.jobs.submit("import", f"Downloading the stream \"{v['title'][:40]}\"", work, None, done,
                              lambda job, e: self.app.error("Downloading the stream failed", e))
-        self.msg.configure(text="Downloading - see the bar at the bottom of Reel Studio")
+        self.msg.configure(text="Downloading - see the bar at the top of Reel Studio")
 
     def highlights(self):
         v = self._sel()
         if not v:
+            return
+        if self.app.guard("that"):
             return
         try:
             n = max(2, min(30, int(self.count.get())))
@@ -190,6 +197,17 @@ class StreamsPanel:
         self.app.jobs.submit("render", f"Highlights video of \"{v['title'][:40]}\" ({n} moments)", work, None, done,
                              lambda job, e: self.app.error("Making the highlights video failed", e))
         self.msg.configure(text=f"Making a highlights video of the best {n} moments - it opens when it's done")
+
+    def review(self, tab):
+        v = self._sel()
+        if not v:
+            return
+        try:
+            n = max(3, min(30, int(self.count.get())))
+        except Exception:
+            n = 10
+        from .vod_review import VodReview
+        VodReview(self.app, v, tab=tab, count=max(n, 10 if tab != "tts" else 5))
 
     def watch(self):
         v = self._sel()

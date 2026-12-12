@@ -167,6 +167,10 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
             src_words, trim_range = words, None
         if not (project.get("captions_on", True) and has_words):
             src_words = []
+        if project.get("chat_window", True) is False:   # the look hides chat read out by TTS
+            chat_ids = {k for k, v in ((project.get("transcript") or {}).get("speakers") or {}).items()
+                        if v.get("chat")}
+            src_words = [w for w in src_words if w.get("spk") not in chat_ids]
         ass, _ = captions.build_ass(src_words, (project.get("transcript") or {}).get("speakers"),
                                     style, ltype, ratio, project.get("caption_pos", "split"), trim_range,
                                     y_override=caption_y_over_cover(project, cover), hook=hook)
@@ -231,6 +235,13 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
     ltype = project["layout"].get("type", "split_top")
     fps = out_fps(project, settings.get("fps"))
     plain = edit_mod.is_plain(project)
+    try:
+        speed = min(2.0, max(0.5, float(edit_mod.settings_of(project).get("speed") or 1.0)))
+    except (TypeError, ValueError):
+        speed = 1.0
+    if preview_seconds is not None and preview_seconds < 10:
+        speed = 1.0   # stills and tiny previews: no point
+    tempo = f"atempo={speed:.3f}," if abs(speed - 1) > 0.01 else ""
     d = _job_dir()
     try:
         if plain:
@@ -243,8 +254,9 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             graph = build_graph(project, d, styles, offset=offset, fps=fps)
             args = _inputs(project, start, dur, ltype)
             audio_map = ["-map", "0:a:0"]
-            if info.get("has_audio") and settings.get("loudnorm", True):
-                audio_map = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] + audio_map
+            af = tempo + ("loudnorm=I=-14:TP=-1.5:LRA=11" if settings.get("loudnorm", True) else "")
+            if info.get("has_audio") and af.strip(","):
+                audio_map = ["-af", af.strip(",")] + audio_map
         else:
             # edited timeline: each piece is its own input, joined with concat
             segs = edit_mod.segments(project)
@@ -266,7 +278,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             if info.get("has_audio"):
                 pre.append(f"{labels}concat=n={n}:v=1:a=1[catv][cata0]")
                 ln = ",loudnorm=I=-14:TP=-1.5:LRA=11" if settings.get("loudnorm", True) else ""
-                pre.append(f"[cata0]anull{ln}[cata]")
+                pre.append(f"[cata0]{tempo}anull{ln}[cata]")
             else:
                 pre.append(f"{labels}concat=n={n}:v=1:a=0[catv]")
             words = edit_mod.timeline_words((project.get("transcript") or {}).get("words") or [], segs)
@@ -276,9 +288,15 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             audio_map = ["-map", "[cata]"]
         enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
         fast = bool(settings.get("fast_preview"))
+        vlabel = "[vout]"
+        if tempo:   # faster reel: speed up the finished picture (captions and bar included, so all stays in sync)
+            graph += f";[vout]setpts=PTS/{speed:.3f},fps={fps or 60}[vspd]"
+            vlabel = "[vspd]"
+            dur = dur / speed
         if fast:   # the editor's Play: small and quick, it's only for watching
-            graph += ";[vout]scale=540:960:flags=fast_bilinear,fps=30[vfast]"
-        args += ["-filter_complex", graph, "-map", "[vfast]" if fast else "[vout]"]
+            graph += f";{vlabel}scale=540:960:flags=fast_bilinear,fps=30[vfast]"
+            vlabel = "[vfast]"
+        args += ["-filter_complex", graph, "-map", vlabel]
         if info.get("has_audio"):
             args += audio_map + ["-c:a", "aac", "-b:a", "128k" if fast else "192k", "-ar", "48000", "-ac", "2"]
         if fast:

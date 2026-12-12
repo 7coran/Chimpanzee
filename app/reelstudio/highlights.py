@@ -67,14 +67,20 @@ def wide_ass(words, speakers):
     return head + "\n".join(out) + "\n"
 
 
-def make(vod, settings, n=8, length=40, progress=None, cancel=None):
+def make(vod, settings, n=8, length=40, progress=None, cancel=None, moments=None, name="highlights",
+         keep_order=False):
+    """One 16:9 video of a stream's moments with subtitles. Pass moments (import items) to use your own
+    picks; items with msg_text (a TTS message) show that message on screen as it's read out."""
     p = progress or (lambda f, m: None)
     p(0.0, "Finding the best moments…")
-    moments = importer.vod_moments(vod, count=n, length=length, skip_got=False,   # reels of them don't matter here
-                                   progress=lambda f, m: p(0.25 * (f or 0), m), cancel=cancel)
+    if moments is None:
+        moments = importer.vod_moments(vod, count=n, length=length, skip_got=False,   # reels don't matter here
+                                       progress=lambda f, m: p(0.25 * (f or 0), m), cancel=cancel)
+    moments = list(moments)
     if not moments:
         raise RuntimeError("No moments found in that stream.")
-    moments.sort(key=lambda m: m["start"])
+    if not keep_order:
+        moments.sort(key=lambda m: m["start"])
     work = paths.WORK_DIR / f"highlights-{vod['id']}"
     shutil.rmtree(work, ignore_errors=True)
     (work / "fonts").mkdir(parents=True)
@@ -105,8 +111,16 @@ def make(vod, settings, n=8, length=40, progress=None, cancel=None):
             (work / f"s{i}.ass").write_text(wide_ass(words, speakers), encoding="utf-8")
             (work / f"t{i}.txt").write_text(stamp, encoding="utf-8")
             dur = float(proj["info"]["duration"])
+            msg = ""
+            if m.get("msg_text"):
+                (work / f"m{i}.txt").write_text(f"{m.get('msg_name') or 'chat'}: {m['msg_text']}"[:90],
+                                                encoding="utf-8")
+                a0 = max(0.0, float(m["msg_t"]) - float(m["start"]) - 0.3)
+                msg = (f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=m{i}.txt:fontsize=40:"
+                       f"fontcolor=white:box=1:boxcolor=0x18181b@0.92:boxborderw=18:x=(w-tw)/2:y=h-th-150:"
+                       f"enable='between(t,{a0:.2f},{a0 + 7:.2f})',")
             vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
-                  f"setsar=1,fps=60,ass=s{i}.ass:fontsdir=fonts,"
+                  f"setsar=1,fps=60,ass=s{i}.ass:fontsdir=fonts,{msg}"
                   f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=t{i}.txt:fontsize=26:fontcolor=white@0.75:"
                   f"box=1:boxcolor=black@0.35:boxborderw=8:x=28:y=24:enable='lt(t,3)',"
                   f"fade=t=in:st=0:d=0.25,fade=t=out:st={max(0.0, dur - 0.3):.2f}:d=0.3,format=yuv420p")
@@ -136,7 +150,7 @@ def make(vod, settings, n=8, length=40, progress=None, cancel=None):
             raise RuntimeError(f"Couldn't join the moments: {res.stderr.strip()[-300:]}")
         out_dir = Path(settings.get("output_dir") or paths.default_output_dir())
         out_dir.mkdir(parents=True, exist_ok=True)
-        final = out_dir / f"{safe_filename(vod['title'], 70)} - highlights.mp4"
+        final = out_dir / f"{safe_filename(vod['title'], 70)} - {name}.mp4"
         shutil.move(str(joined), str(final))
         p(1.0, "Highlights ready")
         return final

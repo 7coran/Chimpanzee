@@ -23,6 +23,8 @@ DEFAULT = {
     "game_mode": "",           # "" = clip's, else crop / fit_blur
     "zoom": "",                # "" none / punch (zoom in on the loudest moments) / push (slow push-in)
     "progress": False,         # progress bar along the top
+    "chat": "",                # "" keep / on / off: chat read out by TTS shown in a little window
+    "speed": "",               # "" keep / "1.0" / "1.1" / "1.2" / "1.25": play the reel faster
     "max_len": 0,              # 0 = no limit, else seconds
     "hashtags": "",            # "" = clip/default hashtags
     "trial": False,            # Instagram: post as a Trial Reel
@@ -89,6 +91,13 @@ def changes_for(account, project):
         ch["layout.game_mode"] = s["game_mode"]
     ch["edit.zoom"] = s["zoom"] or ""
     ch["edit.progress"] = bool(s["progress"])
+    if s.get("speed"):
+        try:
+            ch["edit.speed"] = float(s["speed"])
+        except ValueError:
+            pass
+    if s.get("chat") in ("on", "off"):
+        ch["chat_window"] = s["chat"] == "on"
     if s["hashtags"]:
         ch["hashtags"] = s["hashtags"]
     if s["max_len"]:
@@ -149,6 +158,10 @@ def short_note(s, styles=None):
         bits.append({"punch": "punch-ins", "push": "push-in"}[s["zoom"]])
     if s["progress"]:
         bits.append("progress bar")
+    if s.get("speed") and s["speed"] not in ("1", "1.0"):
+        bits.append(f"{s['speed']}× speed")
+    if s.get("hook") == "off":
+        bits.append("no title")
     if s["caption_pos"] and s["caption_pos"] != "split":
         bits.append({"lower": "low captions", "center": "mid captions", "upper": "high captions"}.get(
             s["caption_pos"], ""))

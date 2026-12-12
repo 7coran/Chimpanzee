@@ -75,7 +75,7 @@ class App:
         self.nb = ttk.Notebook(top)
         self.nb.pack(fill="both", expand=True)
         self.clips_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
-        self.activity = ttk.Frame(self.clips_box)
+        self.activity = ttk.Frame(top)   # above every tab, so progress is always in view
         self.act_lbl = ttk.Label(self.activity, style="Bold.TLabel")
         self.act_lbl.pack(side="left")
         self.act_bar = ttk.Progressbar(self.activity, mode="determinate", maximum=1.0, length=260)
@@ -490,7 +490,27 @@ class App:
         waiting = len(act) - 1
         self.act_more.configure(text=f"+ {waiting} more waiting or running" if waiting > 0 else "")
         if not self.activity.winfo_ismapped():
-            self.activity.pack(fill="x", pady=(0, 4), before=self.cnb)
+            self.activity.pack(fill="x", pady=(0, 4), before=self.nb)
+
+    BIG_LANES = ("import", "render", "speech", "analyse", "install")
+
+    def busy(self):
+        """The job that's running now, if any (the editor's quick preview doesn't count)."""
+        act = [j for j in self.jobs.active() if j.lane in self.BIG_LANES and not j.title.startswith("Preview of")]
+        return (sorted(act, key=lambda j: j.status != "running") or [None])[0]
+
+    def guard(self, what="that"):
+        """One job at a time: True (and an explanation) if something is already going."""
+        j = self.busy()
+        if not j:
+            return False
+        pct = f" ({int(j.progress * 100)}%)" if j.progress else ""
+        n = len([x for x in self.jobs.active() if x.lane in self.BIG_LANES])
+        messagebox.showinfo(APP_NAME, f"Still working on: {j.title}{pct}" + (f" and {n - 1} more step(s)" if n > 1
+                                                                              else "") +
+                            f".\n\nTo keep things from clashing, {what} can start once it's done. The bar at the "
+                            "top shows how far along it is, and has a Cancel button.")
+        return True
 
     def _cancel_shown(self):
         j = getattr(self, "_shown_job", None)
@@ -873,8 +893,8 @@ class App:
         SpeakerTest(self)
 
     def compare_looks(self, styles=False):
-        """Every preset (or caption style) side by side on the clip selected in My clips (or the newest ready
-        one)."""
+        """Every preset (or caption style, or "speeds") side by side on the clip selected in My clips (or the
+        newest ready one)."""
         sel = [p for p in self.clips.selected() if (self.projects[p].get("status") or {}).get("captions") == "done"]
         if not sel:
             ready = [p for p in self.projects.values() if (p.get("status") or {}).get("captions") == "done"]
@@ -883,7 +903,8 @@ class App:
         if not sel:
             messagebox.showinfo(APP_NAME, "Get a clip first - the comparison is made from one of your clips.")
             return
-        (self.render_every_style if styles else self.render_every_preset)(sel[0])
+        {True: self.render_every_style, False: self.render_every_preset,
+         "speeds": self.render_every_speed}[styles](sel[0])
         self.status(f"Making '{self.projects[sel[0]]['name']}' side by side - it opens when it's done")
 
     def use_look(self, pids, letter):
@@ -913,6 +934,13 @@ class App:
               {"style_id": st["id"], "captions_on": True}) for i, st in enumerate(self.styles)]
         self._render_variants(pid, v, "all caption styles")
 
+    def render_every_speed(self, pid):
+        """The clip at normal speed and a few faster ones (its look otherwise unchanged), side by side."""
+        v = [(str(i + 1), name, note, {"edit.speed": sp}) for i, (sp, name, note) in enumerate(
+            [(1.0, "Normal", "as it happened"), (1.1, "1.1x", "10% quicker - hardly noticed"),
+             (1.2, "1.2x", "snappier"), (1.25, "1.25x", "fast - voices start to sound rushed")])]
+        self._render_variants(pid, v, "speeds")
+
     def _render_variants(self, pid, variants, what):
         """variants: [(tag, name, note, project changes)] -> one side-by-side video, opened when done."""
         import shutil
@@ -921,6 +949,8 @@ class App:
         p = self.projects[pid]
         if (p.get("status") or {}).get("captions") != "done":
             messagebox.showinfo(APP_NAME, "Make this clip's captions first (right-click → Make captions).")
+            return
+        if self.guard("the side-by-side video"):
             return
         base = render.output_name(p, self.settings)
         out = base.with_name(f"{base.stem} - {what}.mp4")
@@ -1052,6 +1082,10 @@ class App:
         """Home tab's Import and post: list new clips, download each, then run each
         through face → captions → per-preset render → post."""
         from .. import importer
+        if not opts.get("auto") and self.guard("getting clips"):
+            return
+        if opts.get("auto") and self.busy():
+            return   # checking by itself: try again next time
         if not ffmpeg_tools.have_ffmpeg():
             self.download_ffmpeg(then=lambda: self.start_import(opts))
             return

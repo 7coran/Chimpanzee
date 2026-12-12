@@ -36,12 +36,11 @@ STARTERS = [
     {"letter": "B", "name": "Karaoke", "sites": ["all"],
      "why": "Yellow sweeps across each word like a sing-along; a bar along the top shows how long is left. "
             "Smaller face, more gameplay.",
-     "settings": _p("karaoke", layout="split_top", ratio=0.33, caption_pos="split", progress=True,
-                    hook_style="bold")},
+     "settings": _p("karaoke", layout="split_top", ratio=0.33, caption_pos="split", progress=True, hook="off")},
     {"letter": "C", "name": "Subtitles", "sites": ["all"],
      "why": "Whole sentences on a dark band near the bottom, like TV. Half face, half gameplay, and the whole game "
             "picture is shown on a blurred background instead of zoomed in.",
-     "settings": _p("subtitle", layout="split_top", ratio=0.5, game_mode="fit_blur", caption_pos="lower")},
+     "settings": _p("subtitle", layout="split_top", ratio=0.5, game_mode="fit_blur", caption_pos="lower", hook="off")},
     {"letter": "D", "name": "Face Bubble", "sites": ["all"],
      "why": "Gameplay fills the screen with the streamer in a round bubble; a purple box jumps to each word. "
             "Best when the game is the show.",
@@ -49,7 +48,7 @@ STARTERS = [
     {"letter": "E", "name": "Who's Talking", "sites": ["all"],
      "why": "Each person's words in their own colour. Half and half split so both faces read clearly. "
             "Best for chats with guests.",
-     "settings": _p("duo_tags", layout="split_top", ratio=0.5, caption_pos="split", hook_style="bold")},
+     "settings": _p("duo_tags", layout="split_top", ratio=0.5, caption_pos="split", hook="off")},
     {"letter": "F", "name": "Push-in", "sites": ["all"],
      "why": "The picture slowly pushes in over the whole clip, building tension; a full line fills in word by "
             "word. Good for stories.",
@@ -57,11 +56,10 @@ STARTERS = [
     {"letter": "G", "name": "Punch-in", "sites": ["all"],
      "why": "Snaps in close on the loudest moments (shouts, laughs, reactions), with tilted comic lettering. "
             "Loud and fun.",
-     "settings": _p("comic", layout="split_top", ratio=0.4, zoom="punch", caption_pos="split", hook_style="bold")},
+     "settings": _p("comic", layout="split_top", ratio=0.4, zoom="punch", caption_pos="split", hook="off")},
     {"letter": "H", "name": "Game on Top", "sites": ["all"],
      "why": "Flipped: gameplay on top, face below, with round bouncy pink-highlight captions and a progress bar.",
-     "settings": _p("bubble", layout="split_bottom", ratio=0.4, caption_pos="split", progress=True,
-                    hook_style="box")},
+     "settings": _p("bubble", layout="split_bottom", ratio=0.4, caption_pos="split", progress=True, hook="off")},
     {"letter": "I", "name": "TikTok", "sites": ["all"],
      "why": "Black text on white boxes, normal case - the look of text typed in the TikTok app. Feels native, "
             "not edited.",
@@ -69,8 +67,7 @@ STARTERS = [
     {"letter": "J", "name": "Neon", "sites": ["all"],
      "why": "Glowing cyan captions, face in a bubble over the whole game picture on a blurred background, and a "
             "slow push-in.",
-     "settings": _p("neon", layout="face_bubble", game_mode="fit_blur", zoom="push", caption_pos="center",
-                    hook_style="bold")},
+     "settings": _p("neon", layout="face_bubble", game_mode="fit_blur", zoom="push", caption_pos="center", hook="off")},
     {"letter": "K", "name": "Rainbow", "sites": ["all"],
      "why": "Two big words at a time in a new colour every time, bouncing in, plus zoom-ins on the big moments "
             "and a progress bar. Maximum energy.",
@@ -79,12 +76,12 @@ STARTERS = [
     {"letter": "L", "name": "Big Words", "sites": ["all"],
      "why": "Normal-size captions where the key words (shouts, numbers, swears, hype words) blow up big in red. "
             "Small face, lots of gameplay.",
-     "settings": _p("big_word", layout="split_top", ratio=0.33, caption_pos="split", hook_style="box")},
+     "settings": _p("big_word", layout="split_top", ratio=0.33, caption_pos="split", hook="off")},
     {"letter": "M", "name": "Story", "sites": ["all"],
      "why": "Proper subtitles like a long-form gaming channel: full sentences in normal case, each person in "
             "their own colour, sounds in small brackets (laughing), (explosion). No pauses cut.",
-     "settings": _p("story", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box",
-                    cut_pauses="off")},
+     "settings": _p("story", layout="split_top", ratio=0.4, caption_pos="lower",
+                    cut_pauses="off", hook="off")},
 ]
 
 
@@ -101,10 +98,22 @@ def fits(p, platform):
 RENAMED = {'Karaoke + bar': 'Karaoke', 'Calm subtitles': 'Subtitles', 'Face bubble': 'Face Bubble', "Who's talking": "Who's Talking", 'Slow push-in': 'Push-in', 'Punch-in zooms': 'Punch-in', 'Game on top': 'Game on Top', 'TikTok classic': 'TikTok', 'Neon bubble': 'Neon', 'Rainbow hype': 'Rainbow', 'Big words': 'Big Words', 'Story subtitles': 'Story'}
 
 
+STARTERS_REV = 2   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
+
+
 def load():
     data = load_json(FILE, None)
     if not isinstance(data, list) or {p.get("name") for p in data} <= OLD_STARTERS:
-        data = [dict(p, settings=dict(p["settings"])) for p in STARTERS]   # first run, or only the old starters
+        data = [dict(p, settings=dict(p["settings"]), rev=STARTERS_REV) for p in STARTERS]   # first run / old set
+        save(data)
+    elif any(p.get("rev", 1) < STARTERS_REV and p.get("name") in {x["name"] for x in STARTERS} for p in data):
+        by_name = {x["name"]: x for x in STARTERS}
+        for p in data:
+            st = by_name.get(p.get("name"))
+            if st and p.get("rev", 1) < STARTERS_REV and not p.get("edited"):
+                p["settings"] = dict(st["settings"])
+                p["why"] = st["why"]
+            p["rev"] = STARTERS_REV
         save(data)
     elif any(p.get("name") in RENAMED for p in data):
         for p in data:

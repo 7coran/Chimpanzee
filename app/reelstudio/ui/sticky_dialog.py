@@ -59,11 +59,14 @@ class StickyDialog:
                                                                                      "background"},
             "zoom": {"": "No zooms", "punch": "Zoom in on the loudest moments", "push": "Slow push-in"},
             "progress": {"off": "No progress bar", "on": "Progress bar along the top"},
+            "speed": {"": KEEP, "1.0": "Normal speed", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",
+                      "1.25": "Fast (1.25×)"},
+            "chat": {"": KEEP, "on": "Chat read out by TTS in a little window", "off": "Hide chat read out by TTS"},
             "max_len": {0: "No limit", 15: "15 seconds", 30: "30 seconds", 45: "45 seconds", 60: "60 seconds",
                         90: "90 seconds"},
         }
         labels = [("style_id", "Caption style"), ("caption_pos", "Caption position"), ("layout", "Layout"),
-                  ("ratio", "Face size"), ("game_mode", "Gameplay"), ("zoom", "Camera"), ("progress", "Progress bar"),
+                  ("ratio", "Face size"), ("game_mode", "Gameplay"), ("zoom", "Camera"), ("progress", "Progress bar"), ("speed", "Speed"), ("chat", "TTS chat"),
                   ("hook", "Hook title"), ("hook_style", "Hook look"), ("cold_open", "Cold open"),
                   ("tight", "Start / end"), ("cut_pauses", "Pauses"), ("max_len", "Longest reel")]
         self.vars = {}
@@ -116,6 +119,7 @@ class StickyDialog:
             out["trial"] = bool(self.trial.get())
             out.pop("enabled", None)
             self.preset["settings"] = out
+            self.preset["edited"] = True
             self.preset["name"] = self.name.get().strip() or f"Preset {self.preset['letter']}"
             items = presets_mod.load()
             items = [x for x in items if x["letter"] != self.preset["letter"]] + [self.preset]
