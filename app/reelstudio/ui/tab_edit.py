@@ -13,7 +13,7 @@ from ..util import fmt_time, log
 from . import theme
 
 FACE_C, GAME_C = "#FFD400", "#00C8FF"
-PREV_W = 230
+PREV_W = 270
 PREV_H = int(PREV_W * OUT_H / OUT_W)
 
 
@@ -30,6 +30,12 @@ class EditTab:
         self._still_token = 0
         self._still_after = None
         self._loading = False
+        self.undo_stack, self.redo_stack = [], []
+        self._snap = None           # the clip's edit state as of the last change, for undo
+        self._restoring = False
+        self._preview_key = None    # what the current playable preview was made from
+        self._preview_busy = False
+        self._src_hover = False
         self.frame = ttk.Frame(parent, padding=8)
         self._build()
         self.load(None)
@@ -42,7 +48,7 @@ class EditTab:
         ttk.Label(head, textvariable=self.title_var, style="Title.TLabel").pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.job_var = tk.StringVar()
         ttk.Label(head, textvariable=self.job_var, style="Muted.TLabel").pack(side="left", padx=12)
-        ttk.Button(head, text="Render reel", command=self._render).pack(side="right")
+        ttk.Button(head, text="Render reel", style="Accent.TButton", command=self._render).pack(side="right")
         ttk.Button(head, text="Test render (5 s)", command=self._test_render).pack(side="right", padx=6)
         ttk.Button(head, text="Post…", command=self._post).pack(side="right")
         ttk.Button(head, text="A/B test…", command=self._ab).pack(side="right", padx=6)
@@ -53,6 +59,8 @@ class EditTab:
         top = ttk.Frame(self.frame)
         top.pack(fill="both", expand=True, pady=(8, 0))
         # source
+        self._right = ttk.LabelFrame(top, text=" Reel preview ", padding=6)
+        self._right.pack(side="right", fill="y", padx=(8, 0))   # packed first so it always keeps its width
         left = ttk.LabelFrame(top, text=" Source clip — drag the yellow box onto the face, the blue box over the gameplay ",
                               padding=6)
         left.pack(side="left", fill="both", expand=True)
@@ -64,27 +72,54 @@ class EditTab:
         self.src.bind("<ButtonRelease-1>", self._release)
         self.src.bind("<Motion>", self._hover)
         self.src.bind("<Double-1>", self._dbl)
-        tl = ttk.Frame(left)
-        tl.pack(fill="x", pady=(6, 0))
+        self.src.bind("<Enter>", lambda e: self._set_src_hover(True))
+        self.src.bind("<Leave>", lambda e: self._set_src_hover(False))
+        # timeline: sound wave, words, what's kept, playhead
+        from .timeline import Timeline
         self.time_var = tk.DoubleVar(value=0)
-        self.scale = ttk.Scale(tl, from_=0, to=1, variable=self.time_var, command=self._scrub)
-        self.scale.pack(side="left", fill="x", expand=True)
-        self.time_lbl = ttk.Label(tl, text="0:00 / 0:00", width=14)
-        self.time_lbl.pack(side="left", padx=6)
+        self.scale = ttk.Scale(left, from_=0, to=1, variable=self.time_var, command=self._scrub)   # not shown
+        self.timeline = Timeline(left, on_seek=self.seek, on_trim=self._trim_dragged, on_word=self._edit_word)
+        self.timeline.pack(fill="x", pady=(6, 0))
         tr = ttk.Frame(left)
-        tr.pack(fill="x", pady=(4, 0))
-        ttk.Button(tr, text="Start here", command=self._set_start).pack(side="left")
-        ttk.Button(tr, text="End here", command=self._set_end).pack(side="left", padx=4)
-        ttk.Button(tr, text="Use whole clip", command=self._clear_trim).pack(side="left")
+        tr.pack(fill="x", pady=(6, 0))
+        from .tooltip import tip
+        self.undo_btn = ttk.Button(tr, text="↶", width=3, command=self.undo, takefocus=0)
+        self.undo_btn.pack(side="left")
+        tip(self.undo_btn, "Undo (Ctrl+Z)")
+        self.redo_btn = ttk.Button(tr, text="↷", width=3, command=self.redo, takefocus=0)
+        self.redo_btn.pack(side="left", padx=(2, 10))
+        tip(self.redo_btn, "Redo (Ctrl+Y)")
+        b = ttk.Button(tr, text="⏮", width=3, takefocus=0, command=lambda: self.seek(self._trim_range()[0], True))
+        b.pack(side="left")
+        tip(b, "Back to the start (Home)")
+        self.play_btn = ttk.Button(tr, text="▶  Play reel", style="Accent.TButton", width=12, command=self.toggle_play, takefocus=0)
+        self.play_btn.pack(side="left", padx=2)
+        tip(self.play_btn, "Plays the finished reel with sound - captions, cuts and all (Space)")
+        self.time_lbl = ttk.Label(tr, text="0:00 / 0:00", width=16)
+        self.time_lbl.pack(side="left", padx=8)
+        ttk.Separator(tr, orient="vertical").pack(side="left", fill="y", padx=6)
+        b = ttk.Button(tr, text="Start here", command=self._set_start)
+        b.pack(side="left")
+        tip(b, "Start the reel at the playhead (I). Or drag the yellow handle on the timeline.")
+        b = ttk.Button(tr, text="End here", command=self._set_end)
+        b.pack(side="left", padx=4)
+        tip(b, "End the reel at the playhead (O).")
+        ttk.Button(tr, text="Whole clip", command=self._clear_trim).pack(side="left")
         self.trim_lbl = ttk.Label(tr, style="Muted.TLabel")
         self.trim_lbl.pack(side="left", padx=8)
+        hint = ttk.Label(left, style="Muted.TLabel", text="Space play/pause · ←/→ step (Shift = 1 s) · I/O set "
+                                                          "start/end · Ctrl+Z/Ctrl+Y undo/redo · drag the yellow "
+                                                          "handles to trim · double-click a word to fix it")
+        hint.pack(anchor="w", pady=(4, 0))
         # preview
-        right = ttk.LabelFrame(top, text=" Reel preview ", padding=6)
-        right.pack(side="left", fill="y", padx=(8, 0))
+        right = self._right
         self.prev = tk.Canvas(right, width=PREV_W, height=PREV_H)
         self.prev.pack()
-        self.prev_note = ttk.Label(right, style="Muted.TLabel", text="Captions appear a moment after you stop moving things.")
+        self.prev_note = ttk.Label(right, style="Muted.TLabel", wraplength=PREV_W, justify="center",
+                                   text="Press ▶ or Space to watch the reel with sound.")
         self.prev_note.pack(pady=(4, 0))
+        from .player import Player
+        self.player = Player(self.prev, (PREV_W, PREV_H), on_time=self._play_time, on_end=self._play_ended)
 
         # bottom tabs
         self._build_layout_tab()
@@ -322,8 +357,19 @@ class EditTab:
             self.title_var.set("No clip selected — double-click a clip on the Clips tab")
             self.src.delete("all")
             self.prev.delete("all")
+            if hasattr(self, "player"):
+                self.player.close()
+            self.timeline.set_project(None)
             return
         p = self.proj
+        self.player.close()
+        self._preview_key = None
+        self._set_play_btn()
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self._snap = self._state()
+        self._undo_buttons()
+        self.timeline.set_project(p)
         self.title_var.set(p["name"])
         dur = p["info"]["duration"]
         self.scale.configure(to=max(0.1, dur))
@@ -335,9 +381,233 @@ class EditTab:
 
     def on_project_changed(self):
         if self.proj and not self.drag:
+            self._record()
             self.refresh_controls()
+            self.timeline.draw()
             self.redraw()
-            self._schedule_still()
+            if not self.player.playing:
+                self._schedule_still()
+
+    # ------------------------------------------------------------------ undo / redo
+    VOLATILE = ("status", "output", "posts", "rendered_at", "error", "account_renders", "autopost", "origin",
+                "info", "analysis")
+
+    def _state(self):
+        import copy
+        import json
+        p = self.proj or {}
+        st = {k: copy.deepcopy(v) for k, v in p.items() if k not in self.VOLATILE}
+        return json.dumps(st, sort_keys=True, default=str)
+
+    def _record(self):
+        if self._restoring or not self.proj:
+            return
+        cur = self._state()
+        if self._snap is not None and cur != self._snap:
+            self.undo_stack.append(self._snap)
+            del self.undo_stack[:-100]
+            self.redo_stack.clear()
+        self._snap = cur
+        self._undo_buttons()
+
+    def _restore(self, state):
+        import json
+        p = self.proj
+        for k in [k for k in p if k not in self.VOLATILE]:
+            del p[k]
+        p.update(json.loads(state))
+        self._snap = state
+        self._restoring = True
+        try:
+            self.app.project_changed(self.pid)
+        finally:
+            self._restoring = False
+        self.timeline.draw()
+        self._undo_buttons()
+
+    def undo(self):
+        if self.proj and self.undo_stack:
+            self.redo_stack.append(self._state())
+            self._restore(self.undo_stack.pop())
+            self.app.status("Undone")
+
+    def redo(self):
+        if self.proj and self.redo_stack:
+            self.undo_stack.append(self._state())
+            self._restore(self.redo_stack.pop())
+            self.app.status("Redone")
+
+    def _undo_buttons(self):
+        self.undo_btn.state(["!disabled"] if self.undo_stack else ["disabled"])
+        self.redo_btn.state(["!disabled"] if self.redo_stack else ["disabled"])
+
+    # ------------------------------------------------------------------ timeline, playhead, playback
+    def _trim_range(self):
+        p = self.proj
+        tr = (p.get("trim") or [0, None]) if p else [0, None]
+        return float(tr[0] or 0), float(tr[1] or (p["info"]["duration"] if p else 0))
+
+    def seek(self, t, final=True):
+        if not self.proj:
+            return
+        if self.player.playing:
+            self.player.pause()
+            self._set_play_btn()
+        t = max(0.0, min(float(t), float(self.proj["info"]["duration"]) - 0.02))
+        self.t = t
+        self.time_var.set(t)
+        self.timeline.set_time(t)
+        self._scrub()
+
+    def _trim_dragged(self):
+        self.app.project_changed(self.pid)
+
+    def _edit_word(self, w):
+        from .dialogs import ask_text
+        self.seek(float(w["s"]))
+        new = ask_text(self.app.root, "Fix a word", "What was said:", str(w.get("w", "")))
+        if new is not None and new.strip() and new.strip() != w.get("w"):
+            w["w"] = new.strip()
+            self.app.project_changed(self.pid)
+
+    def _segs(self):
+        from .. import edit as edit_mod
+        return edit_mod.segments(self.proj)
+
+    def _src_to_reel(self, t):
+        segs, off = self._segs(), 0.0
+        cold = 1 if (self.proj.get("edit") or {}).get("cold_open") and len(segs) > 1 else 0
+        offs = []
+        for s, e in segs:
+            offs.append(off)
+            off += e - s
+        for i in range(cold, len(segs)):
+            s, e = segs[i]
+            if t < e:
+                return offs[i] + max(0.0, t - s)
+        return 0.0
+
+    def _reel_to_src(self, t):
+        off = 0.0
+        for s, e in self._segs():
+            if t < off + (e - s):
+                return s + (t - off)
+            off += e - s
+        return self._trim_range()[1]
+
+    def _set_play_btn(self):
+        if self._preview_busy:
+            self.play_btn.configure(text="Making…")
+        else:
+            self.play_btn.configure(text="⏸  Pause" if self.player.playing else "▶  Play reel")
+
+    def toggle_play(self):
+        if not self.proj:
+            return
+        if self.player.playing:
+            t = self.player.pause()
+            self._set_play_btn()
+            self.seek(self._reel_to_src(t))
+            return
+        key = self._state()
+        if self._preview_key == key and self.player.video:
+            self._start_play()
+        elif not self._preview_busy:
+            self._make_preview(key)
+
+    def _start_play(self):
+        rt = self._src_to_reel(self.t)
+        if rt >= self.player.duration - 0.2:
+            rt = 0.0
+        self.prev_note.configure(text="Space to pause. Click the timeline to jump.")
+        self.player.play(rt)
+        self._set_play_btn()
+
+    def _make_preview(self, key):
+        import copy
+        p = self.proj
+        snap = copy.deepcopy(p)
+        out = paths.WORK_DIR / f"play-{p['id']}.mp4"
+        settings = dict(self.app.settings.data, save_srt=False, quality="small")
+        self._preview_busy = True
+        self._set_play_btn()
+        self.player.close()
+        self.prev_note.configure(text="Making the preview… (only when something changed)")
+
+        def work(job, progress):
+            return render.render(snap, out, settings, self.app.styles, progress, job.cancel)
+
+        def done(job):
+            self._preview_busy = False
+            if not self.proj or self.proj.get("id") != snap["id"]:
+                self._set_play_btn()
+                return
+            try:
+                self.player.load(job.result)
+            except Exception as e:
+                log.warning("preview load failed: %s", e)
+                self._set_play_btn()
+                return
+            self._preview_key = key
+            self._start_play()
+
+        def fail(job, e):
+            self._preview_busy = False
+            self._set_play_btn()
+            self.prev_note.configure(text="Couldn't make the preview. Details are in the log.")
+            log.warning("preview failed: %s", e)
+
+        self.app.jobs.submit("render", f"Preview of {p['name']}", work, p["id"], done, fail)
+
+    def _play_time(self, rt):
+        st = self._reel_to_src(rt)
+        self.t = st
+        self.timeline.set_time(st)
+        self.time_lbl.configure(text=f"{fmt_time(rt, ms=True)} / {fmt_time(self.player.duration)}")
+
+    def _play_ended(self):
+        self._set_play_btn()
+        self.prev_note.configure(text="Press ▶ or Space to watch it again.")
+        self.seek(self._trim_range()[0])
+
+    def key(self, e):
+        """Editor shortcuts (only while the Edit tab is showing and you're not typing in a box)."""
+        if not self.proj or not self.frame.winfo_viewable():
+            return
+        w = e.widget
+        try:
+            if isinstance(w, (tk.Entry, tk.Text, ttk.Entry, ttk.Combobox, ttk.Spinbox)) or \
+                    str(w.winfo_toplevel()) != str(self.app.root):
+                return
+        except Exception:
+            return
+        k, ctrl, shift = e.keysym.lower(), bool(e.state & 0x4), bool(e.state & 0x1)
+        if k == "space" and isinstance(w, (ttk.Button, ttk.Checkbutton, ttk.Radiobutton, tk.Button)):
+            return   # Space presses the focused button; don't also play
+        if k in ("left", "right", "home", "end") and isinstance(w, (ttk.Treeview, ttk.Scale, tk.Listbox)):
+            return
+        step = 1.0 if shift else 1 / 30
+        if k == "space":
+            self.toggle_play()
+        elif k == "left":
+            self.seek(self.t - step)
+        elif k == "right":
+            self.seek(self.t + step)
+        elif k == "home":
+            self.seek(self._trim_range()[0])
+        elif k == "end":
+            self.seek(self._trim_range()[1] - 0.05)
+        elif k == "i" and not ctrl:
+            self._set_start()
+        elif k == "o" and not ctrl:
+            self._set_end()
+        elif ctrl and (k == "y" or (k == "z" and shift)):
+            self.redo()
+        elif ctrl and k == "z":
+            self.undo()
+        else:
+            return
+        return "break"
 
     def on_job(self, job):
         if job.status == "running":
@@ -397,7 +667,9 @@ class EditTab:
         # trim
         trim = p.get("trim") or [0, None]
         t1 = trim[1] if trim[1] else p["info"]["duration"]
-        self.trim_lbl.configure(text=f"Using {fmt_time(trim[0] or 0)} – {fmt_time(t1)}")
+        from .. import edit as edit_mod
+        self.trim_lbl.configure(text=f"Using {fmt_time(trim[0] or 0)} – {fmt_time(t1)}  ·  reel "
+                                     f"{fmt_time(edit_mod.duration(edit_mod.segments(self.proj)))} long")
         # hook & timing
         from .. import edit as edit_mod
         from ..captions import HOOK_STYLES
@@ -473,6 +745,7 @@ class EditTab:
         if not self.proj:
             return
         self.t = float(self.time_var.get())
+        self.timeline.set_time(self.t)
         self.time_lbl.configure(text=f"{fmt_time(self.t, ms=True)} / {fmt_time(self.proj['info']['duration'])}")
         self._grab_token += 1
         tok = self._grab_token
@@ -502,9 +775,10 @@ class EditTab:
             return
         self.frame_img = img
         self.frame_t = t
-        self.time_lbl.configure(text=f"{fmt_time(t, ms=True)} / {fmt_time(self.proj['info']['duration'])}")
-        self.redraw()
-        self._schedule_still()
+        if not self.player.playing:
+            self.time_lbl.configure(text=f"{fmt_time(t, ms=True)} / {fmt_time(self.proj['info']['duration'])}")
+            self.redraw()
+            self._schedule_still()
 
     # ------------------------------------------------------------------ drawing
     def _geom(self):
@@ -528,8 +802,8 @@ class EditTab:
         self.src.create_image(ox, oy, image=self._src_tk, anchor="nw")
         lay = self.proj["layout"]
         for i, r in enumerate((self.proj.get("analysis") or {}).get("regions") or []):
-            if r["kind"] == "cam":
-                continue
+            if r["kind"] == "cam" or not (self._src_hover or self.drag):
+                continue   # the other windows found in the clip only show while you're pointing at it
             x, y, w, h = r["rect"]
             chosen = lay.get("game_region") == i
             self.src.create_rectangle(ox + x * s + 3, oy + y * s + 3, ox + (x + w) * s - 3, oy + (y + h) * s - 3,
@@ -546,6 +820,12 @@ class EditTab:
             box = self._face_box_now()
             self._draw_box(box, FACE_C, label, s, ox, oy)
         self._compose_preview()
+
+    def _set_src_hover(self, on):
+        if on != self._src_hover:
+            self._src_hover = on
+            if not self.drag:
+                self.redraw()
 
     def _face_box_now(self):
         lay = self.proj["layout"]
@@ -568,7 +848,7 @@ class EditTab:
     def _compose_preview(self):
         """Fast approximate preview (no captions) while dragging."""
         p = self.proj
-        if not p or self.frame_img is None:
+        if not p or self.frame_img is None or self.player.playing:
             return
         lay = p["layout"]
         k = PREV_W / OUT_W
@@ -626,7 +906,7 @@ class EditTab:
     def _render_still(self):
         self._still_after = None
         p = self.proj
-        if not p or self.frame_img is None or self.drag:
+        if not p or self.frame_img is None or self.drag or self.player.playing:
             return
         self._still_token += 1
         tok = self._still_token

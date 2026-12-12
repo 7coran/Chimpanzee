@@ -291,10 +291,9 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
 def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None):
     """Several renders of one clip side by side in one video (up to 4 across), each labelled, for comparing
     presets at a glance. Sound comes from the first one."""
-    import math
+
     n = len(videos)
     cols = min(4, n)
-    rows = math.ceil(n / cols)
     tw, th = 480, 854
     durs = [ffmpeg_tools.probe(v)["duration"] for v in videos]
     dur = max(durs)

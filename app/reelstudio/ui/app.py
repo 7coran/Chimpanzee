@@ -356,6 +356,9 @@ class App:
         self.menu = m
         self.root.bind_all("<Control-o>", lambda e: self.add_clips_dialog())
         self.root.bind_all("<Control-l>", lambda e: self.add_clip_link())
+        for seq in ("<space>", "<Left>", "<Right>", "<Shift-Left>", "<Shift-Right>", "<Home>", "<End>", "<KeyPress-i>",
+                    "<KeyPress-o>", "<Control-z>", "<Control-y>", "<Control-Z>", "<Control-Shift-Z>"):
+            self.root.bind_all(seq, lambda e: self.edit.key(e), add="+")
 
     def _help(self):
         from ..util import open_path

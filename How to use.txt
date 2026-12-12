@@ -73,6 +73,11 @@ a streamer) just use Clips.
 
 
 ONE CLIP FROM ITS LINK: File -> Add a Twitch clip from its link (Ctrl+L).
+EDITING A CLIP (double-click it in My clips): drag the face/gameplay boxes, then use the timeline
+under the clip - sound wave, every word (coloured by who said it), the kept part between the yellow
+handles (drag them to trim), and the pauses that get cut (shaded). Play reel (Space) plays the finished
+reel with sound. Left/Right step a frame (Shift = 1 s), I/O set start/end, Ctrl+Z/Ctrl+Y undo/redo,
+double-click a word on the timeline to fix it.
 TO COMPARE PRESETS: My clips -> right-click a clip -> Compare all presets (one video, side by side).
 
 
