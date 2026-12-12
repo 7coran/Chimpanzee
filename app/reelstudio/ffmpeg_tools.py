@@ -138,22 +138,33 @@ def pick_encoder(pref="auto"):
 
 
 QUALITY = {
-    # name: (nvenc cq, x264 crf, max bitrate)
-    "high": (19, 18, "24M"),
-    "balanced": (23, 21, "14M"),
-    "small": (27, 24, "8M"),
+    # name: (nvenc cq, x264 crf, max Mbit/s). The sites all re-compress uploads, so "high" gives them a
+    # near-lossless 1080x1920 to start from (YouTube suggests ~12 Mbit/s for 1080p60; more costs nothing
+    # but upload time), while staying far under every size limit.
+    "high": (19, 18, 20),
+    "balanced": (23, 21, 12),
+    "small": (27, 24, 8),
 }
+TIKTOK_PHONE_LIMIT_MB = 280   # the smallest upload limit of the four sites (TikTok app: 287 MB)
 
 
-def encoder_args(encoder, quality="high"):
-    cq, crf, maxrate = QUALITY.get(quality, QUALITY["high"])
+def encoder_args(encoder, quality="high", duration=None):
+    """H.264 High, 4:2:0, BT.709-tagged MP4 - what all four sites recommend for uploads."""
+    cq, crf, mbit = QUALITY.get(quality, QUALITY["high"])
+    if duration:  # long clips: keep the file under the smallest size limit
+        mbit = min(mbit, max(4, int(TIKTOK_PHONE_LIMIT_MB * 8 * 0.9 / max(1.0, duration))))
+    rate = [f"-maxrate", f"{mbit}M", "-bufsize", f"{mbit * 2}M"]
+    tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
     if encoder == "h264_nvenc":
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr",
-                "-cq", str(cq), "-b:v", "0", "-maxrate", maxrate, "-bufsize", "48M",
-                "-profile:v", "high", "-spatial-aq", "1", "-temporal-aq", "1",
-                "-pix_fmt", "yuv420p"]
-    return ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-maxrate", maxrate,
-            "-bufsize", "48M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+        # the graphics card does the encoding, leaving the processor free; p5 + lookahead + AQ is close to
+        # x264 'slow' quality at a fraction of the time
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(cq), "-b:v", "0",
+                *rate, "-profile:v", "high", "-rc-lookahead", "20", "-bf", "3", "-b_ref_mode", "middle",
+                "-spatial-aq", "1", "-temporal-aq", "1", "-g", "120", "-pix_fmt", "yuv420p", *tags]
+    # no NVIDIA card: 'fast' is about twice as quick as 'medium' and at CRF 18 looks the same after the
+    # sites re-compress it
+    return ["-c:v", "libx264", "-preset", "fast", "-crf", str(crf), *rate, "-profile:v", "high",
+            "-g", "120", "-pix_fmt", "yuv420p", *tags]
 
 
 _time_re = re.compile(r"out_time_(?:us|ms)=(\d+)")

@@ -253,8 +253,8 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
         args += ["-filter_complex", graph, "-map", "[vout]"]
         if info.get("has_audio"):
-            args += audio_map + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
-        args += ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"))
+            args += audio_map + ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+        args += ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"), dur)
         args += ["-movflags", "+faststart", "-t", f"{dur:.3f}"]
         tmp_out = d / "out.mp4"
         args.append(str(tmp_out))
@@ -266,7 +266,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
                 log.warning("NVENC failed, retrying with x264: %s", e)
                 i = args.index("-c:v")
                 end = args.index("-movflags")
-                args[i:end] = ffmpeg_tools.encoder_args("libx264", settings.get("quality", "high"))
+                args[i:end] = ffmpeg_tools.encoder_args("libx264", settings.get("quality", "high"), dur)
                 ffmpeg_tools.run_ffmpeg(args, dur, progress, cancel, cwd=str(d))
             else:
                 raise
