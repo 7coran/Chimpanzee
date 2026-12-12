@@ -699,3 +699,11 @@ td { padding-top: 8px; padding-bottom: 8px; }
 .secitem:hover { background: var(--hover); color: var(--fg); }
 .secbody { min-width: 0; }
 .secbody .card.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .2s; }
+.styles > .card:nth-child(2) { container-type: inline-size; }
+@container (min-width: 720px) { .styles .sgrid { grid-template-columns: 9em minmax(0, 1fr) 9em minmax(0, 1fr); column-gap: 18px; } }
+@container (max-width: 400px) {
+  .player .controls .time { min-width: 0; font-size: .82em; }
+  .player .controls .cbtn { min-width: 24px; padding: 4px 4px; }
+}
+.ctile img:not([src]), .ctile .shot:empty { background: linear-gradient(90deg, #0b0b0e 25%, #16171c 50%, #0b0b0e 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite linear; }
+@keyframes shimmer { to { background-position: -200% 0; } }
