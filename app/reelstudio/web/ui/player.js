@@ -30,7 +30,7 @@ export class Player {
     }
     head.append(this.titleEl, this.subEl, this.modeSeg);
     const stage = this.stage = $("div", "stage");
-    stage.tabIndex = 0;
+    if (!opts.pageKeys) stage.tabIndex = 0;   // pageKeys: the page handles the keys (and passes the rest on)
     this.va = $("video"); this.vb = $("video");
     for (const v of [this.va, this.vb]) { v.preload = "auto"; v.playsInline = true; v.disablePictureInPicture = true; }
     this.vb.muted = true;
@@ -40,7 +40,9 @@ export class Player {
     this.loadingEl = $("div", "loading hidden", "Loading…");
     stage.append(this.empty, this.bigPlay, this.flashEl, this.loadingEl);
     const c = this.controls = $("div", "controls");
-    const btn = (txt, tip, fn) => { const b = $("button", "cbtn", txt); b.title = tip; b.onclick = (e) => { e.stopPropagation(); fn(); this.stage.focus(); }; return b; };
+    const btn = (txt, tip, fn) => { const b = $("button", "cbtn", txt); b.title = tip; b.onclick = (e) => { e.stopPropagation(); fn(); this.stage.focus(); };
+      b.onmousedown = (e) => e.preventDefault();      // buttons don't take focus, so Space stays play / pause
+      return b; };
     this.playBtn = btn("▶", "Play / pause (Space or K)", () => this.toggle());
     this.backBtn = btn("⏮", "One frame back (,)", () => this.step(-1));
     this.fwdBtn = btn("⏭", "One frame on (.)", () => this.step(1));
@@ -55,7 +57,7 @@ export class Player {
     this.loopBtn = btn("⟲", "Loop (repeat when it ends)", () => this.setLoop(!this.loop));
     this.speedSel = $("select", "speed");
     this.speedSel.title = "Playback speed (doesn't change the reel)";
-    for (const r of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]) { const o = $("option", "", r + "×"); o.value = r; this.speedSel.append(o); }
+    for (const r of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) { const o = $("option", "", r + "×"); o.value = r; this.speedSel.append(o); }
     this.speedSel.value = "1";
     this.speedSel.onchange = () => this.setRate(+this.speedSel.value);
     this.muteBtn = btn("🔊", "Mute (M)", () => this.setMuted(!this.va.muted));
@@ -64,8 +66,8 @@ export class Player {
     this.vol.oninput = () => this.setVolume(+this.vol.value);
     this.fsBtn = btn("⛶", "Full screen (F, or double-click the video)", () => this.fullscreen());
     c.append(this.playBtn, this.backBtn, this.fwdBtn, this.timeEl, seek, this.loopBtn, this.speedSel, this.muteBtn, this.vol, this.fsBtn);
-    this.keysEl = $("div", "pkeys", "Space play · ← → 2 s · , . frame · ↑ ↓ or Shift+wheel volume · M mute · F full screen · 0-9 jump");
-    this.keysEl.title = "Keys work after clicking the video. J / L skip 5 s, Shift+← → 10 s, Home / End start / end.";
+    this.keysEl = $("div", "pkeys", "K / Space play · ← → 1 s (Shift 10 s) · J / L 10 s · , . frame · < > speed · ↑ ↓ or Shift+wheel volume · M mute · F full screen");
+    this.keysEl.title = "YouTube's keys, except ← → move 1 second (Shift+← → 10 seconds). 0-9 jump to 0-90%, Home / End start / end, < and > are Shift+, and Shift+.";
     root.append(head, stage, c, this.keysEl);
     host.append(root);
 
@@ -93,7 +95,7 @@ export class Player {
     this.loadingEl.classList.remove("hidden");
     this.loadingEl.textContent = item.live ? "Making the preview… (starts in a moment)" : "Loading…";
     if (autoplay) this.play(); else this._showBig(true);
-    this.stage.focus({ preventScroll: true });
+    if (!this.opts.pageKeys) this.stage.focus({ preventScroll: true });
   }
 
   _loadThumbs() {
@@ -316,17 +318,21 @@ export class Player {
     }, { passive: false });
   }
 
-  /** keyboard: Space/K play, J/L ±5 s, ←/→ ±2 s (Shift ±10), , . frame, ↑/↓ volume, M mute, F full screen, 0-9 jump */
+  /** keyboard - YouTube's keys, except ← / → move 1 s (Shift: 10 s):
+   *  Space / K play-pause · J / L 10 s back / on · , . one frame (pauses first) · Shift+. / Shift+, faster / slower ·
+   *  ↑ ↓ volume · M mute · F full screen · 0-9 jump to 0-90% · Home / End */
   key(e) {
-    if (!this.item || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (!this.item || e.ctrlKey || e.metaKey || e.altKey || e._rsPlayerDone) return false;
     const k = e.key;
+    const vol = (d) => { this.setVolume(Math.max(0, Math.min(1, this.va.volume + d))); if (this.va.muted && d > 0) this.setMuted(false); this._flash(Math.round(this.va.volume * 100) + "%"); };
+    const frame = (n) => { if (!this.va.paused) this.pause(); this.step(n); };
     const map = {
       " ": () => this.toggle(), k: () => this.toggle(), K: () => this.toggle(),
-      j: () => this.skip(-5), J: () => this.skip(-5), l: () => this.skip(5), L: () => this.skip(5),
-      ArrowLeft: () => this.skip(e.shiftKey ? -10 : -2), ArrowRight: () => this.skip(e.shiftKey ? 10 : 2),
-      ",": () => this.step(-1), ".": () => this.step(1), "<": () => this.step(-1), ">": () => this.step(1),
-      ArrowUp: () => { this.setVolume(this.va.volume + 0.05); this._flash(Math.round(this.va.volume * 100) + "%"); },
-      ArrowDown: () => { this.setVolume(this.va.volume - 0.05); this._flash(Math.round(this.va.volume * 100) + "%"); },
+      j: () => this.skip(-10), J: () => this.skip(-10), l: () => this.skip(10), L: () => this.skip(10),
+      ArrowLeft: () => this.skip(e.shiftKey ? -10 : -1), ArrowRight: () => this.skip(e.shiftKey ? 10 : 1),
+      ",": () => frame(-1), ".": () => frame(1),
+      ">": () => this.speedStep(1), "<": () => this.speedStep(-1),
+      ArrowUp: () => vol(0.05), ArrowDown: () => vol(-0.05),
       m: () => this.setMuted(!this.va.muted), M: () => this.setMuted(!this.va.muted),
       f: () => this.fullscreen(), F: () => this.fullscreen(),
       Home: () => this.seekTo(0), End: () => this.seekTo(this._dur() - 0.05),
@@ -335,8 +341,24 @@ export class Player {
     if (!fn && /^[0-9]$/.test(k)) fn = () => { const d = this._dur(); if (isFinite(d)) this.seekTo(d * (+k / 10)); };
     if (!fn) return false;
     e.preventDefault();
+    e._rsPlayerDone = true;      // the same key press reaching the player twice (page + video) mustn't undo itself
     fn();
     return true;
+  }
+
+  speedStep(d) {
+    const list = [...this.speedSel.options].map((o) => +o.value);
+    const i = list.indexOf(this.rate || 1);
+    const j = Math.max(0, Math.min(list.length - 1, (i < 0 ? list.indexOf(1) : i) + d));
+    this.setRate(list[j]);
+  }
+
+  /** where the original clip is at now (the reel's time mapped back through its cuts and speed) */
+  sourceTime() {
+    if (!this.item) return null;
+    const t = this.now();
+    if (this.curMode === "orig" || !this.item.src) return t;
+    return this.item.map ? this.item.map(t) : t;
   }
 }
 

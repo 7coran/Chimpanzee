@@ -486,7 +486,11 @@ class EditTab:
         self.redo_stack.clear()
         self._snap = self._state()
         self._undo_buttons()
-        self.timeline.set_project(p)
+        web = getattr(self.app, "web", None)
+        if web:      # the new window draws its own timeline and frames: don't start the hidden window's ffmpeg work
+            self.timeline.proj = p
+        else:
+            self.timeline.set_project(p)
         self.title_var.set(p["name"])
         dur = p["info"]["duration"]
         self.scale.configure(to=max(0.1, dur))
@@ -494,7 +498,8 @@ class EditTab:
         self.t = min(dur, float(trim[0] or 0) + min(1.0, dur / 3))
         self.time_var.set(self.t)
         self.refresh_controls()
-        self._grab(self.t)
+        if not web:
+            self._grab(self.t)
 
     def on_project_changed(self):
         if self.proj and not self.drag:
