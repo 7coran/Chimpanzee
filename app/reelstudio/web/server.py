@@ -130,6 +130,7 @@ def snapshot(app):
     from ..ui import theme
     return {"jobs": jobs, "projects": rows, "theme": theme.resolve(app.settings.get("theme")),
             "palette": dict(theme.current), "version": VERSION,
+            "session_start": float(app.settings.get("session_start") or 0),
             "status": app.status_var.get() if getattr(app, "status_var", None) else "",
             "update": (app.corner.info or {}).get("version") if getattr(app, "corner", None) and
             app.corner.info else ""}
@@ -283,6 +284,14 @@ def compare_use(app, pid, mode, key):
 
 
 # ---------------------------------------------------------------------------- Edit
+def _key_info(app, p):
+    try:
+        from . import key_web
+        return key_web.info(app, p)
+    except Exception as e:
+        return {"error": str(e)}
+
+
 def edit_state(app, pid):
     from .. import edit as edit_mod, project as projmod
     from ..captions import HOOK_STYLES, STYLE_NOTES
@@ -338,7 +347,7 @@ def edit_state(app, pid):
         "edit": {k: ed.get(k) for k in ("hook_text", "hook_style", "hook_dur", "tight", "cut_pauses", "pause", "cold_open",
                                         "speed")},
         "title": p.get("title") or "", "caption_text": p.get("caption_text") or "", "hashtags": p.get("hashtags") or "",
-        "ai_note": AI_NOTES.get(pid, ""),
+        "ai_note": AI_NOTES.get(pid, ""), "key": _key_info(app, p),
         "undo": len(app.edit.undo_stack) if app.edit.pid == pid else 0,
         "redo": len(app.edit.redo_stack) if app.edit.pid == pid else 0,
         "choices": {"layouts": LAYOUTS, "splits": {str(k): v for k, v in SPLITS.items()}, "game_modes": GAME_MODES,
@@ -761,6 +770,10 @@ def do_action(app, name, a, s_bridge=None):
     if name == "home.get":
         h.start(bool(h.and_post.get()))
         return True
+    if name == "home.new_session":
+        import time as _t
+        app.settings.set("session_start", _t.time())
+        return True
     if name == "home.stop":
         h.stop()
         return True
@@ -973,6 +986,9 @@ def do_action(app, name, a, s_bridge=None):
     if name == "edit.write" and p:
         _write_text(app, pid, s_bridge)
         return True
+    if name.startswith("key."):
+        from . import key_web
+        return key_web.action(app, name, a)
     if name.startswith("style."):
         from . import styles_web
         return styles_web.action(app, name, a)
@@ -1209,12 +1225,45 @@ class Server:
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self._prewarm, args=(H,), daemon=True).start()
         log.info("web ui on http://127.0.0.1:%s", self.port)
         return f"http://127.0.0.1:{self.port}/?t={self.token}"
 
     def stop(self):
         if self.httpd:
             self.httpd.shutdown()
+
+    def _prewarm(self, H):
+        """Faster pages: in quiet moments, make the light copies and seek-bar pictures of the newest clips
+        before they're needed, so Edit, "Original" and hover pictures show at once."""
+        import time as _t
+        fake = type("Warm", (), {"server_ref": self})()
+        done = set()
+        _t.sleep(8)
+        while self.httpd:
+            try:
+                busy = self.bridge.call(lambda: any(j.status == "running" and j.lane in ("render", "speech", "install")
+                                                    for j in self.app.jobs.active()))
+                todo = [] if busy else self.bridge.call(lambda: [
+                    (p["id"], p.get("output") or "") for p in sorted(self.app.projects.values(),
+                                                                     key=lambda p: -(p.get("added") or 0))[:8]])
+                for pid, out in todo:
+                    key = (pid, out)
+                    if key in done:
+                        continue
+                    H._make_proxy(fake, pid)
+                    H._thumbs(fake, pid, "src")
+                    if out:
+                        H._thumbs(fake, pid, "reel")
+                    done.add(key)
+                    break                      # one clip at a time, then look again
+                else:
+                    _t.sleep(15)
+                    continue
+                _t.sleep(1)
+            except Exception as e:
+                log.debug("prewarm: %s", e)
+                _t.sleep(30)
 
 
 class Handler(BaseHTTPRequestHandler):

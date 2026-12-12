@@ -86,7 +86,15 @@ def engines_state(app):
             "device": s.get("device", "auto"), "gpu": GPU.get("name"),
             "keys": [{"key": k, "label": lab, "hint": hint, "set": bool(keys.get(k))} for k, lab, hint in KEYS],
             "hf": bool(s.api_key("huggingface")), "hf_msg": HF["msg"], "hf_ok": HF["ok"],
-            "pyannote": envs.is_installed(group_of("pyannote")), "log": ENGINE_LOG[-80:]}
+            "pyannote": envs.is_installed(group_of("pyannote")), "log": ENGINE_LOG[-80:], "key": _key(app)}
+
+
+def _key(app):
+    try:
+        from . import key_web
+        return key_web.info(app)
+    except Exception as e:
+        return {"error": str(e)}
 
 
 GPU = {}

@@ -8,14 +8,12 @@
 
 **New in this version**
 
-- **Starts faster.** A "Starting…" screen shows straight away, and the window opens where and how big you left it. The classic window no longer flashes up.
-- **New Tests section** (top bar → Tests): voice speed, caption engines and "who's talking" tests on one page, with clearer results, play buttons and "Use this" for the winner. Nothing from the old test windows is lost.
-- **Fewer pop-ups.** Stream review, whole-stream review, compare, posting, adding an account, an account's own look, Chat TTS settings, word swaps, hotkeys and the voice library now open inside the window.
-- **Settings got two new pages:** Speech engines, and Folders & tools (FFmpeg, backup, where things are kept).
-- **Look → Caption styles** and **Look → Compare on a clip** are now in the Look section.
-- **Better player.** Hover over the seek bar to see a thumbnail of that moment. You can skip anywhere in a preview, even before it has finished making. In Edit, drag the orange "plays first" part on the timeline to move or resize it.
-- The classic window is gone. If the new window ever fails to open, Reel Studio tries it the plain way first and writes the reason to logs\\window.log.
-- Fixed: the new window could close straight away on Windows after the 1.23.0 update.
-- Fixed: the hidden classic window kept making look previews in the background every minute.
-- Home shows more of My clips; Tests rows are more compact.
-- The window reopens maximised if you closed it maximised.
+- **Green screen remover (CorridorKey 2.0).** Edit → Layout → Green screen: if your facecam has a green (or blue) screen, it cuts you out and puts you on blurred gameplay, dark or a colour of your choice. It's an optional download (about 8 GB) and needs an NVIDIA RTX 30-series card or newer. CorridorKey is by Corridor Digital, and it's free to use on videos you post.
+- **My clips is split** into *This session* and *History*. A session starts when you open Reel Studio after a 4-hour break, or when you press "Start a new session".
+- **Home** has three columns: Add clips, My clips and a tall player for the vertical reel. Rarely used options sit under "More options".
+- **Edit is easier to read.** Layouts are picture tiles, settings are grouped (Layout, Sizes, Gameplay, Camera, Green screen, Old captions), the timeline is sharper and has a time ruler, caption styles are a grid, and Words shows each line as a card.
+- **Look is tidier:** look cards, dropdowns for long lists, options in two columns.
+- **Upload is a clear 1-2-3:** where new reels go, how they go up, then (optionally) test what works.
+- **Tests now help you choose and download:** every speech engine, who's-talking detector and voice kind has plain advice and a Download or "Use this" button. Who's talking explains briefly why it starts off.
+- **Faster:** light copies and seek-bar pictures of your newest clips are made in quiet moments, so Edit and "Original" open straight away.
+- **Sharper and cleaner everywhere:** crisp graphs on scaled screens, thin scrollbars, slightly larger text, and players that fit narrow spaces.

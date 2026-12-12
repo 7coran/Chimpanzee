@@ -34,18 +34,47 @@ def load_saved():
 
 
 # ------------------------------------------------------------------------------------------- voice speed
+VOICE_ADVICE = {
+    "Online (Microsoft)": "Natural and free with no download, and almost no load on your PC - but it needs the internet.",
+    "High quality (Chatterbox) - heavy": "The most human-sounding and can copy a voice, but it leans on the graphics card - not while gaming.",
+    "Kokoro": "The best offline quality for its size, and light enough to leave on while you game.",
+    "Piper": "Very light and quick, a little robotic. A good offline fallback.",
+    "Windows": "Built into Windows: no download, instant, but the most robotic.",
+}
+
+
 def bench_state(app):
     from ..tts import bench
+    from ..tts import sherpa_voices as sv
     t = app.tts
     b = STATE["bench"]
     rows = []
     for label, entry, _ in bench.candidates(t):
         r = dict(b["rows"].get(label) or {})
+        key = next((k for k, m in sv.MODELS.items() if label == f"{m['label']} (new)"), None)
+        advice = VOICE_ADVICE.get(label) or (sv.MODELS[key]["blurb"].capitalize() + "." if key else "")
+        need = None
+        if key:
+            try:
+                if not t.sherpa.is_downloaded(key):
+                    need = {"what": "voices", "key": key, "size": f"{sv.MODELS[key]['mb']} MB"}
+            except Exception:
+                pass
         rows.append(dict(r, kind=label, voice=t.describe_voice(entry["voice"]).split("  ·")[0],
                          sample=label in SAMPLES and os.path.exists(SAMPLES[label]),
-                         testing=b.get("now") == label))
+                         testing=b.get("now") == label, advice=advice, need=need))
+    extra = []
+    try:
+        if not t.speaker.hq.installed():
+            from ..engines.registry import GROUPS
+            extra.append({"what": "group", "key": "chatterbox", "name": "High quality voices (Chatterbox)",
+                          "size": GROUPS["chatterbox"]["size"], "advice": VOICE_ADVICE["High quality (Chatterbox) - heavy"]})
+    except Exception:
+        pass
     return {"running": b["running"], "msg": b["msg"], "rows": rows, "when": b["when"],
-            "lines": bench.LINES}
+            "lines": bench.LINES, "extra": extra,
+            "advice": "Pick by 'Starts after' (under 1 s feels instant) and 'CPU while talking' (under 8% won't "
+                      "touch your game). Kokoro or Online suit most streams."}
 
 
 def bench_run(app, bridge, only=None):
@@ -196,9 +225,28 @@ def asr_state(app, pid=None):
                         "text": r["text"] if r else "", "secs": round(r["secs"], 1) if r else None,
                         "words": len(r["text"].split()) if r else 0})
     missing = [e for e in asr_engines() if not envs.is_installed(group_of(e))]
-    return {"clips": clips, "pid": pid, "engines": engines, "missing": len(missing),
+    return {"clips": clips, "pid": pid, "engines": engines, "missing": len(missing), "options": _asr_options(app),
             "running": any(j.lane == "speech" and j.title.startswith("Speech engine test")
                            for j in app.jobs.active())}
+
+
+def _asr_options(app):
+    """Every caption engine with plain advice, for the 'Your options' list."""
+    from . import settings_web
+    st = settings_web.engines_state(app)
+    gpu = st.get("gpu") or ""
+    rows = [r for t in st["tiers"] for r in t["rows"]]
+    rec = "cohere2" if gpu else "parakeet_cpu"
+    out = []
+    for r in rows:
+        tag = "Recommended" if r["id"] == rec else ("No graphics card needed" if "CPU" in r["gpu"] else
+                                                       "Online" if not r["local"] else "")
+        out.append({"id": r["id"], "name": r["name"].split(" (")[0], "installed": r["installed"] or r["status"] == "Ready",
+                    "status": r["status"], "in_use": r["in_use"], "size": r["size"], "gpu": r["gpu"],
+                    "advice": r["tested"] or r["notes"], "tag": tag, "local": r["local"]})
+    return {"gpu": gpu, "rows": out, "advice": (
+        f"Your graphics card ({gpu}) can run every engine. Cohere Transcribe 2 got the most words right in our test."
+        if gpu else "No NVIDIA graphics card found: Parakeet int8 runs well on the processor alone.")}
 
 
 def asr_run(app, pid):
@@ -273,8 +321,14 @@ def spk_state(app, pid=None, people=0):
     clips = [c for _, c in sorted(clips, key=lambda x: x[0])]
     pid = pid if pid in app.projects else (clips[0]["id"] if clips else None)
     p = app.projects.get(pid) if pid else None
+    from . import settings_web
+    est = settings_web.engines_state(app)
     out = {"clips": clips, "pid": pid, "colors": SPEAKER_COLORS, "running": any(
-        j.lane == "speech" and j.title.startswith("Who's-talking test") for j in app.jobs.active())}
+        j.lane == "speech" and j.title.startswith("Who's-talking test") for j in app.jobs.active()),
+        "who": est["who"], "hf": est["hf"],
+        "why_off": "Why it's off to start with: with one streamer, a detector can split one voice into two "
+                   "people, and it needs a download and a few seconds per clip. Turn it on if friends talk in "
+                   "your clips."}
     if not p:
         return out
     res = {r["engine"]: r for r in (p.get("speaker_tests") or []) if r.get("labels")}
@@ -458,12 +512,23 @@ def action(app, bridge, name, a):
         bench_play(app, a["kind"])
     elif name == "tests.bench.stop":
         pass
+    elif name == "tests.voices.get":
+        t = app.tts
+        if a.get("what") == "group":
+            app.install_group(a["key"])
+        else:
+            def work(job, progress):
+                t.sherpa.download(a["key"], lambda d, tot: job.update(d / max(1, tot), "Downloading voices…"))
+            app.jobs.submit("install", f"Downloading {a['key']} voices", work)
     elif name == "tests.asr.run":
         asr_run(app, a["pid"])
     elif name == "tests.asr.use":
         asr_use(app, a["id"])
     elif name == "tests.asr.install":
         app.install_all_engines()
+    elif name in ("tests.eng.install", "tests.eng.use", "tests.eng.who"):
+        from . import settings_web
+        settings_web.engines_action(app, bridge, "eng." + name.split(".")[-1], a)
     elif name == "tests.spk.run":
         spk_run(app, a["pid"], int(a.get("people") or 0))
     elif name == "tests.spk.use":

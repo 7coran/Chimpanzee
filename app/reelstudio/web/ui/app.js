@@ -213,23 +213,28 @@ function playClip(player, p, opts = {}) {
 }
 
 const PAGES = {};
+// a canvas drawn at the screen's real pixel density (sharp on 125%/150% Windows scaling)
+function hidpi(cv, H) {
+  const W = cv.clientWidth || 400, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [c, W, H];
+}
 
 PAGES.home = (el) => {
   const wrap = h("div", { class: "home" });
   const left = h("div", { class: "left" });
+  const mid = h("div", { class: "mid" });
   const right = h("div", { class: "right" });
-  wrap.append(left, right); el.append(wrap);
+  wrap.append(left, mid, right); el.append(wrap);
 
-  // ---- paste a link
-  const link = h("input", { type: "text", placeholder: "Paste a clip, stream (VOD) or channel link", style: { flex: 1 } });
+  // ---- add clips: paste a link, files, or get them from the channel
+  const link = h("input", { type: "text", placeholder: "Paste a clip, stream or channel link", style: { flex: 1, minWidth: 0 } });
   const goLink = () => { if (link.value.trim()) { act("home.link", { link: link.value.trim() }); link.value = ""; toast("Getting it - it appears in My clips"); } };
   link.addEventListener("keydown", (e) => e.key === "Enter" && goLink());
-  left.append(h("div", { class: "card" }, h("h3", {}, "Paste a link", h("span", { class: "grow" }), h("button", { class: "ghost small", title: "Add video files from this PC (Ctrl+O)", onclick: () => act("home.files") }, "📁 Add video files…")),
-    h("div", { class: "row" }, link, h("button", { class: "btn primary", onclick: goLink }, "Get it"))));
-
-  // ---- get clips
-  const gc = h("div", { class: "card" });
+  const gc = h("div", { class: "card getcard" });
   left.append(gc);
+  let more = store.get("homeMore", false);
   const streams = h("div", { class: "card" });
   left.append(streams);
   let HS = null;
@@ -243,34 +248,36 @@ PAGES.home = (el) => {
   const num = (v, fn, w = 4) => { const i = h("input", { type: "text", value: v, style: { width: w + "em", textAlign: "center" } }); i.onchange = () => fn(parseInt(i.value) || 0); return i; };
   function drawGet() {
     if (!HS) return;
-    const ch = h("input", { type: "text", value: HS.channel, placeholder: "channel name", style: { flex: 1 } });
-    ch.onchange = () => set({ channel: ch.value });
+    const ch = h("input", { type: "text", value: HS.channel, placeholder: "channel name", style: { flex: 1, minWidth: 0 } });
+    ch.onchange = () => { set({ channel: ch.value }); setTimeout(loadStreams, 300); };
     const vods = HS.source !== "twitch";
-    fill(gc, 
-      h("h3", {}, "Get clips", h("span", { class: "grow" }), HS.running ? h("span", { class: "muted small" }, HS.status) : null),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "Twitch channel"), ch),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "From the"),
-        h("select", { onchange: (e) => set({ range: e.target.value }) }, HS.ranges.map((r) => h("option", { selected: r === HS.range }, r)))),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "Clips from"),
-        seg([["twitch", "Clips people made", "The channel's Twitch clips, most viewed first."],
-          ["vods", "Best of full streams", "Listens to each stream and its chat to find the best moments, then downloads just those bits."],
-          ["both", "Both", "Clips people made, plus the best moments nobody clipped."]], HS.source, (v) => set({ source: v }))),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, ""), toggle("Pick the best ones for me", HS.best, (v) => set({ best: v }))),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "Up to"), num(HS.limit, (v) => set({ limit: v })), "new clips each time"),
-      !vods ? h("div", { class: "row" }, h("label", { class: "lbl" }, "At least"), num(HS.min_views, (v) => set({ min_views: v }), 5), "views")
-        : h("div", { class: "row" }, h("label", { class: "lbl" }, "Best"), num(HS.top, (v) => set({ top: v }), 3), "moments per stream"),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "My Twitch name"),
-        (() => { const i = h("input", { type: "text", value: HS.me, style: { width: "11em" } }); i.onchange = () => set({ me: i.value }); return i; })(),
-        toggle("Only clips I made", HS.only_me, (v) => set({ only_me: v }))),
-      h("div", { class: "row", style: { marginTop: "12px" } },
-        HS.running ? h("button", { class: "btn", onclick: () => act("home.stop") }, "■ Stop")
-          : h("button", { class: "btn primary", onclick: () => act("home.get") }, HS.best ? "⬇ Get the best" : "⬇ Get all new"),
-        toggle("and post them", HS.and_post, (v) => set({ and_post: v }), "Post each new reel to the accounts ticked under Upload"),
-        h("span", { class: "grow", style: { flex: 1 } }),
-        h("button", { class: "ghost", onclick: () => act("home.look") }, "Look for clips…")),
-      h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => act("home.stream_clips") }, "Clips from my stream…")),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "Check by itself"),
-        h("select", { onchange: (e) => set({ auto: e.target.value }) }, HS.autos.map((a) => h("option", { selected: a === HS.auto }, a)))),
+    const field = (label, ...kids) => h("div", { class: "frow" }, h("label", {}, label), h("div", { class: "fval" }, ...kids));
+    fill(gc,
+      h("h3", {}, "➕ Add clips", h("span", { class: "grow" }), HS.running ? h("span", { class: "pill warn" }, HS.status || "working…") : null),
+      h("div", { class: "row", style: { marginTop: 0 } }, link, h("button", { class: "btn primary", onclick: goLink }, "Get it")),
+      h("div", { class: "row" }, h("button", { class: "ghost small", title: "Add video files from this PC (Ctrl+O)", onclick: () => act("home.files") }, "📁 Video files on this PC…")),
+      h("div", { class: "divider" }, h("span", {}, "or from Twitch")),
+      field("Channel", ch),
+      field("From the", h("select", { onchange: (e) => set({ range: e.target.value }) }, HS.ranges.map((r) => h("option", { selected: r === HS.range }, r)))),
+      h("div", { class: "fstack" }, h("label", {}, "Clips from"), (() => { const g = seg([["twitch", "People's clips", "The channel's Twitch clips, most viewed first."],
+        ["vods", "Best of streams", "Listens to each stream and its chat to find the best moments, then downloads just those bits."],
+        ["both", "Both", "Clips people made, plus the best moments nobody clipped."]], HS.source, (v) => set({ source: v })); g.classList.add("full"); return g; })()),
+      h("div", { class: "row getrow" },
+        HS.running ? h("button", { class: "btn big", onclick: () => act("home.stop") }, "■ Stop")
+          : h("button", { class: "btn primary big", onclick: () => act("home.get") }, HS.best ? `⬇ Get the best ${HS.limit}` : `⬇ Get up to ${HS.limit}`),
+        toggle("and post them", HS.and_post, (v) => set({ and_post: v }), "Post each new reel to the accounts ticked under Upload")),
+      h("button", { class: "linkish", onclick: () => { more = !more; store.set("homeMore", more); drawGet(); } }, (more ? "▾ " : "▸ ") + "More options"),
+      more ? h("div", { class: "moreopts" },
+        field("", toggle("Pick the best ones for me", HS.best, (v) => set({ best: v }))),
+        field("Up to", num(HS.limit, (v) => set({ limit: v })), h("span", { class: "muted" }, "new clips each time")),
+        !vods ? field("At least", num(HS.min_views, (v) => set({ min_views: v }), 5), h("span", { class: "muted" }, "views"))
+          : field("Best", num(HS.top, (v) => set({ top: v }), 3), h("span", { class: "muted" }, "moments per stream")),
+        field("My name", (() => { const i = h("input", { type: "text", value: HS.me, placeholder: "your Twitch name", style: { width: "9em" } }); i.onchange = () => set({ me: i.value }); return i; })(),
+          toggle("Only mine", HS.only_me, (v) => set({ only_me: v }), "Only clips you made yourself")),
+        field("Check itself", h("select", { onchange: (e) => set({ auto: e.target.value }) }, HS.autos.map((a) => h("option", { selected: a === HS.auto }, a))))) : null,
+      h("div", { class: "row", style: { marginTop: "10px" } },
+        h("button", { class: "ghost", onclick: () => act("home.look") }, "🔎 Look for clips…"),
+        h("button", { class: "ghost", onclick: () => act("home.stream_clips") }, "📺 Clips from my stream…")),
       HS.detail ? h("div", { class: "muted small" }, HS.detail) : null);
   }
   get("/api/home").then((x) => { HS = x; drawGet(); loadStreams(); });
@@ -317,36 +324,48 @@ PAGES.home = (el) => {
 
   // ---- my clips + player
   const clipsCard = h("div", { class: "card clips-card" });
-  const playerCard = h("div", { class: "card", style: { minHeight: 0, display: "flex", flexDirection: "column" } });
-  right.append(clipsCard, playerCard);
+  const playerCard = h("div", { class: "card playcard" });
+  mid.append(clipsCard); right.append(playerCard);
   const player = new Player(playerCard, { emptyText: "Pick a clip in My clips to watch it here", onEmptyClick: () => toast("Pick a clip in My clips first") });
   const tbody = h("tbody");
   const filter = h("input", { type: "search", placeholder: "Search", style: { width: "12em" } });
   filter.oninput = () => drawRows(S.snap);
-  const actions = h("div", { class: "row", style: { marginBottom: 0 } });
-  clipsCard.append(h("h3", {}, "My clips", h("span", { class: "grow" }), filter),
-    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Clip"), h("th", {}, "Clipped by"), h("th", {}, "Length"), h("th", {}, "State"))), tbody)),
+  const actions = h("div", { class: "row clipacts" });
+  let view = store.get("clipsView", "session");
+  const viewBar = h("div", { class: "seg" });
+  const sessNote = h("div", { class: "muted small sessnote" });
+  clipsCard.append(h("h3", {}, "🎞 My clips", viewBar, h("span", { class: "grow" }), filter), sessNote,
+    h("div", { class: "table-wrap" }, h("table", { class: "clipt" }, h("thead", {}, h("tr", {}, h("th", {}, "Clip"), h("th", {}, "Clipped by"), h("th", { class: "num" }, "Length"), h("th", {}, "State"))), tbody)),
     actions);
+  const inSession = (p, snap) => (p.added || 0) >= (snap.session_start || 0);
   const closed = new Set(store.get("closedGroups", []));
   let rowsCache = [];
   function drawRows(snap) {
     if (!snap) return;
     const q = filter.value.trim().toLowerCase();
-    const rows = snap.projects.filter((p) => !q || (p.title + " " + p.by + " " + p.game).toLowerCase().includes(q));
+    const nS = snap.projects.filter((p) => inSession(p, snap)).length, nH = snap.projects.length - nS;
+    fill(viewBar, [["session", `This session (${nS})`], ["history", `History (${nH})`]].map(([k, l]) =>
+      h("button", { class: view === k ? "on" : "", onclick: () => { view = k; store.set("clipsView", k); drawRows(S.snap); } }, l)));
+    const since = snap.session_start ? new Date(snap.session_start * 1000) : null;
+    fill(sessNote, view === "session"
+      ? [`Clips added since ${since ? since.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "you opened Reel Studio"}. Older ones move to History. `,
+        h("a", { onclick: async () => { if (await ask("Start a new session?", "The clips here move to History. Nothing is deleted.", "Start new session")) act("home.new_session"); } }, "Start a new session")]
+      : "Every clip from before this session, newest first.");
+    const rows = snap.projects.filter((p) => (view === "session") === inSession(p, snap) && (!q || (p.title + " " + p.by + " " + p.game).toLowerCase().includes(q)));
     rowsCache = rows;
     fill(tbody);
     let group = null;
-    if (!rows.length) tbody.append(h("tr", {}, h("td", { colspan: 4, class: "muted" }, q ? "Nothing matches." : "No clips yet - paste a link or press Get.")));
+    if (!rows.length) tbody.append(h("tr", {}, h("td", { colspan: 4, class: "muted empty-cell" }, q ? "Nothing matches." : view === "session" ? "No clips this session yet - paste a link or press Get." : "No older clips.")));
     for (const p of rows) {
-      if (p.group !== group) {
+      if (view === "history" && p.group !== group) {
         group = p.group;
         const g = group;
         tbody.append(h("tr", { class: "group", onclick: () => { closed.has(g) ? closed.delete(g) : closed.add(g); store.set("closedGroups", [...closed]); drawRows(S.snap); } },
           h("td", { colspan: 4 }, (closed.has(g) ? "▸ " : "▾ ") + (g || "Clips"))));
       }
-      if (closed.has(p.group)) continue;
+      if (view === "history" && closed.has(p.group)) continue;
       const tr = h("tr", { class: "clip" + (S.sel.has(p.id) ? " sel" : ""), "data-id": p.id },
-        h("td", { title: p.title }, p.title), h("td", {}, p.by || ""), h("td", {}, p.dur ? fmt(p.dur).replace(/\.\d$/, "") : ""),
+        h("td", { title: p.title }, p.title), h("td", {}, p.by || ""), h("td", { class: "num" }, p.dur ? fmt(p.dur).replace(/\.\d$/, "") : ""),
         h("td", { class: p.tag || "", title: p.posted || "" }, p.state + (p.posted ? "  " + p.posted : "")));
       tr.addEventListener("click", (e) => pickRow(p, e));
       tr.addEventListener("dblclick", () => { store.set("editPid", p.id); go("clips", "edit"); });
@@ -380,11 +399,11 @@ PAGES.home = (el) => {
       b("👁 Preview", () => playClip(player, p, { live: true }), "Watch the reel straight away without saving it (lower quality)"),
       b("✏ Edit", () => { store.set("editPid", p.id); act("clip.edit", { pid: p.id }); go("clips", "edit"); }, "Trim it, move the crop boxes, fix the captions"),
       b("📤 Post…", () => postModal([p.id])),
-      b("⇆ Compare", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "See it in every look side by side"),
+      b("⇆", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "Compare: see it in every look side by side", "ghost"),
       b("📁", () => act("clip.folder", { pid: p.id }), "Show in folder", "ghost"),
       h("span", { style: { flex: 1 } }),
       h("span", { class: "muted small" }, ps.length > 1 ? `${ps.length} picked` : ""),
-      h("button", { class: "ghost", disabled: !ps.length, title: "Remove from My clips (Delete)", onclick: remove }, "🗑 Remove"));
+      h("button", { class: "ghost", disabled: !ps.length, title: "Remove from My clips (Delete)", onclick: remove }, "🗑"));
   }
   const off = onSnap((snap) => {
     drawRows(snap);
@@ -434,7 +453,7 @@ PAGES.edit = (el) => {
   frame.append(video, svg); box.append(frame, prep);
   video.addEventListener("loadeddata", () => prep.classList.add("hidden"));
   video.addEventListener("error", () => { prep.textContent = "Couldn't load the clip."; });
-  const tl = h("canvas", { class: "timeline", height: 84 });
+  const tl = h("canvas", { class: "timeline" });
   const transport = h("div", { class: "row transport" });
   const keysHelp = "Keys: Space play · ←/→ one frame (Shift = 1 s) · I / O set start / end · Ctrl+Z / Ctrl+Y undo / redo.\nDrag the yellow handles on the timeline to trim; drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
   fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tl, transport);
@@ -600,48 +619,63 @@ PAGES.edit = (el) => {
   frame.addEventListener("mouseleave", () => { hover = false; drawBoxes(); });
 
   // ---- timeline: sound wave, words, what's kept, trim handles, playhead
-  const PAD = 10;
-  const tx = (s) => PAD + (s / E.dur) * (tl.width - 2 * PAD);
-  const ts = (x) => Math.max(0, Math.min(E.dur, (x - PAD) / (tl.width - 2 * PAD) * E.dur));
+  const PAD = 10, TLH = 98;
+  let TLW = 600;
+  const tx = (s) => PAD + (s / E.dur) * (TLW - 2 * PAD);
+  const ts = (x) => Math.max(0, Math.min(E.dur, (x - PAD) / (TLW - 2 * PAD) * E.dur));
   function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim() || "#888"; }
   function drawTimeline() {
-    const W = tl.clientWidth || 600; if (tl.width !== W) tl.width = W;
-    const c = tl.getContext("2d"), H = tl.height;
+    const W = tl.clientWidth || 600, dpr = window.devicePixelRatio || 1;
+    TLW = W;
+    if (tl.width !== Math.round(W * dpr) || tl.height !== Math.round(TLH * dpr)) { tl.width = Math.round(W * dpr); tl.height = Math.round(TLH * dpr); }
+    const c = tl.getContext("2d"), H = TLH;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, W, H);
-    c.fillStyle = "#111"; c.fillRect(0, 0, W, H);
+    c.fillStyle = "#121318"; c.fillRect(0, 0, W, H);
     if (!E) return;
     const t0 = E.trim[0], t1 = E.trim[1] || E.dur;
+    // time ruler
+    c.fillStyle = "#1b1d24"; c.fillRect(0, 0, W, 15);
+    const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120];
+    const step = steps.find((st) => (W - 2 * PAD) / (E.dur / st) >= 56) || 300;
+    c.font = "10px " + css("--font"); c.textBaseline = "middle";
+    for (let s0 = 0; s0 <= E.dur + 1e-6; s0 += step / 2) {
+      const x = Math.round(tx(s0)) + 0.5, major = Math.abs(s0 / step - Math.round(s0 / step)) < 1e-6;
+      c.fillStyle = major ? "#7d8494" : "#454a57"; c.fillRect(x, major ? 9 : 11, 1, major ? 6 : 4);
+      if (major) { c.fillStyle = "#9aa1b0"; c.fillText(fmt(s0).replace(/\.0$/, ""), x + 3, 6); }
+    }
     // kept pieces
-    c.fillStyle = "rgba(90,169,255,.13)";
-    for (const [a, b] of E.segs) c.fillRect(tx(a), 0, tx(b) - tx(a), H);
-    // wave
-    const mid = 26;
-    c.fillStyle = "#5f6b7a";
-    if (peaks.length) for (let i = 0; i < peaks.length; i++) { const x = PAD + i / peaks.length * (W - 2 * PAD), a = peaks[i] * 22; c.fillRect(x, mid - a, Math.max(1, (W - 2 * PAD) / peaks.length), a * 2 || 1); }
+    c.fillStyle = "rgba(90,169,255,.12)";
+    for (const [a, b] of E.segs) c.fillRect(tx(a), 15, tx(b) - tx(a), H - 15);
+    // sound
+    const mid = 38;
+    c.fillStyle = "#6c7a8c";
+    if (peaks.length) for (let i = 0; i < peaks.length; i++) { const x = PAD + i / peaks.length * (W - 2 * PAD), a = peaks[i] * 19; c.fillRect(x, mid - a, Math.max(1, (W - 2 * PAD) / peaks.length), a * 2 || 1); }
     else { c.fillStyle = "#444"; c.fillRect(PAD, mid, W - 2 * PAD, 1); }
     // words
     const col = Object.fromEntries(E.speakers.map((s) => [s.id, s.color]));
-    c.font = "11px " + css("--font");
+    c.font = "600 11px " + css("--font"); c.textBaseline = "alphabetic";
     E.words.forEach((w) => {
       if (w.type !== "word") return;
       const x0 = tx(w.s), x1 = Math.max(x0 + 2, tx(w.e));
-      c.fillStyle = col[w.spk] || "#ddd"; c.globalAlpha = .85; c.fillRect(x0, 54, x1 - x0, 22); c.globalAlpha = 1;
-      if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, 54, x1 - x0, 22); c.clip(); c.fillText(w.w, x0 + 3, 69); c.restore(); }
+      c.fillStyle = col[w.spk] || "#ddd"; c.globalAlpha = .9; c.beginPath(); c.roundRect ? c.roundRect(x0, 63, x1 - x0, 26, 3) : c.rect(x0, 63, x1 - x0, 26); c.fill(); c.globalAlpha = 1;
+      if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, 63, x1 - x0, 26); c.clip(); c.fillText(w.w, x0 + 3, 80); c.restore(); }
     });
+    if (!E.words.length) { c.fillStyle = "#5b6070"; c.font = "11px " + css("--font"); c.fillText("captions appear here once they're made", PAD + 4, 80); }
     // the "best bit first" part
     const co = E.edit.cold_open;
     if (co) {
       const x0 = tx(co[0]), x1 = tx(co[1]);
-      c.fillStyle = "rgba(255,140,40,.28)"; c.fillRect(x0, 0, x1 - x0, 50);
-      c.fillStyle = "#ff8c28"; c.fillRect(x0 - 1, 0, 3, 50); c.fillRect(x1 - 1, 0, 3, 50);
-      c.font = "bold 10px " + css("--font"); c.fillText("PLAYS FIRST", x0 + 4, 11);
+      c.fillStyle = "rgba(255,140,40,.28)"; c.fillRect(x0, 15, x1 - x0, 45);
+      c.fillStyle = "#ff8c28"; c.fillRect(x0 - 1, 15, 3, 45); c.fillRect(x1 - 1, 15, 3, 45);
+      c.font = "bold 10px " + css("--font"); c.fillText("PLAYS FIRST", x0 + 5, 27);
     }
     // outside the trim
     c.fillStyle = "rgba(0,0,0,.62)";
-    c.fillRect(0, 0, tx(t0), H); c.fillRect(tx(t1), 0, W - tx(t1), H);
-    for (const x of [tx(t0), tx(t1)]) { c.fillStyle = FACE_C; c.fillRect(x - 3, 0, 6, H); c.fillRect(x - 7, 0, 14, 10); }
+    c.fillRect(0, 15, tx(t0), H - 15); c.fillRect(tx(t1), 15, W - tx(t1), H - 15);
+    for (const x of [tx(t0), tx(t1)]) { c.fillStyle = FACE_C; c.fillRect(x - 2, 15, 4, H - 15); c.beginPath(); c.moveTo(x - 7, 15); c.lineTo(x + 7, 15); c.lineTo(x, 23); c.fill(); }
     // playhead
-    c.fillStyle = "#ff4d4d"; c.fillRect(tx(t) - 1, 0, 2, H);
+    c.fillStyle = "#ff4d4d"; c.fillRect(tx(t) - 1, 0, 2, H); c.beginPath(); c.moveTo(tx(t) - 6, 0); c.lineTo(tx(t) + 6, 0); c.lineTo(tx(t), 8); c.fill();
   }
   let tlDrag = null, tlDrag0 = null;
   tl.addEventListener("pointerdown", (e) => {
@@ -650,8 +684,8 @@ PAGES.edit = (el) => {
     const near = (s) => Math.abs(tx(s) - x) < 8;
     const co = E.edit.cold_open, y = e.clientY - r.top;
     if (near(E.trim[0])) tlDrag = "start"; else if (near(E.trim[1] || E.dur)) tlDrag = "end";
-    else if (co && y < 50 && near(co[0])) tlDrag = "co_s"; else if (co && y < 50 && near(co[1])) tlDrag = "co_e";
-    else if (co && y < 50 && x > tx(co[0]) && x < tx(co[1])) { tlDrag = "co_move"; tlDrag0 = { x: ts(x), co: [...co] }; }
+    else if (co && y < 60 && near(co[0])) tlDrag = "co_s"; else if (co && y < 60 && near(co[1])) tlDrag = "co_e";
+    else if (co && y < 60 && x > tx(co[0]) && x < tx(co[1])) { tlDrag = "co_move"; tlDrag0 = { x: ts(x), co: [...co] }; }
     else { tlDrag = "seek"; seek(ts(x)); }
     tl.setPointerCapture(e.pointerId);
   });
@@ -659,8 +693,8 @@ PAGES.edit = (el) => {
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left;
     if (E && !tlDrag) {
       const co = E.edit.cold_open, y = e.clientY - r.top;
-      const edge = Math.abs(tx(E.trim[0]) - x) < 8 || Math.abs(tx(E.trim[1] || E.dur) - x) < 8 || (co && y < 50 && (Math.abs(tx(co[0]) - x) < 8 || Math.abs(tx(co[1]) - x) < 8));
-      tl.style.cursor = edge ? "ew-resize" : co && y < 50 && x > tx(co[0]) && x < tx(co[1]) ? "grab" : "pointer";
+      const edge = Math.abs(tx(E.trim[0]) - x) < 8 || Math.abs(tx(E.trim[1] || E.dur) - x) < 8 || (co && y < 60 && (Math.abs(tx(co[0]) - x) < 8 || Math.abs(tx(co[1]) - x) < 8));
+      tl.style.cursor = edge ? "ew-resize" : co && y < 60 && x > tx(co[0]) && x < tx(co[1]) ? "grab" : "pointer";
     }
     if (!tlDrag || !E) return;
     if (tlDrag === "seek") seek(ts(x));
@@ -678,7 +712,7 @@ PAGES.edit = (el) => {
   tl.addEventListener("dblclick", async (e) => {
     if (!E) return;
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    if (y < 50) return;
+    if (y < 60) return;
     const s0 = ts(x), i = E.words.findIndex((w) => w.type === "word" && w.s <= s0 && s0 <= w.e);
     if (i < 0) return;
     const nw = await promptText("Fix a word", "What was said:", E.words[i].w);
@@ -719,15 +753,42 @@ PAGES.edit = (el) => {
     fill(transport,
       h("button", { class: "ghost", title: "Back to the start (Home)", onclick: () => seek(E.trim[0]) }, "⏮"), playBtn, timeEl,
       h("span", { class: "sep" }),
-      h("button", { class: "btn", title: "Start the reel at the playhead (I)", onclick: () => change({ trim: [t, E.trim[1]] }) }, "Start here"),
-      h("button", { class: "btn", title: "End the reel at the playhead (O)", onclick: () => change({ trim: [E.trim[0], t] }) }, "End here"),
-      h("button", { class: "ghost", onclick: () => change({ trim: [0, null] }) }, "Whole clip"),
+      h("button", { class: "btn", title: "Start the reel at the playhead (I)", onclick: () => change({ trim: [t, E.trim[1]] }) }, "⇤ Start here"),
+      h("button", { class: "btn", title: "End the reel at the playhead (O)", onclick: () => change({ trim: [E.trim[0], t] }) }, "End here ⇥"),
+      h("button", { class: "ghost", title: "Use the whole clip again", onclick: () => change({ trim: [0, null] }) }, "↔ Whole clip"),
       h("span", { class: "muted small" }, `Using ${fmt(a)} – ${fmt(b)} · reel ${fmt(E.reel_len)} long${E.segs.length > 1 ? `, ${E.segs.length} pieces` : ""}`));
     drawTime();
   }
 
   // ---- bottom tabs
-  const TABS = [["layout", "Layout"], ["captions", "Captions"], ["text", "Title & timing"], ["post", "Post text"], ["transcript", "Words"]];
+  const TABS = [["layout", "🧩 Layout"], ["captions", "💬 Captions"], ["text", "⏱ Timing"], ["post", "📝 Post"], ["transcript", "✏ Words"]];
+  const sec = (title, note, ...kids) => h("section", { class: "esec" }, h("div", { class: "esec-h" }, h("span", {}, title), note ? h("span", { class: "muted small" }, note) : null), ...kids);
+  // a little drawing of each layout: yellow = face, blue = gameplay
+  const LAYOUT_ART = { split_top: [["f", 0, 0, 100, 40], ["g", 0, 40, 100, 60]], split_bottom: [["g", 0, 0, 100, 60], ["f", 0, 60, 100, 40]],
+    face_bubble: [["g", 0, 0, 100, 100], ["b", 30, 6, 40, 22]], cam_only: [["f", 0, 0, 100, 100]], gameplay_only: [["g", 0, 0, 100, 100]] };
+  const layoutTile = (k, label, tip, on) => h("button", { class: "ltile" + (on ? " on" : ""), title: tip, onclick: () => change({ type: k }) },
+    h("div", { class: "lart" }, (LAYOUT_ART[k] || []).map(([kind, x, y, w, hh]) => h("i", { class: "la-" + kind, style: { left: x + "%", top: y + "%", width: w + "%", height: hh + "%" } }))),
+    h("span", {}, label));
+  function keyBlock() {
+    const K = E.key || {};
+    if (K.error) return h("div", { class: "muted small" }, "Green screen removal isn't available: " + K.error);
+    const head = h("div", { class: "muted small" }, "For a facecam with a green (or blue) screen behind you: CorridorKey 2.0 cuts you out and puts you on a new background.");
+    if (!K.installed) {
+      return [head, h("div", { class: "kbox" },
+        h("div", {}, h("b", {}, K.installing ? "Downloading CorridorKey…" : "Optional download"), h("div", { class: "muted small" }, `${K.size} · ${K.gpu}`)),
+        K.installing ? h("span", { class: "pill warn" }, "see the activity bar")
+          : h("button", { class: "btn primary small", disabled: !K.gpu_ok, title: K.gpu_ok ? "" : K.gpu, onclick: async () => { if (await ask("Download CorridorKey?", `About ${K.size}. It runs on your graphics card and only needs downloading once.\n\nCorridorKey is by Corridor Digital - free to use, including on videos you post.`, "Download")) { await act("key.install"); toast("Downloading - it shows in the activity bar"); } } }, "⬇ Download"))];
+    }
+    const status = K.keying ? h("span", { class: "pill warn" }, "removing it…") : K.state === "ready" ? h("span", { class: "pill ok" }, "✓ done") : K.on ? h("span", { class: "pill" }, "needs doing") : null;
+    const col = h("input", { type: "color", class: "swatch", value: K.colour || "#101418" }); col.onchange = () => act("key.set", { pid: E.id, colour: col.value }).then(() => refresh());
+    return [head,
+      h("div", { class: "row" }, tg("Remove the green screen", K.on, (v) => act("key.set", { pid: E.id, on: v }).then(() => refresh())), status),
+      K.on ? optrow("Behind you", sg(K.backgrounds, K.bg, (v) => act("key.set", { pid: E.id, bg: v }).then(() => refresh())), K.bg === "colour" ? col : null) : null,
+      K.on ? optrow("Green edges", h("input", { type: "range", min: 0, max: 1, step: 0.05, value: K.spill, title: "How much green fringe to take off your edges",
+        onchange: (e) => act("key.set", { pid: E.id, spill: +e.target.value }).then(() => refresh()) })) : null,
+      K.on && K.state !== "ready" && !K.keying ? h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => act("key.make", { pid: E.id }) }, "Do it now"), h("span", { class: "muted small" }, "or it happens when you make the reel")) : null];
+  }
+  async function refresh() { const r = await get("/api/edit?pid=" + E.id).catch(() => null); if (r && !r.none) { E = r; drawAll(); stillNow(); } }
   const tg = (label, on, fn, tip, disabled) => { const i = h("input", { type: "checkbox", disabled }); i.checked = !!on; i.onchange = () => fn(i.checked); return h("label", { class: "toggle" + (disabled ? " off" : ""), title: tip || "" }, i, h("span", { class: "sw" }), label); };
   const sg = (items, cur, fn) => h("div", { class: "seg" }, items.map(([v, l, tip]) => h("button", { class: String(cur) === String(v) ? "on" : "", title: tip || "", onclick: () => fn(v) }, l)));
   const optrow = (label, ...kids) => h("div", { class: "optrow" }, h("div", { class: "lbl" }, label), h("div", { class: "row", style: { margin: 0 } }, ...kids));
@@ -739,34 +800,35 @@ PAGES.edit = (el) => {
     let body;
     if (tab === "layout") {
       body = h("div", { class: "cols2" },
-        h("div", {},
-          optrow("Layout", sg(Object.keys(C.layouts).map((k) => [k, SHORT_LAYOUT[k] || k, C.layouts[k]]), L.type, (v) => change({ type: v }))),
-          optrow("Face size", sg(Object.entries(C.splits).map(([k, v]) => [k, v.split(" (")[0]]), L.ratio, (v) => change({ ratio: +v }))),
-          optrow("Gameplay", sg(Object.entries(C.game_modes).map(([k, v]) => [k, k === "crop" ? "Zoom to fill" : "Whole picture", v]), L.game_mode, (v) => change({ game_mode: v }))),
-          optrow("Bottom pane", h("select", { disabled: !E.regions.length, onchange: (e) => change({ game_region: e.target.value === "" ? null : +e.target.value }) },
+        sec("Layout", "", h("div", { class: "ltiles" }, Object.keys(C.layouts).map((k) => layoutTile(k, SHORT_LAYOUT[k] || k, C.layouts[k], L.type === k)))),
+        L.type !== "cam_only" && L.type !== "gameplay_only" && L.type !== "face_bubble" ? sec("Sizes", "",
+          optrow("Face size", sg(Object.entries(C.splits).map(([k, v]) => [k, v.split(" (")[0].replace(" face", "").replace("Half and half", "Half"), v]), L.ratio, (v) => change({ ratio: +v })))) : null,
+        L.type !== "cam_only" ? sec("Gameplay", "the blue box",
+          optrow("Fit", sg(Object.entries(C.game_modes).map(([k, v]) => [k, k === "crop" ? "Zoom to fill" : "Whole picture", v]), L.game_mode, (v) => change({ game_mode: v }))),
+          optrow("Show", h("select", { disabled: !E.regions.length, onchange: (e) => change({ game_region: e.target.value === "" ? null : +e.target.value }) },
             h("option", { value: "" }, "Automatic (everything next to the cam)"),
-            E.regions.map((r, i) => r.kind === "cam" ? null : h("option", { value: i, selected: L.game_region === i }, r.label))),
-            h("span", { class: "muted small" }, "or double-click a window in the clip"))),
-        h("div", {},
-          optrow("Which face", h("select", { disabled: E.faces < 2, onchange: (e) => change({ face_index: +e.target.value }) },
-            E.faces ? Array.from({ length: E.faces }, (_, i) => h("option", { value: i, selected: (L.face_index || 0) === i }, `Face ${i + 1}${i ? "" : " (main)"}`)) : h("option", {}, "-"))),
-          optrow("", tg("Follow the face as it moves (for full-screen cameras)", L.face_follow, (v) => change({ face_follow: v }), "", !L.track)),
-          optrow("", h("button", { class: "btn", onclick: () => { act("edit.redetect", { pid: E.id }); toast("Looking for the face…"); } }, "Find the face again"),
-            h("button", { class: "btn", onclick: async () => { const r = await act("edit.reset_boxes", { pid: E.id }); if (r) { E = r; drawAll(); stillNow(); } } }, "Reset boxes to automatic")),
-          optrow("", h("span", { class: "muted small" }, E.face_msg)),
-          optrow("Old captions", tg("Keep captions already in the clip out of the crop (zooms in a little)", E.cover_on, (v) => change({ cover_old_captions: v })),
-            h("span", { class: "muted small" }, E.cover ? "Found - the red box." : E.burned ? "" : "None found in the clip."))));
+            E.regions.map((r, i) => r.kind === "cam" ? null : h("option", { value: i, selected: L.game_region === i }, r.label)))),
+          h("div", { class: "muted small hint" }, "Tip: double-click a window in the clip to show just that.")) : null,
+        L.type !== "gameplay_only" ? sec("Camera", "the yellow box",
+          h("div", { class: "row" }, h("span", { class: "pill " + (/No face|failed/.test(E.face_msg) ? "bad" : "ok") }, E.face_msg || "-")),
+          E.faces > 1 ? optrow("Which face", h("select", { onchange: (e) => change({ face_index: +e.target.value }) },
+            Array.from({ length: E.faces }, (_, i) => h("option", { value: i, selected: (L.face_index || 0) === i }, `Face ${i + 1}${i ? "" : " (main)"}`)))) : null,
+          tg("Follow the face as it moves (full-screen cameras)", L.face_follow, (v) => change({ face_follow: v }), "", !L.track),
+          h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => { act("edit.redetect", { pid: E.id }); toast("Looking for the face…"); } }, "🔍 Find the face again"),
+            h("button", { class: "ghost small", onclick: async () => { const r = await act("edit.reset_boxes", { pid: E.id }); if (r) { E = r; drawAll(); stillNow(); } } }, "Reset boxes"))) : null,
+        L.type !== "gameplay_only" ? sec("Green screen", "CorridorKey 2.0", keyBlock()) : null,
+        sec("Old captions", E.cover ? "found - the red box" : E.burned ? "" : "none found",
+          tg("Keep captions already in the clip out of the crop", E.cover_on, (v) => change({ cover_old_captions: v }), "Zooms in a little so the clip's own subtitles don't show twice")));
     } else if (tab === "captions") {
       body = h("div", { class: "cols2" },
-        h("div", {},
-          optrow("", tg("Burn captions into the video", E.captions_on, (v) => change({ captions_on: v }))),
-          optrow("Style", h("div", { class: "seg wrap" }, C.styles.map((s) => h("button", { class: s.id === E.style_id ? "on" : "", title: s.note, onclick: () => change({ style_id: s.id }) }, s.name.split(" (")[0])))),
-          optrow("Position", sg(Object.entries(C.positions).map(([k, v]) => [k, v]), E.caption_pos, (v) => change({ caption_pos: v }))),
-          optrow("", h("button", { class: "btn", onclick: async () => { if (!E.words.length || await ask("Make the captions again?", "Any edits you made to the transcript will be replaced.", "Make them again")) { act("edit.retranscribe", { pid: E.id }); toast("Making captions…"); } } }, "Make captions again"), h("span", { class: "muted small" }, E.engine))),
-        h("div", {}, h("div", { style: { fontWeight: 700, marginBottom: "6px" } }, "Speakers (name and colour)"),
+        sec("Captions", E.engine, tg("Burn captions into the video", E.captions_on, (v) => change({ captions_on: v })),
+          h("div", { class: "row" }, h("button", { class: "ghost small", onclick: async () => { if (!E.words.length || await ask("Make the captions again?", "Any edits you made to the transcript will be replaced.", "Make them again")) { act("edit.retranscribe", { pid: E.id }); toast("Making captions…"); } } }, "↻ Make captions again"))),
+        sec("Style", "hover for a description", h("div", { class: "stylegrid" }, C.styles.map((st) => h("button", { class: st.id === E.style_id ? "on" : "", title: st.note, onclick: () => change({ style_id: st.id }) }, st.name.split(" (")[0])))),
+        sec("Position", "", h("div", { class: "stylegrid two" }, Object.entries(C.positions).map(([k, v]) => h("button", { class: k === E.caption_pos ? "on" : "", onclick: () => change({ caption_pos: k }) }, v)))),
+        sec("Speakers", "name and colour",
           E.speakers.length ? E.speakers.map((sp) => {
             const c = h("input", { type: "color", value: sp.color.length === 7 ? sp.color : "#ffffff", class: "swatch" }); c.onchange = () => change({ speaker: { id: sp.id, color: c.value } });
-            const n = h("input", { type: "text", value: sp.name, style: { width: "13em" } }); n.onchange = () => change({ speaker: { id: sp.id, name: n.value } });
+            const n = h("input", { type: "text", value: sp.name, style: { flex: 1, minWidth: 0 } }); n.onchange = () => change({ speaker: { id: sp.id, name: n.value } });
             return h("div", { class: "row" }, c, n, h("span", { class: "muted small" }, `${sp.n} words`));
           }) : h("div", { class: "muted" }, "Speakers appear after captions are made.")));
     } else if (tab === "text") {
@@ -805,14 +867,19 @@ PAGES.edit = (el) => {
     } else {
       const rows = E.lines.map((ln) => {
         const sp = h("select", { class: "small", onchange: async (e) => { const r = await act("edit.line", { pid: E.id, i: ln.i, spk: e.target.value }); if (r) { E = r; drawAll(); } } },
-          E.speakers.map((s) => h("option", { value: s.id, selected: s.id === ln.spk }, s.name)), h("option", { value: "new" }, "New speaker"));
-        const tx2 = h("input", { type: "text", value: ln.text, class: "line" });
-        tx2.onchange = async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: tx2.value }); if (r) { E = r; drawAll(); stillNow(); } };
+          E.speakers.map((s2) => h("option", { value: s2.id, selected: s2.id === ln.spk }, s2.name)), h("option", { value: "new" }, "New speaker"));
+        const tx2 = h("textarea", { rows: 1, class: "line" }); tx2.value = ln.text;
+        const grow = () => { tx2.style.height = "auto"; tx2.style.height = tx2.scrollHeight + 2 + "px"; };
+        tx2.oninput = grow; setTimeout(grow, 0);
+        tx2.onchange = async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: tx2.value.replace(/\n/g, " ") }); if (r) { E = r; drawAll(); stillNow(); } };
         tx2.onfocus = () => seek(ln.t + 0.15);
-        return h("tr", {}, h("td", { class: "muted", style: { cursor: "pointer" }, onclick: () => seek(ln.t + 0.15) }, fmt(ln.t)), h("td", {}, sp), h("td", { style: { width: "100%", maxWidth: "none" } }, tx2),
-          h("td", {}, h("button", { class: "ghost small", title: "Delete this line", onclick: async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: "" }); if (r) { E = r; drawAll(); stillNow(); } } }, "✕")));
+        const dot = (E.speakers.find((x) => x.id === ln.spk) || {}).color || "#888";
+        return h("div", { class: "wline" + (t >= ln.t && t <= ln.e ? " now" : "") },
+          h("div", { class: "wl-h" }, h("a", { class: "wl-t", title: "Jump here", onclick: () => seek(ln.t + 0.15) }, fmt(ln.t)), h("i", { class: "wl-dot", style: { background: dot } }), sp, h("span", { class: "grow" }),
+            h("button", { class: "ghost small", title: "Delete this line", onclick: async () => { const r = await act("edit.line", { pid: E.id, i: ln.i, text: "" }); if (r) { E = r; drawAll(); stillNow(); } } }, "✕")),
+          tx2);
       });
-      body = E.lines.length ? h("div", { class: "table-wrap", style: { maxHeight: "230px" } }, h("table", { class: "lines" }, h("tbody", {}, rows)))
+      body = E.lines.length ? [h("div", { class: "muted small", style: { margin: "4px 0 8px" } }, "Fix any word, change who said it, or delete a line. Click a time to jump there."), h("div", { class: "wlines" }, rows)]
         : h("div", { class: "empty-note" }, "No captions yet - make them on the Captions tab.");
     }
     fill(tabsCard, bar, body);
@@ -1003,6 +1070,8 @@ PAGES.tests = (el) => {
     h("div", { class: "ml" }, label), h("div", { class: "mv" }, val ?? "—"),
     h("div", { class: "mbar" }, h("div", { class: tone || "", style: { width: Math.max(0, Math.min(1, frac || 0)) * 100 + "%" } })));
 
+  const adviceBox = (text, ...extra) => text ? h("div", { class: "advice" }, h("span", { class: "ai" }, "💡"), h("div", { style: { flex: 1 } }, text), ...extra) : null;
+
   // ---- voice speed
   function drawBench() {
     const B = D;
@@ -1010,8 +1079,10 @@ PAGES.tests = (el) => {
       const has = r.latency != null;
       const tone = (v, good, ok) => v == null ? "" : v <= good ? "good" : v <= ok ? "ok" : "bad";
       return h("div", { class: "brow" + (r.testing ? " testing" : "") },
-        h("div", { class: "bhead" }, h("div", { style: { flex: 1 } }, h("div", { class: "t" }, r.kind), h("div", { class: "m" }, r.voice)),
-          r.testing ? h("span", { class: "pill warn" }, "testing…") : r.verdict ? h("span", { class: "pill " + (r.tag || "") }, r.verdict) : h("span", { class: "pill" }, "not tested"),
+        h("div", { class: "bhead" }, h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "t" }, r.kind, h("span", { class: "m", style: { fontWeight: 400, marginLeft: "8px" } }, r.voice)),
+            r.advice ? h("div", { class: "adv" }, r.advice) : null),
+          r.need ? h("button", { class: "btn small", onclick: () => tact("tests.voices.get", r.need).then(() => toast("Downloading - it shows in the activity bar")) }, `⬇ Get these voices (${r.need.size})`) : null,
+          r.testing ? h("span", { class: "pill warn" }, "testing…") : r.verdict ? h("span", { class: "pill verdict " + (r.tag || ""), title: r.verdict }, r.need && /skipped/.test(r.verdict) ? "not downloaded" : r.verdict) : h("span", { class: "pill" }, r.need ? "not downloaded" : "not tested"),
           h("div", { class: "bact" },
             h("button", { class: "ghost small", disabled: !r.sample, title: r.sample ? "Hear what it made" : "Run the test first", onclick: () => tact("tests.bench.play", { kind: r.kind }) }, "▶ Hear it"),
             h("button", { class: "ghost small", disabled: B.running, onclick: () => tact("tests.bench.run", { only: r.kind }) }, "Test only this"))),
@@ -1030,8 +1101,12 @@ PAGES.tests = (el) => {
         h("div", { class: "row", style: { flex: "none" } },
           h("button", { class: "btn primary", disabled: B.running, onclick: () => tact("tests.bench.run") }, B.running ? "Testing…" : "▶ Run the test"),
           h("button", { class: "btn", onclick: async () => { const r = await get("/api/tests?which=bench"); copyText(benchText(r.bench)); } }, "Copy results"))),
+      adviceBox(B.advice, h("button", { class: "ghost small", onclick: () => libraryModal() }, "📚 Browse every voice…")),
       h("div", { class: "muted small", style: { margin: "6px 0 10px" } }, B.msg || (B.when ? `Last run ${ago(B.when)}.` : "Not run yet - voices that aren't downloaded are skipped.")),
-      h("div", { class: "brows" }, rows));
+      h("div", { class: "brows" }, rows),
+      (B.extra || []).length ? h("div", { class: "tsec" }, h("h4", {}, "More you can download"), B.extra.map((x) => h("div", { class: "brow" },
+        h("div", { class: "bhead" }, h("div", { style: { flex: 1 } }, h("div", { class: "t" }, x.name), h("div", { class: "adv" }, x.advice)),
+          h("button", { class: "btn small", onclick: async () => { if (await ask("Download it?", `${x.name}: ${x.size}.`, "Download")) { tact("tests.voices.get", x); toast("Downloading - it shows in the activity bar"); } } }, `⬇ Download (${x.size.replace(/ \(.*/, "")})`))))) : null);
   }
   function benchText(B) {
     const cols = ["Kind", "Voice", "First load", "Starts after", "Speed", "CPU making", "CPU while talking", "Memory", "GPU", "While streaming"];
@@ -1046,36 +1121,61 @@ PAGES.tests = (el) => {
   }
   const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
   function drawAsr() {
-    const A = D;
-    const bags = A.engines.map((e) => new Set(e.text.split(/\s+/).map(norm).filter(Boolean)));
-    const ran = A.engines.filter((e) => e.text).length;
-    const cols = A.engines.map((e, i) => {
-      const words = e.text ? e.text.split(/\s+/).map((w) => {
-        const n = norm(w); if (!n || ran < 2) return w + " ";
-        const others = bags.filter((b, j) => j !== i && A.engines[j].text).filter((b) => b.has(n)).length;
-        return others < (ran - 1) / 2 ? h("mark", { title: "Most of the other engines didn't hear this word" }, w + " ") : w + " ";
-      }) : [h("span", { class: "muted" }, e.installed ? "Not run on this clip yet." : "Not installed.")];
-      return h("div", { class: "acol" + (e.in_use ? " inuse" : "") },
-        h("div", { class: "ahead" }, h("div", { class: "t" }, e.name), e.in_use ? h("span", { class: "pill ok" }, "✓ in use") : null),
-        h("div", { class: "m" }, e.secs != null ? `${e.words} words · took ${e.secs} s` : "—"),
-        h("div", { class: "atext" }, words),
-        h("button", { class: "btn small" + (e.in_use ? "" : " primary"), disabled: e.in_use, onclick: () => tact("tests.asr.use", { id: e.id }) }, e.in_use ? "Used for new captions" : "Use this one"));
+    const A = D, O = A.options || { rows: [] };
+    const res = Object.fromEntries(A.engines.map((e) => [e.id, e]));
+    const ranIds = A.engines.filter((e) => e.text).map((e) => e.id);
+    const bags = Object.fromEntries(ranIds.map((id) => [id, new Set(res[id].text.split(/\s+/).map(norm).filter(Boolean))]));
+    const agree = (id) => {
+      if (ranIds.length < 2) return null;
+      const ws = res[id].text.split(/\s+/).map(norm).filter(Boolean); if (!ws.length) return 0;
+      const ok = ws.filter((n) => ranIds.filter((j) => j !== id && bags[j].has(n)).length >= (ranIds.length - 1) / 2).length;
+      return Math.round(ok / ws.length * 100);
+    };
+    const heard = (id) => res[id].text.split(/\s+/).map((w) => {
+      const n = norm(w); if (!n || ranIds.length < 2) return w + " ";
+      const others = ranIds.filter((j) => j !== id && bags[j].has(n)).length;
+      return others < (ranIds.length - 1) / 2 ? h("mark", { title: "Most of the other engines didn't hear this word" }, w + " ") : w + " ";
+    });
+    const rows = O.rows.map((o) => {
+      const r = res[o.id], ran = r && r.text, ag = ran ? agree(o.id) : null;
+      return h("div", { class: "brow" + (o.in_use ? " inuse" : "") },
+        h("div", { class: "bhead" }, h("div", { style: { flex: 1, minWidth: 0 } },
+            h("div", { class: "t" }, o.name, o.tag ? h("span", { class: "pill " + (o.tag === "Recommended" ? "ok" : ""), style: { marginLeft: "8px", fontWeight: 400 } }, o.tag) : null),
+            h("div", { class: "adv" }, o.advice), h("div", { class: "m" }, [o.gpu, o.size].filter(Boolean).join(" · "))),
+          o.in_use ? h("span", { class: "pill ok" }, "✓ makes your captions")
+            : o.installed ? h("button", { class: "btn small primary", onclick: () => tact("tests.eng.use", { id: o.id }).then(() => toast(`${o.name} now makes new captions`)) }, "Use this one")
+            : !o.local ? h("button", { class: "btn small", onclick: () => go("settings", "settings.engines") }, "Add API key…")
+            : o.status === "Installing…" ? h("span", { class: "pill warn" }, "downloading…")
+            : h("button", { class: "btn small", onclick: async () => { if (await ask(`Download ${o.name}?`, `About ${o.size || "a few GB"}. It runs on this PC and only downloads once.`, "Download")) { tact("tests.eng.install", { id: o.id }); toast("Downloading - it shows in the activity bar"); } } }, `⬇ Download${o.size ? " (" + o.size.replace(/ incl.*| \(.*/, "") + ")" : ""}`)),
+        ran ? h("div", { class: "metrics" },
+          metric("Words heard", String(r.words), Math.min(1, r.words / Math.max(...ranIds.map((j) => res[j].words), 1)), "How many words it wrote down."),
+          metric("Took", `${r.secs} s`, Math.min(1, r.secs / Math.max(...ranIds.map((j) => res[j].secs || 0), 1)), "Time to do the whole clip on this PC.", r.secs <= 10 ? "good" : r.secs <= 30 ? "ok" : "bad"),
+          ag != null ? metric("Agrees with the others", `${ag}%`, ag / 100, "Share of its words most of the other engines also heard. Higher usually means fewer mistakes.", ag >= 90 ? "good" : ag >= 75 ? "ok" : "bad") : null) : null,
+        ran ? h("details", { class: "heard" }, h("summary", {}, "What it heard"), h("div", { class: "atext" }, heard(o.id))) : null);
     });
     fill(main,
-      h("div", { class: "thead" }, h("div", {}, h("h2", {}, "💬 Speech engines"), h("div", { class: "muted" }, "Runs every installed engine on the clip, on this PC, and shows what each one heard and how long it took. Words most of the others didn't hear are highlighted.")),
+      h("div", { class: "thead" }, h("div", {}, h("h2", {}, "💬 Speech engines"), h("div", { class: "muted" }, "The engine that writes your captions. Run the installed ones on a clip to see what each heard and how long it took - words most of the others didn't hear are highlighted.")),
         h("div", { class: "row", style: { flex: "none" } },
-          A.missing ? h("button", { class: "btn", onclick: () => tact("tests.asr.install") }, `Install the other ${A.missing}…`) : null)),
-      A.clips.length ? h("div", { class: "row" }, h("b", {}, "Clip"), clipSel(A.clips, (c) => c.name + (c.tested ? "  ✓ tested" : "")),
-        h("button", { class: "btn primary", disabled: A.running, onclick: () => tact("tests.asr.run", { pid }) }, A.running ? "Running…" : "▶ Run them"),
-        A.running ? h("span", { class: "muted small" }, "The bar at the top shows how far along.") : null)
-        : h("div", { class: "empty-note" }, "No clips with sound yet."),
-      h("div", { class: "acols" }, cols));
+          A.clips.length ? clipSel(A.clips, (c) => c.name + (c.tested ? "  ✓ tested" : "")) : null,
+          A.clips.length ? h("button", { class: "btn primary", disabled: A.running, onclick: () => tact("tests.asr.run", { pid }) }, A.running ? "Running…" : "▶ Run them") : null)),
+      adviceBox(O.advice),
+      A.running ? h("div", { class: "muted small" }, "Running - the bar at the top shows how far along.") : !A.clips.length ? h("div", { class: "muted small" }, "Get a clip with sound first to compare them.") : null,
+      h("div", { class: "brows", style: { marginTop: "10px" } }, rows));
   }
 
   // ---- who's talking
+  function whoOptions(P) {
+    return h("div", { class: "tsec" }, h("h4", {}, "Your options"),
+      h("div", { class: "brows" }, (P.who || []).map((w) => h("div", { class: "brow" + (w.on ? " inuse" : "") },
+        h("div", { class: "bhead" }, h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "t" }, w.name), h("div", { class: "adv" }, w.desc),
+            w.key === "none" ? h("div", { class: "adv why" }, P.why_off) : null),
+          w.on ? h("span", { class: "pill ok" }, "✓ in use")
+            : w.installed || w.key === "none" ? h("button", { class: "btn small primary", onclick: () => tact("tests.eng.who", { key: w.key }).then(() => toast("Used for new clips")) }, "Use this")
+            : h("button", { class: "btn small", onclick: async () => { if (await ask(`Download ${w.name.split(" —")[0]}?`, `About ${w.size || "a few hundred MB"}.${w.key === "pyannote" && !P.hf ? "\n\nIt also needs a free Hugging Face sign-in (Settings → Speech engines)." : ""}`, "Download")) { tact("tests.eng.install", { id: w.key }); toast("Downloading - it shows in the activity bar"); } } }, `⬇ Download${w.size ? " (" + w.size.replace(/ \(.*/, "") + ")" : ""}`))))));
+  }
   function drawSpk() {
     const P = D;
-    if (!P.clips.length) { fill(main, h("h2", {}, "👥 Who's talking"), h("div", { class: "empty-note" }, "No clips with captions yet.")); return; }
+    if (!P.clips.length) { fill(main, h("h2", {}, "👥 Who's talking"), whoOptions(P), h("div", { class: "empty-note" }, "No clips with captions yet to compare them on.")); return; }
     const C = P.colors || [];
     const head = (P.cols || []).map((c) => h("th", {}, h("div", {}, c.name, c.in_use ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "✓") : null),
       h("div", { class: "m" }, c.note + (P.checked && c.accuracy != null ? ` · ${c.accuracy}% right` : "")),
@@ -1086,6 +1186,8 @@ PAGES.tests = (el) => {
     fill(main,
       h("div", { class: "thead" }, h("div", {}, h("h2", {}, "👥 Who's talking"), h("div", { class: "muted" }, "Each line of the clip once, with who each detector thinks said it - same colour means same person. Chat read out by TTS is left out (those are viewers, not people in the room).")),
         h("div", { class: "row", style: { flex: "none" } }, h("button", { class: "btn", disabled: !(P.cols || []).length || (P.cols || []).length < 2, onclick: async () => { if (!P.captions_done) return toast("This clip's captions aren't finished yet."); if (await ask("Watch them side by side?", `Renders the clip ${(P.cols || []).length} times (once per guess) into one side-by-side video. A minute or two.`, "Make it")) tact("tests.spk.watch", { pid }); } }, "🎬 Watch them side by side"))),
+      whoOptions(P),
+      h("h4", { style: { margin: "16px 0 4px" } }, "Compare them on a clip"),
       h("div", { class: "row" }, h("b", {}, "Clip"), clipSel(P.clips, (c) => `${c.name}  (${c.people} people${c.tested ? " ✓ tested" : ""})`),
         h("span", { class: "muted", style: { marginLeft: "8px" } }, "People in it"),
         h("div", { class: "seg", title: "If you know how many people talk in the clip, say so: the detectors are told the number and only have to work out who's who." },
@@ -1093,7 +1195,7 @@ PAGES.tests = (el) => {
         h("button", { class: "btn primary", disabled: P.running, onclick: () => tact("tests.spk.run", { pid, people }) }, P.running ? "Running…" : "▶ Run them"),
         h("button", { class: "ghost", onclick: () => { store.set("editPid", pid); store.set("editTab", "transcript"); go("clips", "edit"); } }, "Open the clip")),
       h("div", { class: "row" }, h("label", { class: "toggle", title: "Tick when the clip's own speakers (fixed in Edit → Words) are right: each detector then gets a score." }, chk, h("span", { class: "sw" }), "The clip's own speakers are right - score the detectors")),
-      h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 360px)" } }, h("table", { class: "spk" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "What was said"), head)), h("tbody", {}, body))));
+      h("div", { class: "table-wrap", style: { maxHeight: "460px" } }, h("table", { class: "spk" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "What was said"), head)), h("tbody", {}, body))));
   }
   async function useIt(c) {
     const people2 = (c.key.split("#")[1] || "");
@@ -1119,6 +1221,8 @@ PAGES.tests = (el) => {
       h("div", { class: "thead" }, h("div", {}, h("h2", {}, "🎭 Look-alike voices"), h("div", { class: "muted" }, "Each voice in your list says the same line, and voices that sound like the same person are grouped. Keep one from each group to make the list shorter without losing variety. Online voices need the internet; a few seconds per voice.")),
         h("div", { class: "row", style: { flex: "none" } },
           V.running ? h("button", { class: "btn", onclick: () => tact("tests.similar.stop") }, "■ Stop") : h("button", { class: "btn primary", onclick: () => tact("tests.similar.run") }, `▶ Check my ${V.voices} voices`))),
+      adviceBox("A shorter list of clearly different voices is easier for viewers to pick from. Keep the one you like best from each group - viewers using a removed voice go back to the default.",
+        h("button", { class: "ghost small", onclick: () => libraryModal() }, "📚 Browse every voice…")),
       h("div", { class: "row" }, h("span", { class: "muted" }, "How alike"), slider, sv, h("span", { class: "muted small" }, "(right = only near-identical)")),
       h("div", { class: "muted small", style: { margin: "4px 0 10px" } }, V.msg || (V.checked ? `${V.groups.length} group(s) out of ${V.checked} voices checked${V.when ? " " + ago(V.when) : ""}.` : "Not checked yet.")),
       V.checked && !V.groups.length ? h("div", { class: "empty-note" }, "None of your voices sound alike at this setting.") : h("div", { class: "sgroups" }, groups));
@@ -1262,8 +1366,7 @@ PAGES.review = (el) => {
     const items = () => (V && V.lists[vtab]) || [];
     const COL = { best: "#FFD400", laughs: "#ff6b6b", tts: "#bf94ff" };
     function drawGraph() {
-      const W = g.clientWidth || 600; if (g.width !== W) g.width = W;
-      const c = g.getContext("2d"), H = g.height;
+      const [c, W, H] = hidpi(g, 86);
       c.clearRect(0, 0, W, H); c.fillStyle = "#15161a"; c.fillRect(0, 0, W, H);
       if (!V || !graph || !V.duration) return;
       const dur = V.duration;
@@ -1271,7 +1374,7 @@ PAGES.review = (el) => {
       graph.forEach((y, i) => c.lineTo(i / graph.length * W, H - 6 - y * (H - 20)));
       c.lineTo(W, H - 6); c.closePath(); c.fillStyle = "rgba(122,215,160,.22)"; c.fill();
       c.beginPath(); graph.forEach((y, i) => i ? c.lineTo(i / graph.length * W, H - 6 - y * (H - 20)) : c.moveTo(0, H - 6 - y * (H - 20))); c.strokeStyle = "#7ad7a0"; c.lineWidth = 1; c.stroke();
-      c.fillStyle = "#777"; c.font = "10px sans-serif";
+      c.fillStyle = "#8a8f9c"; c.font = "10px " + css("--font");
       for (let hh = 0; hh <= dur / 3600; hh++) { const x = hh * 3600 / dur * W; c.fillRect(x, H - 4, 1, 4); c.fillText(hh + "h", x + 2, H - 1); }
       for (const k of ["best", "laughs", "tts"]) for (const it of V.lists[k]) {
         const x = it.at / dur * W, r0 = k === vtab ? 5 : 3;
@@ -1287,8 +1390,7 @@ PAGES.review = (el) => {
       pickItem(best);
     });
     function drawZoom() {
-      const W = z.clientWidth || 400; if (z.width !== W) z.width = W;
-      const c = z.getContext("2d"), H = z.height;
+      const [c, W, H] = hidpi(z, 70);
       c.clearRect(0, 0, W, H); c.fillStyle = "#15161a"; c.fillRect(0, 0, W, H);
       const it = items()[sel]; if (!zoom || !it) return;
       const X = (rel) => (rel + 30) / 60 * W;
@@ -1411,28 +1513,32 @@ PAGES.upload = (el) => {
       } }, h("option", { value: "" }, "More ▾"), h("option", { value: "signin" }, "Sign in again"), h("option", { value: "check" }, "Check it's still signed in"),
         h("option", { value: "browser" }, "Open its browser"), h("option", { value: "own" }, "Its own look…"), h("option", { value: "rename" }, "Rename…"), h("option", { value: "remove" }, "Remove…"));
       rows.append(h("div", { class: "acc" + (a.ticked ? " on" : "") },
-        h("label", { class: "toggle", title: "Post new reels here" }, tick, h("span", { class: "sw" })),
+        h("label", { class: "toggle", title: a.ticked ? "New reels are posted here - click to stop" : "Click to post new reels here" }, tick, h("span", { class: "sw" })),
         h("span", { class: "site " + a.platform, title: a.site }, SITE_ICON[a.platform] || "•"),
-        h("div", { class: "who" }, h("div", { class: "t" }, a.label), h("div", { class: "m" }, `${a.site} · ${a.signed_in ? "signed in" : "needs sign-in"}${a.last ? " · last post " + a.last : ""}`)),
-        h("div", { class: "lk" }, lookSel(a.preset, (v) => upd("upload.look", { id: a.id, letter: v })), h("div", { class: "m", title: a.summary }, a.summary)),
+        h("div", { class: "who" }, h("div", { class: "t" }, a.label),
+          h("div", { class: "m" }, a.site, " · ", a.signed_in ? h("span", { class: "ok" }, "signed in") : h("a", { onclick: () => signinModal(a) }, "sign in"), a.last ? ` · last post ${a.last}` : "")),
+        h("div", { class: "lk" }, h("div", { class: "row", style: { margin: 0, flexWrap: "nowrap" } }, h("span", { class: "muted small" }, "Look"), lookSel(a.preset, (v) => upd("upload.look", { id: a.id, letter: v }))), h("div", { class: "m", title: a.summary }, a.summary)),
         menu));
     }
-    fill(post, h("h3", {}, "Post to", h("span", { class: "muted small" }, "tick the accounts new reels go to"), h("span", { class: "grow" }),
-      h("button", { class: "btn primary", onclick: () => signinModal(null) }, "+ Add account…")), rows,
-      h("div", { class: "row", style: { marginTop: "10px" } }, h("label", { class: "lbl" }, "New reels look like"),
-        lookSel(U.default, (v) => upd("upload.default", { letter: v }), "-"),
-        h("a", { onclick: () => go("clips", "look") }, "Edit looks"), h("a", { onclick: () => { S.navArgs = { compare: { pid: S.playing, mode: "looks" } }; go("clips", "look"); } }, "Compare every look on a clip"),
-        h("span", { class: "muted small" }, "· an account's own look wins")));
+    const nOn = U.accounts.filter((a) => a.ticked).length;
+    fill(post, h("h3", {}, h("span", { class: "step" }, "1"), "Where new reels go", h("span", { class: "grow" }),
+      h("button", { class: "btn primary", onclick: () => signinModal(null) }, "+ Add account…")),
+      h("div", { class: "muted small explain" }, nOn ? `Each new reel is posted to the ${nOn} switched-on account${nOn > 1 ? "s" : ""}, each in the look picked beside it.` : "Switch an account on to post new reels there. Each account posts in the look picked beside it."),
+      rows,
+      h("div", { class: "row", style: { marginTop: "10px" } }, h("a", { onclick: () => go("clips", "look") }, "Change the looks"), h("span", { class: "muted" }, "·"),
+        h("a", { onclick: () => { S.navArgs = { compare: { pid: S.playing, mode: "looks" } }; go("clips", "look"); } }, "Compare every look on a clip")));
     // ---- options
     const text = (key, val, ph) => { const i = h("input", { type: "text", value: val, placeholder: ph, style: { flex: 1, minWidth: "12em" } }); i.onchange = () => upd("upload.set", { key, value: i.value }); return i; };
     const segs = (key, cur, items) => h("div", { class: "seg" }, items.map(([v, l]) => h("button", { class: cur === v ? "on" : "", onclick: () => upd("upload.set", { key, value: v }) }, l)));
     const rv = h("input", { type: "checkbox" }); rv.checked = U.review; rv.onchange = () => upd("upload.set", { key: "review", value: rv.checked });
-    fill(opts, h("h3", {}, "How posting works"),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "New reels go up"), h("select", { onchange: (e) => upd("upload.set", { key: "gap", value: e.target.value }) }, U.gaps.map((g) => h("option", { selected: g === U.gap }, g))),
-        h("label", { class: "toggle", style: { marginLeft: "12px" } }, rv, h("span", { class: "sw" }), "Let me check each post first")),
+    fill(opts, h("h3", {}, h("span", { class: "step" }, "2"), "How they go up"),
+      h("div", { class: "row" }, h("label", { class: "lbl" }, "When"), h("select", { onchange: (e) => upd("upload.set", { key: "gap", value: e.target.value }) }, U.gaps.map((g) => h("option", { selected: g === U.gap }, g)))),
+      h("div", { class: "row" }, h("label", { class: "lbl" }, ""), h("label", { class: "toggle", title: "The site's upload page opens filled in, and you press Post yourself" }, rv, h("span", { class: "sw" }), "Let me check each post first")),
+      h("div", { class: "row" }, h("label", { class: "lbl" }, "Default look"), lookSel(U.default, (v) => upd("upload.default", { letter: v }), "-"), h("span", { class: "muted small" }, "for new accounts and clips")),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "YouTube"), segs("yt_visibility", U.visibility, [["public", "Public"], ["unlisted", "Unlisted"], ["private", "Private"]])),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "Browser"), segs("browser", U.browser, [["auto", "Edge (or Chrome)"], ["edge", "Edge"], ["chrome", "Chrome"]])),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "Caption"), text("default_caption", U.caption, "used when a clip has no post text of its own")),
+      h("div", { class: "muted small explain", style: { marginTop: "12px" } }, "Text for clips that don't have their own (Edit → Post):"),
+      h("div", { class: "row" }, h("label", { class: "lbl" }, "Caption"), text("default_caption", U.caption, "e.g. Clip from last night's stream")),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "Hashtags"), text("default_hashtags", U.hashtags, "#gaming #twitch")));
     // ---- A/B tests
     const list = h("div", { class: "list" });
@@ -1448,9 +1554,9 @@ PAGES.upload = (el) => {
       det.append(h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => act("ab.next", { id: pickTest.id }), disabled: pickTest.key === "done" }, pickTest.next),
         h("span", { class: "grow" }), h("button", { class: "ghost", onclick: async () => { if (await ask("Delete this test?", `"${pickTest.name}" is deleted. Rendered videos are kept.`, "Delete")) upd("ab.delete", { id: pickTest.id }); } }, "Delete")));
     }
-    fill(abc, h("h3", {}, "A/B tests", h("span", { class: "muted small" }, "post versions of a clip, keep what works"), h("span", { class: "grow" }),
-      h("button", { class: "btn primary", onclick: () => act("ab.quick") }, "+ Quick test…"),
-      h("button", { class: "ghost", onclick: () => act("classic", { tab: "upload" }) }, "All test tools…")),
+    fill(abc, h("h3", {}, h("span", { class: "step" }, "3"), "Test what works", h("span", { class: "muted small" }, "optional"), h("span", { class: "grow" }),
+      h("button", { class: "btn primary", onclick: () => act("ab.quick") }, "+ New A/B test…")),
+      h("div", { class: "muted small explain" }, "An A/B test posts 2-3 versions of one clip (say, two caption styles) to different accounts. After a few days, enter the views and it tells you which version won."),
       h("div", { class: "abgrid" }, list, det));
   }
   load();
@@ -1516,8 +1622,8 @@ PAGES.look = (el) => {
   wrap.append(bar, body);
   let cleanup = null;
   function show() {
-    fill(bar, h("div", { class: "seg" }, [["looks", "🎨 Looks"], ["styles", "🔤 Caption styles"], ["compare", "⚖ Compare on a clip"]].map(([k, l]) => h("button", { class: mode === k ? "on" : "", onclick: () => { mode = k; store.set("lookMode", k); show(); } }, l))),
-      h("span", { class: "muted small" }, mode === "looks" ? "Make and change the looks your reels use." : mode === "styles" ? "How captions look: fonts, colours, highlights - change your own, duplicate a built-in one, or make one at random." : "Every look, caption style or speed on one of your clips, side by side - click one to watch it."));
+    fill(bar, h("div", { class: "itabs modetabs" }, [["looks", "🎨 Looks", "A look = caption style + layout + extras. Each account posts in its own look."], ["styles", "🔤 Caption styles", "Fonts, colours and highlights for captions."], ["compare", "⚖ Compare on a clip", "Every look, caption style or speed on one clip, side by side."]].map(([k, l, tip]) => h("button", { class: "tab" + (mode === k ? " on" : ""), title: tip, onclick: () => { mode = k; store.set("lookMode", k); show(); } }, l))),
+      h("span", { class: "muted small" }, mode === "looks" ? "A look = caption style + layout + extras. Each account posts in its own look (Upload)." : mode === "styles" ? "How captions look: fonts, colours, highlights - change your own, duplicate a built-in one, or make one at random." : "Every look, caption style or speed on one of your clips, side by side - click one to watch it."));
     if (cleanup) cleanup(); fill(body);
     cleanup = mode === "looks" ? lookEditor(body) : mode === "styles" ? stylesView(body) : compareView(body, cm0);
   }
@@ -1573,36 +1679,42 @@ function lookEditor(el) {
     draw();
   }
   function draw() {
-    fill(listCard, h("h3", {}, "Looks"),
-      h("div", { class: "looklist" }, L.looks.map((x) => h("button", {
-        class: cur && x.letter === cur.letter ? "on" : "", title: x.why,
-        onclick: async () => { if (dirty && !(await ask("Leave without saving?", `Your changes to "${cur.name}" aren't saved.`, "Leave them"))) return; cur = x; vals = { ...x.settings }; dirty = false; draw(); },
-      }, `${x.letter}  ${x.name}${x.letter === L.default ? "  ★" : ""}`))),
-      h("div", { class: "row" },
-        h("button", { class: "btn", onclick: newLook }, "+ New"),
-        h("button", { class: "btn", disabled: !cur || cur.letter === L.default, onclick: async () => { L = await act("look.default", { letter: cur.letter }); draw(); toast(`"${cur.name}" is now the default`); } }, "★ Default")),
-      h("div", { class: "row" },
-        h("button", { class: "ghost", disabled: !cur, onclick: rename }, "Rename"),
-        h("button", { class: "ghost", disabled: !cur || L.looks.length < 2, onclick: removeLook }, "Remove")),
-      h("div", { class: "muted small" }, "★ = used for new accounts and clips."));
+    fill(listCard, h("h3", {}, "Looks", h("span", { class: "grow" }), h("button", { class: "btn small primary", onclick: newLook }, "+ New")),
+      h("div", { class: "looklist cards" }, L.looks.map((x) => h("button", {
+        class: "lookitem" + (cur && x.letter === cur.letter ? " on" : ""), title: x.why,
+        onclick: async () => { if (dirty && !(await ask("Leave without saving?", `Your changes to "${cur.name}" aren't saved.`, "Leave them"))) return; cur = x; vals = { ...x.settings }; dirty = false; draw(); still(); },
+      }, h("span", { class: "badge" }, x.letter), h("span", { class: "li-main" }, h("span", { class: "li-n" }, x.name, x.letter === L.default ? h("span", { class: "star", title: "Default: used for new accounts and clips" }, " ★") : null),
+        h("span", { class: "li-w" }, x.why || ""))))),
+      h("div", { class: "row looktools" },
+        h("button", { class: "ghost small", disabled: !cur || cur.letter === L.default, title: "Use this look for new accounts and clips", onclick: async () => { L = await act("look.default", { letter: cur.letter }); draw(); toast(`"${cur.name}" is now the default`); } }, "★ Default"),
+        h("button", { class: "ghost small", disabled: !cur, onclick: rename }, "Rename"),
+        h("button", { class: "ghost small", disabled: !cur || L.looks.length < 2, onclick: removeLook }, "Remove")));
     // options
-    fill(optsCard, h("h3", {}, cur ? cur.name : "", dirty ? h("span", { class: "dirty small" }, "● changed") : null, h("span", { class: "grow" }),
-      h("button", { class: "btn", disabled: !dirty, onclick: () => { vals = { ...cur.settings }; dirty = false; draw(); } }, "Undo"),
+    fill(optsCard, h("h3", {}, h("span", { class: "badge" }, cur ? cur.letter : ""), cur ? cur.name : "", dirty ? h("span", { class: "dirty small" }, "● not saved") : null, h("span", { class: "grow" }),
+      h("button", { class: "btn", disabled: !dirty, onclick: () => { vals = { ...cur.settings }; dirty = false; draw(); still(); } }, "Undo"),
       h("button", { class: "btn primary", disabled: !dirty, onclick: save }, "Save")));
-    if (cur && cur.why) optsCard.append(h("div", { class: "muted small", style: { marginTop: "-4px" } }, cur.why));
+    if (cur && cur.why) optsCard.append(h("div", { class: "muted small", style: { marginTop: "-4px", marginBottom: "4px" } }, cur.why));
     const fields = Object.fromEntries(L.fields.map((f) => [f.key, f]));
+    const setv = (k, v) => { vals[k] = v; dirty = true; draw(); still(); };
+    const grid = h("div", { class: "lookgroups" });
     for (const g of L.groups) {
-      const box = h("div", {}, h("div", { style: { fontWeight: 700, margin: "12px 0 2px" } }, g.name));
+      const box = h("section", { class: "esec" }, h("div", { class: "esec-h" }, h("span", {}, g.name)));
       for (const k of g.keys) {
         const f = fields[k]; if (!f) continue;
-        box.append(h("div", { class: "optrow" }, h("div", { class: "lbl" }, f.label),
-          h("div", { class: "seg" }, f.options.map((o) => h("button", {
-            class: String(vals[k]) === String(o.value) ? "on" : "", title: o.long + (o.note ? " - " + o.note : ""),
-            onclick: () => { vals[k] = o.value; dirty = true; draw(); still(); },
-          }, o.short)))));
+        const cur2 = String(vals[k]);
+        let ctl;
+        if (f.options.length > 5) {
+          const o = f.options.find((x) => String(x.value) === cur2);
+          ctl = [h("select", { onchange: (e) => setv(k, f.options[+e.target.value].value) }, f.options.map((x, i) => h("option", { value: i, selected: String(x.value) === cur2 }, x.short))),
+            o && (o.long || o.note) ? h("div", { class: "muted small", style: { flexBasis: "100%" } }, [o.long !== o.short ? o.long : "", o.note].filter(Boolean).join(" - ")) : null];
+        } else {
+          ctl = h("div", { class: "seg" }, f.options.map((x) => h("button", { class: String(x.value) === cur2 ? "on" : "", title: x.long + (x.note ? " - " + x.note : ""), onclick: () => setv(k, x.value) }, x.short)));
+        }
+        box.append(h("div", { class: "optrow" }, h("div", { class: "lbl" }, f.label), h("div", { class: "row", style: { margin: 0 } }, ctl)));
       }
-      optsCard.append(box);
+      grid.append(box);
     }
+    optsCard.append(grid);
     drawPreview();
   }
   let mode = "still";
@@ -1984,6 +2096,12 @@ PAGES["settings.engines"] = (el) => {
           h("div", { class: "lbl" }, "Names and game words"), (() => { const i = h("input", { type: "text", value: E.vocabulary, placeholder: "e.g. Clive, Valorant, Jett, clutch, ace - comma separated", style: { width: "100%" } }); i.onchange = () => eact("eng.opt", { key: "vocabulary", value: i.value }); return i; })(),
           h("div", { class: "lbl" }, "Run on"), h("div", { class: "seg" }, [["auto", "Graphics card if possible"], ["cuda", "Graphics card"], ["cpu", "Processor (slow)"]].map(([v, l]) => h("button", { class: E.device === v ? "on" : "", onclick: () => eact("eng.opt", { key: "device", value: v }) }, l)))),
         h("div", { class: "muted small" }, E.gpu == null ? h("a", { onclick: () => act("eng.gpu") }, "Check my graphics card") : E.gpu ? `GPU: ${E.gpu}` : "No NVIDIA GPU detected - engines will use the processor.")),
+      E.key && !E.key.error ? h("div", { class: "card" }, h("h3", {}, "🟩 Green screen remover", h("span", { class: "muted small" }, "CorridorKey 2.0 - used in Edit → Layout")),
+        h("div", { class: "row", style: { margin: 0 } }, h("div", { style: { flex: 1 } }, h("div", {}, "Cuts you out of a green-screen facecam and puts you on a new background."),
+            h("div", { class: "muted small" }, `${E.key.size} · ${E.key.gpu}`)),
+          E.key.installed ? [h("span", { class: "pill ok" }, "Installed"), h("button", { class: "ghost small", onclick: async () => { if (await ask("Remove CorridorKey?", "Deletes its download. Clips already done keep their result.", "Remove")) { await act("key.remove"); load(); } } }, "Remove")]
+            : E.key.installing ? h("span", { class: "pill warn" }, "downloading…")
+            : h("button", { class: "btn primary small", disabled: !E.key.gpu_ok, onclick: async () => { await act("key.install"); toast("Downloading - it shows in the activity bar"); } }, "⬇ Download"))) : null,
       h("div", { class: "card" }, h("h3", {}, "Extra steps"),
         E.steps.map((st) => h("div", { class: "sgrid", style: { margin: "4px 0" } }, h("div", { class: "lbl" }, st.label),
           h("div", { class: "row", style: { margin: 0 } }, h("select", { onchange: async (e) => { await eact("eng.step", { key: st.key, value: e.target.value }); } }, st.options.map(([k, v]) => h("option", { value: k, selected: k === st.value }, v))),

@@ -1022,6 +1022,11 @@ class App:
         def work(job, progress):
             if not preview_seconds:
                 p["status"]["render"] = "running"
+            from .. import keyer
+            if keyer.state(p) == "needed" and keyer.installed():      # green screen first (CorridorKey)
+                keyer.make(p, lambda f, m="": progress(f * 0.6, m), job.cancel)
+                prog = progress
+                progress = lambda f, m="": prog(0.6 + f * 0.4, m)   # noqa: E731
             return render.render(p, out, self.settings, self.styles, progress, job.cancel,
                                  preview_seconds=preview_seconds, preview_from=preview_from)
 

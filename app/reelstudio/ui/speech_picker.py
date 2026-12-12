@@ -23,7 +23,7 @@ NOT_RECOMMENDED = ""
 
 WHO = [("pyannote", "pyannote — best at telling voices apart (recommended)",
         "The best open model for who's talking, even with people talking over each other. Uses your graphics "
-        "card. Needs a free Hugging Face sign-in and its terms accepted once (links below)."),
+        "card. Needs a free Hugging Face sign-in and its terms accepted once (Settings → Speech engines)."),
        ("sherpa", "Quick (no account needed)",
         "Fine for a streamer plus one or two friends. Runs on the processor."),
        ("none", "Off - everyone in one colour",

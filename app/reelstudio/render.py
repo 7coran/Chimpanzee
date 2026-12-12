@@ -204,13 +204,25 @@ def caption_y_over_cover(project, cover):
     return int((cy - gy) / gh * OUT_H)
 
 
+def video_src(project):
+    """The clip's video - or its keyed copy when the green screen is being removed (keyer.py)."""
+    try:
+        from . import keyer
+        k = keyer.ready(project)
+        if k:
+            return str(k)
+    except Exception:
+        pass
+    return str(project["source"])
+
+
 def _inputs(project, start, dur, ltype):
     args = []
     if start > 0:
         args += ["-ss", f"{start:.3f}"]
     if dur:
         args += ["-t", f"{dur:.3f}"]
-    args += ["-i", str(project["source"])]
+    args += ["-i", video_src(project)]
     if ltype == "face_bubble":
         args += ["-loop", "1", "-i", "mask.png", "-loop", "1", "-i", "ring.png"]
     return args
@@ -270,7 +282,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             pre = []
             labels = ""
             for i, (s0, e0) in enumerate(segs):
-                args += ["-ss", f"{s0:.3f}", "-t", f"{e0 - s0:.3f}", "-i", str(project["source"])]
+                args += ["-ss", f"{s0:.3f}", "-t", f"{e0 - s0:.3f}", "-i", video_src(project)]
                 if info.get("has_audio"):
                     pre.append(f"[{i}:v]setpts=PTS-STARTPTS[sv{i}];[{i}:a]asetpts=PTS-STARTPTS,aresample=48000[sa{i}]")
                     labels += f"[sv{i}][sa{i}]"
@@ -361,7 +373,7 @@ def _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, si
 
     wav = d / "live.wav"
     if info.get("has_audio"):
-        src = str(project["source"])
+        src = video_src(project)
         if plain:
             a = ["-ss", f"{start:.3f}", "-t", f"{dur * (1.0 if not tempo else float(tempo[7:-1])):.3f}", "-i", src]
             fl = ["-af", tempo.rstrip(",")] if tempo else []
