@@ -10,7 +10,8 @@ LAYOUTS = {
     "face_bubble": "Gameplay full screen, face bubble on top",
     "gameplay_only": "Gameplay only (no facecam)",
 }
-SPLITS = {0.33: "1/3 face", 0.40: "2/5 face", 0.50: "Half and half"}
+SPLITS = {0.25: "1/4 face (most gameplay)", 0.33: "1/3 face", 0.40: "2/5 face", 0.50: "Half and half",
+          0.60: "3/5 face (most face)"}
 GAME_MODES = {"crop": "Crop to fill (zoom in)", "fit_blur": "Show it all on a blurred background"}
 CAPTION_POSITIONS = {
     "split": "On the split line",

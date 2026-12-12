@@ -84,6 +84,11 @@ Pick the look new reels get on Clips -> Upload -> "New reels look like". Account
 use theirs. To see them all at once: "Compare every look on a clip" (Upload), "Compare all on a clip"
 (Presets window) or My clips -> right-click -> Compare all presets. Right-click -> Use a preset's look
 changes one clip.
+PAST STREAMS (Get clips -> Past streams..., or Find moments -> Get a stream from Twitch...): the
+channel's full past broadcasts. "Find the best moments" listens to a stream's sound and reads its chat
+(no video download), then makes reels from the best bits. "Download whole stream" gets the full video
+and opens it in Find moments to pick by hand.
+FACE SIZE: 1/4, 1/3, 2/5, half, 3/5 - per clip in Edit -> Layout, or for a look in its preset (Edit...).
 MAKING YOUR OWN LOOK: Presets window -> pick the closest one -> Copy -> Edit... (captions, layout, face
 size, gameplay, zooms, progress bar, title). Caption styles window -> Compare all on a clip shows every
 caption style side by side (also My clips -> right-click -> Compare all caption styles).

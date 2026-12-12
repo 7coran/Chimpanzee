@@ -1,0 +1,143 @@
+"""Window: a channel's past streams. Let it find the best moments and make reels from them, or download a
+whole stream to pick moments yourself in Find moments."""
+import threading
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from .. import importer
+from ..util import open_path
+
+
+def _hm(sec):
+    sec = int(sec)
+    return f"{sec // 3600}h {sec % 3600 // 60:02d}m" if sec >= 3600 else f"{sec // 60}m"
+
+
+class StreamsWindow:
+    def __init__(self, app, channel):
+        self.app = app
+        self.channel = importer.channel_name(channel)
+        self.vods = []
+        win = self.win = tk.Toplevel(app.root)
+        win.title(f"Streams on {self.channel} - Reel Studio")
+        win.geometry("900x520")
+        win.transient(app.root)
+        f = ttk.Frame(win, padding=12)
+        f.pack(fill="both", expand=True)
+        top = ttk.Frame(f)
+        top.pack(fill="x")
+        ttk.Label(top, text=f"Past streams on {self.channel}", style="Title.TLabel").pack(side="left")
+        ttk.Button(top, text="Refresh", command=self.load).pack(side="right")
+        ttk.Label(f, style="Muted.TLabel", wraplength=860, justify="left",
+                  text="Pick a stream. \"Find the best moments\" listens to its sound and reads its chat (the video "
+                       "isn't downloaded, so it's quick), then makes reels from the best bits. \"Download whole "
+                       "stream\" gets the full video so you can pick moments yourself.").pack(anchor="w",
+                                                                                            pady=(4, 8))
+        cols = (("title", "Stream", 430), ("when", "When", 110), ("len", "Length", 80), ("state", "", 170))
+        self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=12, selectmode="browse")
+        for c, t, w in cols:
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor="w")
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<Double-1>", lambda e: self.find())
+        a = ttk.Frame(f)
+        a.pack(fill="x", pady=(10, 0))
+        ttk.Button(a, text="★ Find the best moments", style="Accent.TButton", command=self.find).pack(side="left")
+        ttk.Label(a, text="how many").pack(side="left", padx=(10, 4))
+        self.count = tk.IntVar(value=int(app.settings.get("vodscout_top") or 5))
+        ttk.Spinbox(a, from_=1, to=20, textvariable=self.count, width=3).pack(side="left")
+        self.post = tk.BooleanVar(value=False)
+        ttk.Checkbutton(a, text="and post them", variable=self.post).pack(side="left", padx=(12, 0))
+        ttk.Button(a, text="Download whole stream", command=self.download).pack(side="right")
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(8, 0))
+        self.msg = ttk.Label(b, style="Muted.TLabel", text="Looking…")
+        self.msg.pack(side="left")
+        ttk.Button(b, text="Close", command=win.destroy).pack(side="right")
+        ttk.Button(b, text="Watch on Twitch", command=self.watch).pack(side="right", padx=6)
+        self.load()
+
+    def load(self):
+        self.msg.configure(text="Looking…")
+
+        def work():
+            try:
+                vods = importer.list_vods(self.channel, hours=24 * 60, limit=30)
+                for v in vods:
+                    v["scanned"] = importer.vod_scanned(v)
+                self.app.jobs.call(self._loaded, vods)
+            except Exception as e:
+                msg = str(e)
+                self.app.jobs.call(lambda: self.win.winfo_exists() and self.msg.configure(text=f"✗ {msg[:150]}"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _loaded(self, vods):
+        if not self.win.winfo_exists():
+            return
+        self.vods = vods
+        self.tree.delete(*self.tree.get_children())
+        for v in vods:
+            self.tree.insert("", "end", iid=v["id"], values=(
+                v["title"][:80], importer.ago(v.get("created")), _hm(v.get("duration") or 0),
+                "✓ listened to already" if v.get("scanned") else ""))
+        if vods:
+            self.tree.selection_set(vods[0]["id"])
+        self.msg.configure(text=f"{len(vods)} past streams" if vods else
+                           "No past streams found (Twitch keeps them 7-60 days, depending on the channel).")
+
+    def _sel(self):
+        sel = self.tree.selection()
+        v = next((x for x in self.vods if sel and x["id"] == sel[0]), None)
+        if not v:
+            messagebox.showinfo("Reel Studio", "Pick a stream first.", parent=self.win)
+        return v
+
+    def find(self):
+        v = self._sel()
+        if not v:
+            return
+        try:
+            n = max(1, min(20, int(self.count.get())))
+        except Exception:
+            n = 5
+        h = self.app.home
+        post = bool(self.post.get())
+        ids = h.ticked_ids() if post else []
+        if post and not ids:
+            messagebox.showinfo("Reel Studio", "Tick at least one account under Clips → Upload first.",
+                                parent=self.win)
+            return
+        self.app.settings.set("vodscout_top", n)
+        opts = {"source": "vods", "channel": self.channel, "hours": 24 * 60, "limit": n, "min_views": 0,
+                "top": n, "which": "", "accounts": ids, "gap": 0, "review": bool(h.review.get()), "vod": v}
+        self.app.start_import(opts)
+        self.app.show_tab("clips")
+        self.msg.configure(text=f"Finding the best {n} moments in \"{v['title'][:40]}\" - they appear in My clips")
+
+    def download(self):
+        v = self._sel()
+        if not v:
+            return
+        hrs = (v.get("duration") or 0) / 3600
+        if not messagebox.askyesno("Reel Studio", f"Download the whole stream ({_hm(v.get('duration') or 0)}, "
+                                                  f"roughly {max(1, round(hrs * 2.5))} GB at 1080p)? It opens in "
+                                                  "Find moments when it's done.", parent=self.win):
+            return
+        settings = self.app.settings
+
+        def work(job, progress):
+            return importer.download_vod(v, settings, progress, job.cancel)
+
+        def done(job):
+            self.app.show_tab("moments")
+            self.app.moments.open_vod(str(job.result))
+
+        self.app.jobs.submit("import", f"Downloading the stream \"{v['title'][:40]}\"", work, None, done,
+                             lambda job, e: self.app.error("Downloading the stream failed", e))
+        self.msg.configure(text="Downloading - see the bar at the bottom of Reel Studio")
+
+    def watch(self):
+        v = self._sel()
+        if v:
+            open_path(v["url"])

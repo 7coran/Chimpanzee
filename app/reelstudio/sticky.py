@@ -117,6 +117,9 @@ def use_look(project, letter):
         else:
             project[key] = val
     project["look"] = letter
+    if any(k.startswith("layout.") for k in ch) and project.get("info") and project.get("layout"):
+        from . import project as projmod
+        projmod.refresh_boxes(project)
     return True
 
 
@@ -138,7 +141,8 @@ def short_note(s, styles=None):
     elif s["layout"] == "split_bottom":
         bits.append("game on top")
     elif s["ratio"]:
-        bits.append({0.33: "small face", 0.4: "face 2/5", 0.5: "half & half"}.get(float(s["ratio"]), "split"))
+        bits.append({0.25: "tiny face", 0.33: "small face", 0.4: "face 2/5", 0.5: "half & half",
+                     0.6: "big face"}.get(float(s["ratio"]), "split"))
     if s["game_mode"] == "fit_blur":
         bits.append("whole game")
     if s["zoom"]:

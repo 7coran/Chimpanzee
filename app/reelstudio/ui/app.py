@@ -334,6 +334,7 @@ class App:
         t.add_command(label="Presets", command=lambda: self.show_tab("presets"))
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
         t.add_command(label="Who's-talking test…", command=self.speaker_test)
+        t.add_command(label="Past streams…", command=self.streams)
         t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
         t.add_separator()
@@ -730,6 +731,14 @@ class App:
         title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
         self.jobs.submit("render", title, work, pid, done, fail)
 
+    def streams(self, channel=None):
+        from .streams import StreamsWindow
+        ch = channel or self.home.channel.get().strip() or self.settings.get("twitch_channel") or ""
+        if not ch:
+            messagebox.showinfo(APP_NAME, "Type the Twitch channel on Get clips first.")
+            return
+        StreamsWindow(self, ch)
+
     def speaker_test(self):
         from .speaker_test import SpeakerTest
         SpeakerTest(self)
@@ -938,6 +947,9 @@ class App:
                 it = importer.clip_from_link(opts["link"])
                 items = [] if it["key"] in importer.load_imported() and not opts.get("again") else [it]
                 skipped = 1 - len(items)
+            elif opts.get("vod"):        # the best moments of one past stream (Streams window)
+                items = importer.vod_moments(opts["vod"], opts.get("limit", 5),
+                                             progress=lambda f, m: progress(None, m), cancel=job.cancel)
             elif opts.get("items"):      # picked by hand in Look for clips
                 items = list(opts["items"])
             elif opts.get("best") and src in ("twitch", "both"):   # let it pick the most promising ones
@@ -947,7 +959,8 @@ class App:
                 every = [c for c in every if (c.get("views") or 0) >= opts["min_views"]]
                 skipped = sum(1 for c in every if c["imported"])
                 items = importer.pick_best(every, opts["limit"])
-            handled = bool(opts.get("link") or opts.get("items") or (opts.get("best") and src in ("twitch", "both")))
+            handled = bool(opts.get("link") or opts.get("vod") or opts.get("items") or
+                           (opts.get("best") and src in ("twitch", "both")))
             if handled:
                 pass
             elif opts.get("by") and src in ("twitch", "both"):   # only the clips this person made
@@ -961,7 +974,7 @@ class App:
                 items = sorted(items, key=lambda c: -(c.get("created") or 0))[:opts["limit"]]
             elif src in ("twitch", "both"):
                 items, skipped = importer.list_twitch(opts["channel"], opts["hours"], opts["min_views"], opts["limit"])
-            if src in ("vods", "both") and not opts.get("items") and not opts.get("link"):
+            if src in ("vods", "both") and not (opts.get("link") or opts.get("vod") or opts.get("items")):
                 ms, sk = importer.list_vod_moments(
                     opts["channel"], opts["hours"], opts["top"], opts["limit"],
                     progress=lambda f, m: progress(None, m), cancel=job.cancel)

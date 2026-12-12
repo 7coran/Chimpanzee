@@ -50,7 +50,8 @@ class StickyDialog:
             "tight": {"clip": KEEP, "on": "Start on the first word, end after the last", "off": "Keep the full clip"},
             "cut_pauses": {"clip": KEEP, "off": "Don't cut pauses", "0.7": "Cut pauses over 0.7 s",
                            "1.0": "Cut pauses over 1 s"},
-            "ratio": {"": KEEP, "0.33": "1/3 face", "0.4": "2/5 face", "0.5": "Half and half"},
+            "ratio": {"": KEEP, "0.25": "1/4 face (most gameplay)", "0.33": "1/3 face", "0.4": "2/5 face",
+                      "0.5": "Half and half", "0.6": "3/5 face (most face)"},
             "layout": {"": KEEP, "split_top": "Face on top, gameplay below", "split_bottom": "Gameplay on top, "
                                                                                            "face below",
                        "face_bubble": "Gameplay full screen, face in a bubble"},
@@ -73,7 +74,7 @@ class StickyDialog:
             if key == "progress":
                 cur = "on" if s.get("progress") else "off"
             if key == "ratio" and cur:
-                cur = min(("0.33", "0.4", "0.5"), key=lambda k: abs(float(k) - float(cur)))
+                cur = min(("0.25", "0.33", "0.4", "0.5", "0.6"), key=lambda k: abs(float(k) - float(cur)))
             v = tk.StringVar(value=mp.get(cur, list(mp.values())[0]))
             ttk.Combobox(f, textvariable=v, values=list(mp.values()), state="readonly", width=42).grid(
                 row=2 + i, column=1, sticky="w", padx=6)

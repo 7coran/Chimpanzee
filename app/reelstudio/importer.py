@@ -468,6 +468,54 @@ def scan_vod(vod, progress=None, cancel=None):
     return scan
 
 
+def vod_moments(vod, count=5, length=30, progress=None, cancel=None):
+    """The best moments in one past stream, found from its sound and chat (the video isn't downloaded).
+    Returns import items, best first, minus ones already got."""
+    from .moments import analysis as A
+    scan = scan_vod(vod, progress, cancel)
+    sig = A.Signals(scan)
+    ms = sorted(A.find_moments(scan, sig, A.PRESETS["funny"], length=length, count=count * 3),
+                key=lambda m: -A.total_score(m))
+    done = load_imported()
+    out = []
+    for m in ms:
+        key = f"vodmoment:{vod['id']}:{int(m['start'] // 20)}"
+        if key in done:
+            continue
+        why = ", ".join(r.get("label", "") for r in (m.get("reasons") or [])[:2] if r.get("label"))
+        st = float(m["start"])
+        out.append({"kind": "vodmoment", "key": key, "vod_id": vod["id"], "url": vod["url"],
+                    "channel": vod["channel"], "start": st, "end": float(m["end"]), "name": vod["title"][:40],
+                    "title": f"{vod['title'][:40]} {int(st // 3600)}:{int(st % 3600 // 60):02d}:{int(st % 60):02d}",
+                    "why": why, "score": A.total_score(m), "created": vod["created"], "views": 0})
+        if len(out) >= count:
+            break
+    return out
+
+
+def vod_scanned(vod):
+    from .moments import analysis as A
+    audio = paths.WORK_DIR / "vods" / f"twitch-{vod['id']}.m4a"
+    return audio.exists() and A.Scan(str(audio)).exists()
+
+
+def download_vod(vod, settings, progress=None, cancel=None):
+    """The whole past stream as a video file (for picking moments by hand in Find moments)."""
+    d = clips_dir(settings) / vod["channel"] / "Streams"
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%d", time.localtime(vod.get("created") or time.time()))
+    tmpl = str(d / f"{stamp} {safe_filename(vod['title'], 60)} [{vod['id']}].%(ext)s")
+    with _ydl({"format": "best[height<=1080]/best", "outtmpl": tmpl}, progress, cancel) as ydl:
+        info = ydl.extract_info(vod["url"], download=True)
+        path = ydl.prepare_filename(info)
+    if not os.path.exists(path):
+        alt = os.path.splitext(path)[0] + ".mp4"
+        if not os.path.exists(alt):
+            raise RuntimeError("The download finished but the file is missing.")
+        path = alt
+    return path
+
+
 def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length=30, progress=None, cancel=None):
     """The best moments from the channel's VODs in the time range, minus ones already
     imported. Returns (moments, skipped)."""

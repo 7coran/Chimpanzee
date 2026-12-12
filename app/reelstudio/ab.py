@@ -83,6 +83,9 @@ def apply(project, changes):
             d[sub] = val
         else:
             p[key] = val
+    if any(k.startswith("layout.") for k in (changes or {})) and p.get("info") and p.get("layout"):
+        from . import project as projmod   # new face size / layout: reshape the crops so nothing is stretched
+        projmod.refresh_boxes(p)
     return p
 
 

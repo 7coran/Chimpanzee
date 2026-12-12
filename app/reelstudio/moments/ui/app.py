@@ -70,7 +70,9 @@ class App:
         self.theme_var = tk.StringVar(value="host")
         top = ttk.Frame(r, padding=(6, 6, 6, 2))
         top.pack(fill="x")
-        ttk.Button(top, text="Open a VOD…", style="Accent.TButton", command=self.open_dialog).pack(side="left")
+        ttk.Button(top, text="Get a stream from Twitch…", style="Accent.TButton",
+                   command=lambda: self.host.streams()).pack(side="left", padx=(0, 6))
+        ttk.Button(top, text="Open a VOD…", command=self.open_dialog).pack(side="left")
         rb = ttk.Menubutton(top, text="Recent")
         self.recent_menu = tk.Menu(rb, tearoff=0)
         rb["menu"] = self.recent_menu

@@ -82,7 +82,7 @@ class HomeTab:
         self.source = tk.StringVar(value=old if old in ("twitch", "vods", "both", "scanned") else "twitch")
         for val, text, help_ in (
                 ("twitch", "Clips people made", "The channel's Twitch clips, most viewed first."),
-                ("vods", "Best moments from the streams",
+                ("vods", "Best moments of full streams (found for me)",
                  "Listens to each stream (VOD) in the time range and reads its chat replay to find the funniest "
                  "and most hyped moments, then downloads just those bits. Nobody has to clip anything."),
                 ("both", "Both", "Clips people made, plus the best moments nobody clipped. Moments that overlap a "
@@ -172,6 +172,10 @@ class HomeTab:
             self.channel.get().strip() or None))
         sc.pack(side="left")
         tip(sc, "The clips made during the channel's current (or last) stream, ready to review and post.")
+        ps = ttk.Button(go, text="Past streams…", command=lambda: self.app.streams(self.channel.get().strip()))
+        ps.pack(side="left", padx=(8, 0))
+        tip(ps, "The channel's full past streams: let it find the best moments and make reels, or download a "
+                "whole stream.")
         ttk.Label(go, text="Check by itself").pack(side="left", padx=(24, 6))
         self.auto = tk.StringVar(value=next((n for n, h in AUTO if h == int(s.get("auto_check_hours") or 0)), "Off"))
         cb = ttk.Combobox(go, textvariable=self.auto, state="readonly", width=14, values=[n for n, _ in AUTO])
