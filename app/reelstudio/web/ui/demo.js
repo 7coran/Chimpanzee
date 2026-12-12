@@ -349,7 +349,7 @@ export class DemoReel {
     let high = mode === "highlight" ? sc : st.highlight_color, outl = mode === "outline" ? sc : st.outline_color;
     if (box) outl = st.box_color || "#000000";
     // each person their own colour (captions.build_ass): the one who talks most keeps the style's, the others get tints
-    const tint = (L.people === undefined ? st.speaker_tint !== false : L.people === "on") && !c.words[0].ev;
+    const tint = (L.people === undefined ? st.speaker_tint === true : L.people === "on") && !c.words[0].ev;
     const order = this.people || ["S1", "S2"], k = order.indexOf(spk);
     if (tint && order.length > 1 && k > 0) {
       const pal = TINTS.filter((x) => far(x, box ? st.box_text_color || "#FFFFFF" : st.text_color) && far(x, st.highlight_color) && (!box || far(x, st.box_color || "#000000")));
@@ -486,7 +486,7 @@ export class ClipReel extends DemoReel {
     const L = E.layout, ed = E.edit || {};
     this.set(E.style || {}, { layout: L.type, ratio: L.ratio, caption_pos: E.caption_pos, game_mode: L.game_mode,
       zoom: E.zoom === "push" ? "push" : "", progress: E.progress, hook: !!ed.hook_text, hook_style: ed.hook_style,
-      people: E.style && E.style.speaker_tint === false ? "off" : "on", speed: ed.speed || 1,
+      people: E.style && E.style.speaker_tint === true ? "on" : "off", speed: ed.speed || 1,
       chat: E.chat_window === false ? "off" : "on", chat_theme: E.chat_theme || "classic" });
   }
   /** the TTS chat window at reel time t: the message being read out (from just before to a moment after) */

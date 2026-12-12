@@ -187,6 +187,15 @@ def load():
                 data.append(dict(st, letter=letter, settings=dict(st["settings"])))
         save(data)
     _fill_new_keys(data)
+    done = FILE.with_name("presets_same_colour.done")
+    if not done.exists():                                  # once: every look starts on Same colour (yours too)
+        for p in data:
+            p["settings"] = dict(p.get("settings") or {}, people="off")
+        save(data)
+        try:
+            done.write_text("1", encoding="utf-8")
+        except OSError:
+            pass
     return sorted([p for p in data if p.get("letter") in LETTERS], key=lambda p: p["letter"])
 
 

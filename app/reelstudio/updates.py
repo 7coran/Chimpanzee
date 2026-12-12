@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import VERSION, paths
 
-REPO = "7coran/reel-studio"
+REPO = "7coran/chimpanzee"
 PAGE = f"https://github.com/{REPO}"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 

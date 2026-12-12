@@ -8,21 +8,5 @@
 
 **New in this version**
 
-- **New first start and a short tour:** add your channel (optional) and the tools, then 7 quick cards with pictures, where "Show me" points at the real buttons. Everyone sees it once after updating. Replay it from Settings → General.
-- **New logo:** a streamer chimp with a headset.
-- **Home:** a look picker next to Search lets you watch any clip in another look straight away, with no render.
-- **Looks:**
-  - **My Style** is everyone's own default look, pinned at the top.
-  - ▲▼ arrows next to the caption style.
-  - The preview plays live by itself; "Play it" is gone.
-  - Stream chat is a setting in each look.
-  - The TTS chat window has four themes.
-  - "People talking" defaults to Same colour and warns before using Own colours.
-- **Editor** (was Edit):
-  - Click a caption on the timeline to fix it, drag its edges to retime it, and add, delete, split or join words.
-  - Hold right-click and move up/down to zoom.
-  - The ⌨ keys sheet opens properly.
-- **Review:** a chat on/off switch and chip next to the face and game boxes (C).
-- **Settings:** no more side menus. The Folders list shows properly again.
-- **Engines:** the Who's talking test can play, open or show its clip.
-- **Links** (like GitHub) now bring your browser to the front.
+- **People talking:** every look uses **Same colour**, and it's now the first option. Own colours is still there if you want it.
+- **Updates:** now come from the renamed GitHub page (github.com/7coran/chimpanzee).

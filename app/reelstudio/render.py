@@ -176,7 +176,7 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
         ov = project.get("style_overrides") or {}
         style = dict(style, **ov)
         style["show_sound_tags"] = bool(project.get("sound_tags", True))   # (laughing), (explosion)... small
-        style["speaker_tint"] = bool(project.get("speaker_tint", True))   # each person their own colour
+        style["speaker_tint"] = bool(project.get("speaker_tint", False))   # each person their own colour
         style["chat_theme"] = project.get("chat_theme") or "classic"      # the TTS chat window's look
         style["chat_panel"] = [px, py, pw, ph] if chat_on else None       # ...kept clear of the stream's chat
         trim = project.get("trim") or [0, None]

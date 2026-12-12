@@ -237,7 +237,9 @@ def _look_values(s):
             v = min(opts, key=lambda k: abs(float(k) - float(v or 0.4)))
         elif key == "progress":
             v = "on" if v else "off"
-        elif key in ("chat", "sounds", "people", "stream_chat"):
+        elif key == "people":
+            v = "on" if v == "on" else "off"          # unset = Same colour
+        elif key in ("chat", "sounds", "stream_chat"):
             v = "off" if v == "off" else "on"
         elif key == "chat_theme":
             v = v if v in mp else "classic"
@@ -397,7 +399,7 @@ def _live_style(app, p):
     from .. import captions
     st = dict(captions.get_style(app.styles, p.get("style_id") or "bold_pop"), **(p.get("style_overrides") or {}))
     st["show_sound_tags"] = bool(p.get("sound_tags", True))
-    st["speaker_tint"] = bool(p.get("speaker_tint", True))
+    st["speaker_tint"] = bool(p.get("speaker_tint", False))
     return st
 
 
@@ -1438,7 +1440,7 @@ def do_action(app, name, a, s_bridge=None):
         return True
     if name == "app.github":
         from ..util import open_path
-        open_path("https://github.com/7coran/reel-studio")
+        open_path("https://github.com/7coran/chimpanzee")
         return True
     if name == "app.folder":
         from ..util import open_path

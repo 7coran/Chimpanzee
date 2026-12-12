@@ -462,7 +462,7 @@ class App:
         h = tk.Menu(m, tearoff=0)
         h.add_command(label="How to use", command=self._help)
         h.add_command(label="Check for updates now", command=lambda: self.corner.check(quiet=False))
-        h.add_command(label="Chimpanzee on GitHub", command=lambda: open_path("https://github.com/7coran/reel-studio"))
+        h.add_command(label="Chimpanzee on GitHub", command=lambda: open_path("https://github.com/7coran/chimpanzee"))
         h.add_separator()
         h.add_command(label="Back up all settings…", command=self.backup_settings)
         h.add_command(label="Restore settings from a backup…", command=self.restore_settings)

@@ -511,7 +511,7 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
     people = sorted(talk, key=lambda k: -talk[k])
     # one rule for every style: with two or more people, the main one keeps the style's colours and each other
     # person's words are in their own colour (the highlight and outline stay the style's)
-    tint_on = st.get("speaker_tint", True) and len(people) > 1
+    tint_on = st.get("speaker_tint", False) and len(people) > 1
 
     def _far(c1, c2):
         a, b = c1.lstrip("#"), c2.lstrip("#")

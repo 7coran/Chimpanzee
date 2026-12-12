@@ -33,7 +33,7 @@ FIELDS = [
     ("hook_style", "Title look", dict(HOOK_STYLES)),
     ("cut_pauses", "Pauses", {"clip": "Keep them", "0.7": "Cut ones over 0.7 s", "1.0": "Cut ones over 1 s"}),
     ("sounds", "Sounds", {"on": "Small captions in the same style - (laughing)", "off": "Hidden"}),
-    ("people", "People talking", {"on": "Each person in their own colour", "off": "Everyone the same colour"}),
+    ("people", "People talking", {"off": "Everyone the same colour", "on": "Each person in their own colour"}),
     ("speed", "Speed", {"1.0": "Normal", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",
                         "1.25": "Fast (1.25×)"}),
     ("chat", "Chat read out by TTS", {"on": "In a little chat window (second subtitles)", "off": "Hidden"}),
