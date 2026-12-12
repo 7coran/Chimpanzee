@@ -102,7 +102,7 @@ class StreamWatcher:
             clips = sc.clips_during(ch, started, ended + 600)
             got = []
             for i, c in enumerate(clips):
-                if job.cancel.is_set():
+                if job.cancel.cancelled:
                     break
                 progress(i / max(1, len(clips)), f"Downloading clip {i + 1} of {len(clips)}: {c['title'][:40]}")
                 try:

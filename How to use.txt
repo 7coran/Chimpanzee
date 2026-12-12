@@ -24,8 +24,10 @@ Voice library - the "Can I add it?" column says it plainly:
   red    "engine not installed"   can't be used on this PC
   The "Show" filter lists just one of those groups, or "New voices (2025-26)".
 New voices (marked with a star, all run on this PC, downloaded once):
-  Supertonic (2026)  10 natural voices, very fast, 85 MB - the best new all-rounder
+  Supertonic (2026)  10 natural voices, very fast, 85 MB
+  Supertonic 3       10 more, newest (May 2026): reads tricky text better, 129 MB
   Kitten (2025)      8 small expressive voices, 27 MB
+  Kitten 2 Mini      8 more natural Kitten voices (2026), 68 MB, slower
   Matcha (2024)      1 very clear voice, fastest of all, 131 MB
   Custom voices      Pocket (2026), 98 MB: copies any voice from a 5-15 s recording.
                      Library -> "+ Custom voice..." -> from a file/clip or record 10 s

@@ -26,6 +26,9 @@ def _crash(text):
 try:
     from reelstudio.ui.app import main
     main()
+    # background threads (chat, voice engines, downloads) must not keep Reel Studio running after the window
+    # closes - a leftover copy would block the next update
+    os._exit(0)
 except SystemExit:
     raise
 except Exception:

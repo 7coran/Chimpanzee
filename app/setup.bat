@@ -18,8 +18,12 @@ if not exist "%UV%" (
   echo  Couldn't get uv.exe. Extract the whole zip, or check the internet connection.
   goto fail
 )
-"%UV%" venv --python 3.12 --allow-existing "%CORE%"
-if errorlevel 1 goto fail
+rem an update only refreshes the libraries; the Python folder is made once (it can't be replaced while
+rem anything is still using it)
+if not exist "%CORE%\Scripts\python.exe" (
+  "%UV%" venv --python 3.12 "%CORE%"
+  if errorlevel 1 goto fail
+)
 "%UV%" pip install --python "%CORE%\Scripts\python.exe" -r "%HERE%requirements-core.txt"
 if errorlevel 1 goto fail
 copy /y "%HERE%core-version.txt" "%CORE%\reelstudio-core.txt" >nul

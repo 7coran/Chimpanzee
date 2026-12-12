@@ -12,7 +12,7 @@ GROUPS = {
     "onnx": {
         "label": "Quick speaker detection (ONNX)",
         "size": "≈300 MB",
-        "requirements": ["onnxruntime>=1.22", "sherpa-onnx>=1.12.30,<1.13", "soundfile", "numpy", "requests"],
+        "requirements": ["onnxruntime>=1.22", "sherpa-onnx>=1.13.2,<1.14", "soundfile", "numpy", "requests"],
     },
     "pyannote": {
         "label": "pyannote Community-1",

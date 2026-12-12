@@ -6,7 +6,8 @@
   Pocket      (2026)  copies a voice from a 5-15 s recording    ~98 MB  (custom voices)
 
 Voice ids:  sherpa:<model>:<speaker number>     clone:<name>  (a Pocket voice made from a recording)
-Needs sherpa-onnx 1.12.x - 2.0 dropped the espeak data folder Kitten and Matcha rely on.
+Needs sherpa-onnx 1.13.x: 1.13.2+ runs Supertonic 3 and Kitten v0.8; 2.0 dropped the espeak data folder
+Kitten and Matcha rely on.
 """
 import os
 import re
@@ -28,6 +29,18 @@ MODELS = {
                    ("Max", M), ("Neil", M), ("Owen", M), ("Paul", M), ("Ray", M)],
         "blurb": "newest, natural and very fast",
     },
+    "supertonic3": {
+        "label": "Supertonic 3", "type": "Offline (Supertonic)", "archive": "sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+        "mb": 129, "year": 2026,
+        "voices": [("Ada", F), ("Bree", F), ("Coco", F), ("Demi", F), ("Elle", F),
+                   ("Felix", M), ("Gary", M), ("Hugo", M), ("Ian", M), ("Joel", M)],
+        "blurb": "newest Supertonic: reads tricky text better, 31 languages",
+    },
+    "kitten8": {
+        "label": "Kitten 2 Mini", "type": "Offline (Kitten)", "archive": "kitten-mini-en-v0_8", "mb": 68, "year": 2026,
+        "voices": [("Kai", M), ("Kim", F), ("Lou", M), ("Liv", F), ("Ned", M), ("Nia", F), ("Oli", M), ("Ora", F)],
+        "blurb": "bigger, more natural Kitten",
+    },
     "kitten": {
         "label": "Kitten", "type": "Offline (Kitten)", "archive": "kitten-nano-en-v0_2-fp16", "mb": 27, "year": 2025,
         "voices": [("Jack", M), ("Jill", F), ("Kurt", M), ("Kate", F), ("Liam", M), ("Lily", F), ("Mark", M),
@@ -46,7 +59,7 @@ MODELS = {
 }
 # Pocket comes with a sample voice, so it's usable before anyone imports their own
 POCKET_SAMPLES = {"bria": "bria.wav"}
-TYPES = [m["type"] for m in MODELS.values()]
+TYPES = list(dict.fromkeys(m["type"] for m in MODELS.values()))
 
 try:
     import sherpa_onnx as so
@@ -161,8 +174,7 @@ class SherpaVoices:
             for i, (name, gender) in enumerate(info["voices"]):
                 rows.append({"id": f"{SHERPA_PREFIX}{key}:{i}", "name": name, "accent": "English (US)",
                              "locale": "en-US", "gender": gender, "type": info["type"],
-                             "quality": f"{info['label']} {info['year']}" + (" · recommended" if key == "supertonic"
-                                                                              else ""), "new": True})
+                             "quality": f"{info['label']} {info['year']}", "new": True})
         for name, path in self.custom_voices():
             sample = name in POCKET_SAMPLES and path.startswith(self.model_dir("pocket"))
             rows.append({"id": CLONE_PREFIX + name, "name": name.title(),
@@ -208,13 +220,15 @@ class SherpaVoices:
             d = self.model_dir(key)
             p = lambda n: os.path.join(d, n)
             m = so.OfflineTtsModelConfig(num_threads=self.threads(), provider="cpu")
-            if key == "supertonic":
+            if key in ("supertonic", "supertonic3"):
                 m.supertonic = so.OfflineTtsSupertonicModelConfig(
                     duration_predictor=p("duration_predictor.int8.onnx"), text_encoder=p("text_encoder.int8.onnx"),
                     vector_estimator=p("vector_estimator.int8.onnx"), vocoder=p("vocoder.int8.onnx"),
                     tts_json=p("tts.json"), unicode_indexer=p("unicode_indexer.bin"), voice_style=p("voice.bin"))
-            elif key == "kitten":
-                m.kitten = so.OfflineTtsKittenModelConfig(model=p("model.fp16.onnx"), voices=p("voices.bin"),
+            elif key in ("kitten", "kitten8"):
+                model = next((f for f in ("model.fp16.onnx", "model.int8.onnx", "model.onnx") if os.path.exists(p(f))),
+                             "model.onnx")
+                m.kitten = so.OfflineTtsKittenModelConfig(model=p(model), voices=p("voices.bin"),
                                                           tokens=p("tokens.txt"), data_dir=p("espeak-ng-data"))
             elif key == "matcha":
                 m.matcha = so.OfflineTtsMatchaModelConfig(

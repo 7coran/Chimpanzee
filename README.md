@@ -2,7 +2,7 @@
 
 Windows app for Twitch streamers: reads chat aloud (a voice per viewer) and turns gaming clips into captioned vertical reels, then posts them.
 
-**Chat TTS** (first tab) · `!voice <name>` per viewer · Microsoft online, Kokoro, Piper, Windows + new local voices: Supertonic, Kitten, Matcha · custom voices cloned from a 5–15 s recording (Pocket) · voice speed test (latency, realtime factor, CPU, RAM, GPU) · experimental: wait for streamer to stop talking, backlog speed-up (max 1.4×), copypasta skip.
+**Chat TTS** (first tab) · `!voice <name>` per viewer · Microsoft online, Kokoro, Piper, Windows + local Supertonic (2 & 3), Kitten (incl. 2 Mini), Matcha · custom voices cloned from a 5–15 s recording (Pocket) · voice speed test (latency, realtime factor, CPU, RAM, GPU) · experimental: wait for streamer to stop talking, backlog speed-up (max 1.4×), copypasta skip.
 
 **Reels** · import Twitch clips/VOD moments · facecam + gameplay split · per-speaker captions (Cohere Transcribe 2) · chat TTS lines captioned from chat replay · caption styles · presets per account · one-click A/B tests · clips viewers make during a stream gathered for review when it ends · posts to YouTube, TikTok, Instagram, Facebook via your own logged-in browser profiles.
 
