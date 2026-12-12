@@ -96,7 +96,7 @@ class SettingsTab:
         ttk.Checkbutton(uf, text="Tell me when there's a new version", variable=self.upd,
                         command=lambda: s.set("update_check", bool(self.upd.get()))).pack(side="left")
         ttk.Button(uf, text="Check now", command=lambda: app.corner.check(quiet=False)).pack(side="left", padx=6)
-        line(a, 2, "Gemini key")
+        line(a, 2, "Gemini (optional)")
         gf = ttk.Frame(a)
         gf.grid(row=2, column=1, sticky="ew")
         self.gem = tk.StringVar(value=s.api_key("gemini"))
@@ -106,8 +106,8 @@ class SettingsTab:
         lk = ttk.Label(gf, text="get a free one", style="Link.TLabel", cursor="hand2")
         lk.pack(side="left", padx=8)
         lk.bind("<Button-1>", lambda e: open_path("https://aistudio.google.com/apikey"))
-        tip(ge, "Optional. Lets ✨ Write them for me (editor) have Google's Gemini write titles and captions. "
-                "Free with a Google account - no payment. There's no way to use Gemini without a key.")
+        tip(ge, "Optional. \u2728 Write them for me already works with no key (a free AI). Add a key to have "
+                "Google's Gemini write them instead - free with a Google account, no payment.")
         line(a, 3, "Settings")
         bf = ttk.Frame(a)
         bf.grid(row=3, column=1, sticky="w")

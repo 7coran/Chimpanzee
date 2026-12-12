@@ -30,7 +30,10 @@ def clips_during(channel, started, ended):
     """Clips made between the stream's start and end, most viewed first."""
     from . import importer
     hours = max(1.0, (time.time() - started) / 3600 + 0.5)
-    clips, _ = importer.list_twitch(channel, hours=hours, min_views=0, limit=200)
+    try:   # Twitch's own list says who clipped each one (and the game)
+        clips = [c for c in importer.list_twitch_all(channel, hours=hours) if not c.get("imported")]
+    except Exception:
+        clips, _ = importer.list_twitch(channel, hours=hours, min_views=0, limit=200)
     out = [c for c in clips if not c.get("created") or started - 120 <= c["created"] <= ended + 600]
     out.sort(key=lambda c: -(c.get("views") or 0))
     return out

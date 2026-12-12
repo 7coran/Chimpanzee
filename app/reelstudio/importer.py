@@ -715,6 +715,17 @@ def log_import(msg):
     log.info("import: %s", msg)
 
 
+def clip_details(slug):
+    """{'by', 'game', 'views'} for one clip, from Twitch."""
+    from .moments import chat as chatmod
+    d = chatmod._gql([{"query": 'query{clip(slug:"%s"){viewCount curator{displayName} game{name}}}'
+                       % slug.replace('"', "")}])
+    d = d[0] if isinstance(d, list) else d
+    c = ((d.get("data") or {}).get("clip")) or {}
+    return {"by": (c.get("curator") or {}).get("displayName") or "", "game": (c.get("game") or {}).get("name") or "",
+            "views": int(c.get("viewCount") or 0)}
+
+
 def clip_position(slug):
     """(vod_id, seconds into the VOD) for a Twitch clip, or (None, None)."""
     from .moments import chat as chatmod

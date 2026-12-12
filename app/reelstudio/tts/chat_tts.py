@@ -2051,7 +2051,11 @@ class App:
     # ----- layout ---------------------------------------------------------- #
 
     def build_ui(self):
-        nb = ttk.Notebook(self.parent)
+        try:
+            from reelstudio.ui.fastnb import FastNotebook
+            nb = FastNotebook(self.parent)
+        except Exception:
+            nb = ttk.Notebook(self.parent)
         nb.pack(fill="both", expand=True, padx=0 if self.embedded else 8, pady=4 if self.embedded else 8)
         self.notebook = nb
         self.build_live_tab(nb)

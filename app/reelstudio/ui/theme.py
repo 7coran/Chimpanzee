@@ -99,15 +99,10 @@ def apply(root, mode="system"):
     root.option_add("*Font", "TkDefaultFont")
     _readable_fonts(root)
     style.configure("Status.TLabel", padding=(4, 1))
-    if mode != "dark":
-        if sys.platform == "win32" and "vista" in style.theme_names():
-            style.theme_use("vista")
-        else:
-            style.theme_use("clam")
-            _configure_clam(style, pal)
-    else:
+    # light and dark are the same theme with different colours, so switching never moves anything
+    if style.theme_use() != "clam":
         style.theme_use("clam")
-        _configure_clam(style, pal)
+    _configure_clam(style, pal)
     style.configure("Muted.TLabel", foreground=pal["muted"])
     _links(style, pal)
     style.configure("Empty.TLabel", foreground=pal["muted"], background=pal["field"])
@@ -225,6 +220,12 @@ def _toolbutton(style, p):
     style.map("Toolbutton", background=[("selected", p["select"]), ("active", p["border"])],
               foreground=[("selected", p["selectfg"])], relief=[("selected", "flat")])
     style.configure("Horizontal.TProgressbar", thickness=12)
+    # the tabs along the top (ui/fastnb.py): flat, the picked one filled in - nothing moves when you switch
+    style.configure("TabStrip.TFrame", background=p["bg"])
+    style.configure("Tab.Toolbutton", padding=(16, 7), background=p["bg"], foreground=p["muted"], relief="flat",
+                    borderwidth=0, anchor="center")
+    style.map("Tab.Toolbutton", background=[("selected", p["field"]), ("active", p["field"])],
+              foreground=[("selected", p["fg"]), ("active", p["fg"])], relief=[("selected", "flat")])
 
 
 def _configure_clam(style, p):

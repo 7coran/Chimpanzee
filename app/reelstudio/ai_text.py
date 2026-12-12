@@ -1,5 +1,6 @@
-"""Post text (title, caption, hashtags) for a clip: written by Google's Gemini when there's a free Gemini key,
-otherwise a simple suggestion made from the clip itself."""
+"""Post text (title, caption, hashtags) for a clip. Written by a free AI that needs no key or sign-up
+(Pollinations), or by Google's Gemini if you've added a Gemini key; if neither answers, a simple suggestion
+made from the clip itself."""
 import json
 import re
 import urllib.request
@@ -40,10 +41,9 @@ def suggest_local(project):
             "hashtags": " ".join(dict.fromkeys(tags))}
 
 
-def generate(project, key, timeout=30):
-    """Ask Gemini for a title, caption and hashtags. Raises RuntimeError with a plain reason."""
+def _prompt(project):
     o = project.get("origin") or {}
-    prompt = (
+    return (
         "You write post text for short vertical gaming clips from a Twitch streamer (YouTube Shorts, TikTok, "
         "Instagram Reels). From the transcript below, write:\n"
         "- title: under 60 characters, punchy, makes people want to watch, no clickbait lies, no emojis at the "
@@ -53,6 +53,47 @@ def generate(project, key, timeout=30):
         f"Clip's current title: {project.get('title') or project.get('name')}\n"
         f"Game: {o.get('game') or 'unknown'}\n"
         f"Transcript:\n{_spoken(project)}")
+
+
+def _parse(text):
+    text = text[text.index("{"):text.rindex("}") + 1]
+    out = json.loads(text)
+    res = {k: str(out.get(k) or "").strip() for k in ("title", "caption", "hashtags")}
+    if isinstance(out.get("hashtags"), list):
+        res["hashtags"] = " ".join(str(h) for h in out["hashtags"])
+    if not res["title"]:
+        raise ValueError("no title")
+    return res
+
+
+def generate_free(project, timeout=40):
+    """No key, no sign-up: Pollinations' free text AI. Raises RuntimeError if it doesn't answer."""
+    prompt = _prompt(project)
+    last = ""
+    body = json.dumps({"model": "openai", "messages": [{"role": "user", "content": prompt}],
+                       "response_format": {"type": "json_object"}, "private": True}).encode()
+    try:
+        req = urllib.request.Request("https://text.pollinations.ai/openai", data=body,
+                                     headers={"Content-Type": "application/json", "User-Agent": "ReelStudio"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        return _parse(d["choices"][0]["message"]["content"])
+    except Exception as e:
+        last = str(e)
+    try:   # the simple form of the same service
+        import urllib.parse
+        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:3500]) + "?json=true&private=true"
+        req = urllib.request.Request(url, headers={"User-Agent": "ReelStudio"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return _parse(r.read().decode("utf-8"))
+    except Exception as e:
+        last = str(e)
+    raise RuntimeError(f"The free AI didn't answer ({last[:120]})")
+
+
+def generate(project, key, timeout=30):
+    """Ask Gemini for a title, caption and hashtags. Raises RuntimeError with a plain reason."""
+    prompt = _prompt(project)
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                        "generationConfig": {"temperature": 0.9, "responseMimeType": "application/json"}}).encode()
     last = ""
@@ -72,10 +113,7 @@ def generate(project, key, timeout=30):
             last = str(e)
             continue
         try:
-            text = data["candidates"][0]["content"]["parts"][0]["text"]
-            text = text[text.index("{"):text.rindex("}") + 1]
-            out = json.loads(text)
-            return {k: str(out.get(k) or "").strip() for k in ("title", "caption", "hashtags")}
+            return _parse(data["candidates"][0]["content"]["parts"][0]["text"])
         except Exception:
             last = "Gemini's answer wasn't readable."
     raise RuntimeError(f"Couldn't get an answer from Gemini ({last[:200]})")

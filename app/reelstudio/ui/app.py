@@ -73,7 +73,8 @@ class App:
         # accounts, presets, tests) lives under Clips; app-wide settings and speech engines under Settings.
         top = ttk.Frame(self.root)
         top.pack(fill="both", expand=True, padx=6, pady=(6, 0))
-        self.nb = ttk.Notebook(top)
+        from .fastnb import FastNotebook
+        self.nb = FastNotebook(top)
         self.nb.pack(fill="both", expand=True)
         self.clips_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
         # what's happening now, above every tab, so progress is always in view
@@ -95,10 +96,10 @@ class App:
         self.act_bar.pack(side="left", fill="x", expand=True)
         self.act_msg = ttk.Label(self.activity, style="Muted.TLabel")
         self.act_msg.pack(anchor="w", pady=(2, 0))
-        self.cnb = ttk.Notebook(self.clips_box)
+        self.cnb = FastNotebook(self.clips_box)
         self.cnb.pack(fill="both", expand=True)
         self.settings_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
-        self.snb = ttk.Notebook(self.settings_box)
+        self.snb = FastNotebook(self.settings_box)
         self.snb.pack(fill="both", expand=True)
         self.presets_tab = None
         # Home: getting clips on the left; your clips (top right) and a player (bottom right) beside it
@@ -335,6 +336,14 @@ class App:
         nb.select(frame)
         self.nb.select(self.clips_box if nb is self.cnb else self.settings_box)
 
+    def is_showing(self, frame):
+        """Is this Clips/Settings page the one on screen?"""
+        for key, (fr, _lbl, nb) in self.tabs.items():
+            if fr is frame:
+                box = self.clips_box if nb is self.cnb else self.settings_box
+                return nb.select() == str(frame) and self.nb.select() == str(box)
+        return False
+
     def is_dark(self):
         return theme.is_dark(self.settings.get("theme"))
 
@@ -379,7 +388,7 @@ class App:
                                              "downloaded once).\n\nDownload it now?"):
                 self.download_ffmpeg()
         self.clips.refresh()
-        self.status("Ready. Add clips to get started." if not self.projects else f"{len(self.projects)} clips")
+        self.status("Ready. Add clips to get started." if not self.projects else f"{len(self.projects)} clip{'' if len(self.projects) == 1 else 's'}")
 
     def _build_menu(self):
         from .. import paths as P

@@ -326,8 +326,8 @@ class EditTab:
         self.ai_note = ttk.Label(rb, style="Muted.TLabel")
         self.ai_note.pack(side="left", padx=8)
         from .tooltip import tip
-        tip(self.ai_btn, "With a free Gemini key (Settings → General) Google's Gemini writes them from what's "
-                         "said in the clip. Without one, a simple suggestion is made from the clip.")
+        tip(self.ai_btn, "A free AI writes them from what's said in the clip - no key, no sign-up (it's sent "
+                         "the clip's words and title). With a Gemini key in Settings, Google's Gemini writes them.")
         ttk.Label(c, style="Muted.TLabel", wraplength=330, justify="left",
                   text="Empty caption or hashtags use the defaults from Upload. YouTube uses the title; the others "
                        "use the caption.").grid(row=4, column=1, sticky="w", padx=6, pady=(6, 0))
@@ -354,39 +354,42 @@ class EditTab:
             self.hook_row.pack_forget()
 
     def _write_text(self):
+        """A free AI writes them (no key or sign-up); Gemini does if you've added a Gemini key. If no AI answers,
+        a simple suggestion is made from the clip."""
         from .. import ai_text
         p = self.proj
         if not p:
             return
         key = self.app.settings.api_key("gemini")
-        if not key:
-            out = ai_text.suggest_local(p)
-            self._put_text(out)
-            self.ai_note.configure(text="A simple suggestion. Add a free Gemini key in Settings for better ones.")
-            return
         self.ai_btn.state(["disabled"])
-        self.ai_note.configure(text="Asking Gemini…")
+        self.ai_note.configure(text="Writing…")
         pid = p["id"]
 
         def work():
+            res, who, err = None, "", None
             try:
-                res = ai_text.generate(p, key)
-                err = None
+                if key:
+                    res, who = ai_text.generate(p, key), "Gemini"
             except Exception as e:
-                res, err = None, str(e)
-            self.app.jobs.call(lambda: self._ai_done(pid, res, err))
+                err = str(e)
+            if res is None:
+                try:
+                    res, who = ai_text.generate_free(p), "a free AI (Pollinations)"
+                except Exception as e:
+                    err = err or str(e)
+            if res is None:
+                res, who = ai_text.suggest_local(p), ""
+            self.app.jobs.call(lambda: self._ai_done(pid, res, err if not who else None, who))
 
         import threading
         threading.Thread(target=work, daemon=True).start()
 
-    def _ai_done(self, pid, res, err):
+    def _ai_done(self, pid, res, err, who=""):
         self.ai_btn.state(["!disabled"])
-        if err:
-            self.ai_note.configure(text=err[:90])
-            return
         if self.proj and self.proj["id"] == pid:
             self._put_text(res)
-            self.ai_note.configure(text="Written by Gemini - change anything you like.")
+            self.ai_note.configure(text=f"Written by {who} - change anything you like." if who else
+                                   "No AI answered, so this is a simple suggestion from the clip.")
 
     def _put_text(self, out):
         self.ptitle.set(out.get("title", ""))
@@ -734,7 +737,7 @@ class EditTab:
 
     def key(self, e):
         """Editor shortcuts (only while the Edit tab is showing and you're not typing in a box)."""
-        if not self.proj or not self.frame.winfo_viewable():
+        if not self.proj or not self.app.is_showing(self.frame):
             return
         w = e.widget
         try:

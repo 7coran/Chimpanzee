@@ -281,6 +281,34 @@ class StreamReview:
             self.tree.see(first)
         self.tree.focus_set()
         self._poll()
+        self._fill_clippers()
+
+    def _fill_clippers(self):
+        """Clips got before Reel Studio kept who clipped them: ask Twitch, once, in the background."""
+        need = [p for p in self._rows() if not (p.get("origin") or {}).get("by") and (p.get("twitch") or {}).get("slug")]
+        if not need:
+            return
+
+        def work():
+            for p in need:
+                try:
+                    d = importer.clip_details(p["twitch"]["slug"])
+                except Exception:
+                    continue
+                if d.get("by"):
+                    def put(p=p, d=d):
+                        o = p.setdefault("origin", {})
+                        o["by"] = d["by"]
+                        o["game"] = o.get("game") or d["game"]
+                        o["views"] = d["views"] or o.get("views")
+                        self.app.save_project(p)
+                        if self.win.winfo_exists():
+                            self.refresh()
+                            if self._sel() == p["id"]:
+                                self._picked()
+                    self.app.jobs.call(put)
+
+        threading.Thread(target=work, daemon=True).start()
 
     # ---------------------------------------------------------------- list
     def _switch(self, s):

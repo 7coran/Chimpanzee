@@ -8,11 +8,7 @@
 
 **New in this version**
 
-- Update checker: a small orange note top right when there's a new version; you choose when to update
-- Settings backup and restore; settings, looks and voices are always kept when updating
-- Caption styles: make one for me, import, export
-- Editor: one tab for the optional title, timing and post text, with "Write them for me" (free Gemini key)
-- Who's talking: tell it how many people are in the clip; off by default for new setups
-- Speech engines: try them all on one of your clips; install them all at once
-- Chat TTS: compact Add voices window, high-quality Chatterbox voices (heavy, optional), find voices that sound the same
-- Calmer tabs and a tighter Settings page
+- New logo (yellow on black), in the window corner, taskbar and installer
+- Tabs switch instantly, and switching between light and dark doesn't move anything
+- "Write them for me" works with no key or sign-up (a free AI); Gemini is optional
+- Clips from your stream show who clipped each one (older ones are filled in from Twitch)

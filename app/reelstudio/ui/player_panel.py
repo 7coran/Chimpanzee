@@ -51,17 +51,25 @@ class PlayerPanel:
         self.time.pack(side="left")
         self.vol = ttk.Label(bar, text="", style="Muted.TLabel", width=5)
         self.vol.pack(side="left", padx=(8, 0))
-        self.empty("Pick a clip to watch it here")
         self.aspect = 9 / 16
         self.loaded = None
         self._pos = 0.0
+        self.empty("Pick a clip to watch it here")
 
     # ------------------------------------------------------------------ loading
     def empty(self, text=""):
         self.player.stop()
         self.loaded = None
+        self._empty_text = text
+        self.aspect = 16 / 9
+        self._fit()
+        self._draw_empty()
+
+    def _draw_empty(self):
         self.canvas.delete("all")
-        self.canvas.create_text(self.box / 2, self.box / 2, text=text, fill="#888", width=self.box - 20,
+        w, h = self.player.size
+        text = getattr(self, "_empty_text", "")
+        self.canvas.create_text(w / 2, h / 2, text=text, fill="#888", width=max(60, w - 20),
                                 font=("Segoe UI", 10), justify="center")
         self.time.configure(text="")
         self._draw_seek(0)
@@ -77,6 +85,8 @@ class PlayerPanel:
             self.player.size = (w, h)
             if self.loaded and not self.player.playing:
                 self._poster()
+            elif not self.loaded:
+                self._draw_empty()
 
     def load(self, path, title="", sub="", aspect=None, autoplay=False):
         if not path or not os.path.exists(str(path)):
