@@ -1,0 +1,46 @@
+name: Build the Windows installer and publish a release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path app/reelstudio/__init__.py -Pattern 'VERSION = "(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Check the app's code compiles
+        run: python -m compileall -q app/reelstudio
+      - name: Get uv
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip
+          Expand-Archive uv.zip -DestinationPath uvx
+          Copy-Item uvx/uv.exe uv.exe
+          Get-ChildItem -Recurse -Directory -Filter __pycache__ app | Remove-Item -Recurse -Force
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DVersion=${{ steps.v.outputs.version }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path "Reel Studio.exe","app","uv.exe","How to use.txt","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Reel-Studio-portable.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Reel Studio ${{ steps.v.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          make_latest: true
+          files: |
+            Output/Reel-Studio-Setup.exe
+            Reel-Studio-portable.zip
