@@ -954,7 +954,11 @@ class App:
                     pass
             if p.get("autopost") and not p["autopost"].get("started"):
                 if p.get("title_from_words"):
+                    was = p.get("title")
                     p["title"] = _title_from_words(p) or p["title"]
+                    ed = p.get("edit") or {}
+                    if ed.get("hook_text") and ed["hook_text"] in ((was or "")[:60], p["name"][:60]):
+                        ed["hook_text"] = p["title"][:60]     # the title on the video follows the new title
                 self.project_changed(pid)
                 self._autopost(pid)
                 return

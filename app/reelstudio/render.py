@@ -184,6 +184,9 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
                       f"enable='between(t,{a:.3f},{b:.3f})':eof_action=pass[fxo{k}]")
         tail = f"[fxo{k}]"
     has_words = bool((project.get("transcript") or {}).get("words"))
+    if ed.get("hook_text") and project.get("title") and ed["hook_text"] == (project.get("name") or "")[:60] \
+            and project["title"][:60] != ed["hook_text"]:
+        ed = dict(ed, hook_text=project["title"][:60])    # the clip was renamed after its title was set
     hook = ({"text": ed["hook_text"], "dur": float(ed["hook_dur"]), "style": ed.get("hook_style", "box")}
             if ed.get("hook_text") else None)
     if with_captions and ((project.get("captions_on", True) and has_words) or hook):
