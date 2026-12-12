@@ -65,7 +65,7 @@ THE LAYOUT
 ----------
 Three tabs: Chat TTS | Clips | Settings. Streamers use both; clippers (people who clip
 a streamer) just use Clips.
-  Clips    Get clips, My clips, Accounts, Presets, Find moments in VODs, A/B tests,
+  Clips    Get clips, Recent, My clips, Accounts, Presets, Find moments in VODs, A/B tests,
            Caption styles (Edit opens when you edit a clip).
   Settings General (appearance, videos, quality) and Speech engines.
 
@@ -109,7 +109,7 @@ Also on Get clips:
   post first            and you click Post in the browser.
   Check by itself       Runs Get all new and post by itself every hour ... once a day while
                         Reel Studio is open.
-  Recent                Every imported clip - who clipped it, views, length, how long
+  Recent (own tab)      Every imported clip - who clipped it, views, length, how long
                         ago - and where it's posted (A/B = its preset,
                         ✓ posted, ? couldn't confirm, ✗ failed, ⏲ scheduled time).
                         Double-click to open it in the editor; right-click to play it,

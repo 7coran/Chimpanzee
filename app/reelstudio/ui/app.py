@@ -107,7 +107,9 @@ class App:
             self.stream_watch.watch(self.settings.get("twitch_channel"))   # the channel on Get clips (clippers too)
         # key: (frame, label, notebook it sits in). "edit" and "styles" appear when they're needed
         # (or always, with View > Show all tabs).
-        self.tabs = {"home": (self.home.frame, "Get clips", self.cnb), "clips": (self.clips.frame, "My clips", self.cnb),
+        self.tabs = {"home": (self.home.frame, "Get clips", self.cnb),
+                     "recent": (self.home.recent_frame, "Recent", self.cnb),
+                     "clips": (self.clips.frame, "My clips", self.cnb),
                      "edit": (self.edit.frame, "Edit", self.cnb),
                      "accounts": (self.accounts_tab.frame, "Accounts", self.cnb),
                      "presets": (self.presets_tab.frame, "Presets", self.cnb),

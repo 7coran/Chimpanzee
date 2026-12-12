@@ -212,8 +212,13 @@ class HomeTab:
         self.next_lbl.pack(side="left", padx=8)
 
         # ---- activity
-        act = ttk.LabelFrame(f, text=" Recent ", padding=8)
-        act.pack(fill="both", expand=True, pady=(12, 0))
+        # recent clips have their own tab (Clips -> Recent)
+        self.recent_frame = ttk.Frame(parent, padding=8)
+        act = ttk.Frame(self.recent_frame)
+        act.pack(fill="both", expand=True)
+        ttk.Label(act, style="Muted.TLabel", text="Clips you've got, newest first. Double-click to edit; right-click "
+                                                  "to play, open the posts, or retry a failed post.").pack(
+            anchor="w", pady=(0, 6))
         wrap = ttk.Frame(act)
         wrap.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(wrap, columns=("by", "views", "len", "made", "status", "posted"),

@@ -150,4 +150,4 @@ class ClipFinder:
         home.start(post, items=items)
         if home.running:
             self.win.destroy()
-            self.app.show_tab("home")
+            self.app.show_tab("recent")
