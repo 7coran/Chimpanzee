@@ -32,12 +32,24 @@ def note(msg):
         pass
 
 
+def _swap_new_exe():
+    """An update can't replace the window program while it's running, so it's left next to it as
+    'Reel Studio UI.new.exe' and swapped in here, before the window starts."""
+    new = EXE.with_name(EXE.stem + ".new" + EXE.suffix)
+    if new.exists():
+        try:
+            os.replace(new, EXE)
+        except OSError as e:
+            note(f"couldn't swap in the new window program yet: {e}")
+
+
 def _wanted():
     return not os.environ.get("REELSTUDIO_CLASSIC") and EXE.exists()
 
 
 def start():
     try:
+        _swap_new_exe()
         if not _wanted():
             note("starting screen skipped (classic window chosen, or the window program is missing)")
             return
