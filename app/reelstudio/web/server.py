@@ -121,6 +121,14 @@ def _speed(p):
         return 1.0
 
 
+def _notices():
+    try:
+        from . import dialogs_web
+        return dialogs_web.pending()
+    except Exception:
+        return []
+
+
 def snapshot(app):
     jobs = []
     for j in app.jobs.active():
@@ -131,6 +139,7 @@ def snapshot(app):
     from ..ui import theme
     return {"jobs": jobs, "projects": rows, "theme": theme.resolve(app.settings.get("theme")),
             "palette": dict(theme.current), "version": VERSION,
+            "notices": _notices(),
             "session_start": float(app.settings.get("session_start") or 0),
             "status": app.status_var.get() if getattr(app, "status_var", None) else "",
             "update": (app.corner.info or {}).get("version") if getattr(app, "corner", None) and
@@ -787,10 +796,10 @@ def do_action(app, name, a, s_bridge=None):
         h.stop()
         return True
     if name == "home.look":
-        popup(app, h.look)
+        app.web.bridge.nav("clips", "home", modal="finder")
         return True
     if name == "home.stream_clips":
-        popup(app, lambda: app.stream_watch.collect_now(h.channel.get().strip() or None))
+        app.stream_watch.collect_now(h.channel.get().strip() or None)
         return True
     if name == "streams.review":
         from . import review
@@ -930,7 +939,7 @@ def do_action(app, name, a, s_bridge=None):
         open_path(url)
         return True
     if name == "app.update":
-        popup(app, app.corner.popup)
+        app.web.bridge.nav("settings", "settings.general", modal="update")
         return True
     if name == "app.github":
         from ..util import open_path
@@ -941,7 +950,7 @@ def do_action(app, name, a, s_bridge=None):
         open_path(app.settings.get(a.get("which", "output_dir")) or paths.CONFIG_DIR)
         return True
     if name == "app.speech_test":
-        popup(app, app.speech_test)
+        app.web.bridge.nav("tests", None)
         return True
     if name == "app.install_engines":
         app.install_all_engines()
@@ -990,7 +999,7 @@ def do_action(app, name, a, s_bridge=None):
         app.render(pid, preview_seconds=5, preview_from=float(a.get("t") or 0), open_after=True)
         return True
     if name == "edit.ab" and p:
-        popup(app, lambda: app.ab_tab.quick_test(pid))
+        app.web.bridge.nav("clips", "upload", modal="ab_quick", pid=pid)
         return True
     if name == "edit.post" and p:
         from ..ui.dialogs import PostDialog
@@ -1007,6 +1016,15 @@ def do_action(app, name, a, s_bridge=None):
         with open(path, "w", encoding="utf-8", newline="\r\n" if ext == ".srt" else None) as f:
             f.write(a.get("text") or "")
         return {"path": path}
+    if name == "notice.answer":
+        from . import dialogs_web
+        return dialogs_web.answer(a["id"], a.get("value", ""))
+    if name == "finder.best":
+        from . import finder_web
+        return {"keys": finder_web.best(a["channel"], a["hours"], a.get("n") or 5)}
+    if name == "finder.get":
+        from . import finder_web
+        return finder_web.get(app, a["channel"], a["hours"], a.get("keys") or [], a.get("post"))
     if name == "post.style":
         from .. import ai_text
         if "style" in a:
@@ -1116,13 +1134,15 @@ def do_action(app, name, a, s_bridge=None):
         app.accounts_tab.refresh()
         app.accounts_changed()
         return upload_state(app)
-    if name == "ab.next":
-        app.ab_tab.tree.selection_set(a["id"])
-        app.ab_tab.show()
-        popup(app, app.ab_tab.do_next)
+    if name in ("ab.quick_info", "ab.quick_start", "ab.step", "ab.render", "ab.post_versions", "ab.results",
+                "ab.winner"):
+        from . import ab_web
+        return ab_web.action(app, name, a)
+    if name == "ab.next":          # older pages: the window now does these steps itself
+        app.web.bridge.nav("clips", "upload", modal="ab_step", id=a["id"])
         return True
     if name == "ab.quick":
-        popup(app, app.ab_tab.quick_test)
+        app.web.bridge.nav("clips", "upload", modal="ab_quick", pid=a.get("pid"))
         return True
     if name == "ab.delete":
         t = next((x for x in app.ab_tab.tests if x["id"] == a["id"]), None)
@@ -1429,6 +1449,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, s.bridge.call(lambda: upload_state(s.app)))
             if path == "/api/settings":
                 return self._send(200, s.bridge.call(lambda: settings_state(s.app)))
+            if path == "/api/finder":
+                from . import finder_web
+                ch = q.get("channel", [""])[0] or s.bridge.call(lambda: s.app.home.channel.get())
+                return self._send(200, finder_web.listing(s.app, s.bridge, ch, int(q.get("hours", ["24"])[0]),
+                                                          q.get("refresh", ["0"])[0] == "1"))
             if path == "/api/streams":
                 from .. import importer
                 ch = q.get("channel", [""])[0] or s.bridge.call(lambda: s.app.home.channel.get())

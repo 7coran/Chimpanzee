@@ -666,7 +666,7 @@ td { padding-top: 8px; padding-bottom: 8px; }
 .fgrid { display: grid; grid-template-columns: 10.5em minmax(0, 1fr) auto; gap: 7px 10px; align-items: center; margin: 4px 0 8px; }
 .fgrid .lbl { min-width: 0; }
 .fgrid .path { color: var(--muted); font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: rot .8s linear infinite; vertical-align: -2px; }
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: rot .8s linear infinite; vertical-align: -2px; }
 @keyframes rot { to { transform: rotate(360deg); } }
 #ghLink { position: relative; }
 #ghLink.dot-ok::after, #ghLink.dot-new::after { content: ""; position: absolute; right: -3px; top: -2px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--head); }
@@ -688,3 +688,14 @@ td { padding-top: 8px; padding-bottom: 8px; }
 .cpc-m { font-size: .8em; color: var(--muted); }
 .advice.warnbox { background: color-mix(in srgb, var(--warn) 10%, var(--field)); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
 .promptbox { margin-top: 8px; } .promptbox textarea { font-size: .92em; }
+.modal.finder { width: min(1100px, 94vw); }
+.finder-t th.sortable { cursor: pointer; } .finder-t th.sorted { color: var(--accent); }
+.finder-t tr.have td { color: var(--muted); } .finder-t td.top { color: #FFD400; }
+.abgrid-t { width: auto; margin: 8px 0; } .abgrid-t td, .abgrid-t th { padding: 5px 10px; }
+/* settings pages: section list down the side */
+.secpage { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: var(--gap); height: 100%; min-height: 0; }
+.secnav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; align-self: start; padding-top: 2px; }
+.secitem { padding: 7px 10px; border-radius: var(--rsmall); color: var(--muted); cursor: pointer; text-decoration: none !important; }
+.secitem:hover { background: var(--hover); color: var(--fg); }
+.secbody { min-width: 0; }
+.secbody .card.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .2s; }

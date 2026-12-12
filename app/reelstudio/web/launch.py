@@ -2,7 +2,7 @@
 
 Normally the window is already open (early.py starts it before the engine loads, showing "Starting…"); here the
 engine's local server starts on the port that window is waiting for. Closing the window quits Reel Studio
-(asking first if something is still running). If the window can't start, the classic window shows instead."""
+(asking first if something is still running). If the window can't start, it says why and closes."""
 import os
 import subprocess
 import time
@@ -21,7 +21,7 @@ def available():
 def start(app):
     """True if the new window is up (the classic one then stays hidden)."""
     pre = dict(early.STATE)
-    if not pre and (not app.settings.get("web_ui", True) or not available()):
+    if not pre and not available():
         return False
     from tkinter import messagebox
     from .server import Server
@@ -29,6 +29,8 @@ def start(app):
     url = srv.start(pre.get("port", 0))
     early.note(f"engine ready {time.time() - early.T0:.1f} s after start ({'early window' if pre.get('proc') else 'opening the window now'})")
     app.web = srv
+    from . import dialogs_web
+    dialogs_web.install(app)          # message boxes and questions appear inside the new window
     try:
         app.fill_clippers()          # older Twitch clips missing who made them
     except Exception:
@@ -72,16 +74,27 @@ def start(app):
         root.after(400, watch, proc, time.time())
 
     def classic():
-        root.protocol("WM_DELETE_WINDOW", lambda: app._on_close(ask=True))
-        root.deiconify()
+        """The window can't open at all (almost always: WebView2 is missing or broken). There's no old window
+        to fall back to any more, so say what to do and close."""
+        from tkinter import messagebox
+        import webbrowser
+        if messagebox.askyesno("Reel Studio", "Reel Studio's window couldn't open. This is almost always "
+                               "Microsoft Edge WebView2 missing or broken.\n\nOpen Microsoft's WebView2 download "
+                               "page? (Get the 'Evergreen Bootstrapper', run it, then open Reel Studio again.)\n\n"
+                               "Details are in logs\\window.log."):
+            webbrowser.open("https://developer.microsoft.com/microsoft-edge/webview2/")
+        app._on_close(ask=False)
 
     def closed(code, ran):
+        from . import dialogs_web
+        dialogs_web.uninstall()           # nobody's there to answer questions in the window any more
         if code != 0 and ran < 4:                       # it failed to open (e.g. WebView2 missing)
             tries["n"] += 1
             if tries["n"] == 1:
                 log.warning("new window closed straight away (code %s); trying it the plain way", code)
-                return run(launch(plain=True))
-            log.warning("new window closed straight away again (code %s); showing the classic window", code)
+                dialogs_web.install(app)
+            return run(launch(plain=True))
+            log.warning("new window closed straight away again (code %s); giving up", code)
             return classic()
         running = [j for j in app.jobs.active() if j.status == "running"]
         if running:
@@ -89,6 +102,7 @@ def start(app):
             if not messagebox.askyesno("Reel Studio", f"{len(running)} job(s) still running. Quit anyway?",
                                        parent=root):
                 root.withdraw()
+                dialogs_web.install(app)
                 return run()
         app.settings.set("last_closed", time.time())
         app._on_close(ask=False)

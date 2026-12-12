@@ -103,23 +103,26 @@ function render() {
   if (pageCleanup) { pageCleanup(); pageCleanup = null; }
   const el = $("#page"); fill(el);
   const key = S.page === "clips" ? S.sub : S.page === "settings" ? "settings." + S.ssub : S.page;
-  const fn = PAGES[key] || classicPage(key);
+  const fn = PAGES[key] || ((e) => { e.append(h("div", { class: "empty-note" }, "This page isn't here any more.")); });
+  if (key.startsWith("settings.")) { pageCleanup = sectioned(el, fn); return; }
   pageCleanup = fn(el) || null;
 }
 
-function classicPage(key) {
-  const info = {
-    "settings.engines": ["Speech engines", "Pick and install the engines that write captions and work out who's talking.", "engines"],
-  }[key] || [key, "", key];
-  return (el) => {
-    el.append(h("div", { class: "classic card" },
-      h("h2", {}, info[0]), h("p", { class: "muted" }, info[1]),
-      h("p", {}, "This part hasn't moved to the new window yet. It opens in the classic window, which works exactly as before."),
-      h("div", { class: "row", style: { justifyContent: "center" } },
-        h("button", { class: "btn primary", onclick: () => act("classic", { tab: info[2] }) }, `Open ${info[0]}`),
-        key === "settings.engines" ? [h("button", { class: "btn", onclick: () => act("app.speech_test") }, "Test the speech engines…"),
-          h("button", { class: "btn", onclick: () => act("app.install_engines") }, "Install them all…")] : null)));
+// Settings pages: a list of their sections down the side; click one to jump to it
+function sectioned(el, fn) {
+  const nav = h("nav", { class: "secnav" }), body = h("div", { class: "secbody" });
+  el.append(h("div", { class: "secpage" }, nav, body));
+  const clean = fn(body);
+  let last = "";
+  const build = () => {
+    const cards = [...body.querySelectorAll(".card")].filter((c) => c.querySelector(":scope > h3"));
+    const names = cards.map((c) => c.querySelector(":scope > h3").childNodes[0].textContent.trim() || c.querySelector(":scope > h3").textContent.trim().slice(0, 30));
+    const sig = names.join("|"); if (sig === last) return; last = sig;
+    fill(nav, cards.map((c, i) => h("a", { class: "secitem", onclick: () => { c.scrollIntoView({ behavior: "smooth", block: "start" }); c.classList.add("flash"); setTimeout(() => c.classList.remove("flash"), 900); } }, names[i])));
   };
+  const mo = new MutationObserver(() => build()); mo.observe(body, { childList: true, subtree: true });
+  build();
+  return () => { mo.disconnect(); if (clean) clean(); };
 }
 
 // ------------------------------------------------------------------------------------------- activity strip
@@ -157,6 +160,7 @@ async function poll() {
       S.snap = snap; S.v = snap.v;
       if (themeChanged) applyTheme(snap.palette, snap.theme);
       drawActivity(snap.jobs);
+      showNotices(snap.notices || []);
       const u = $("#updateNote");
       u.classList.toggle("hidden", !snap.update);
       u.textContent = snap.update ? `Update ${snap.update}` : "";
@@ -165,6 +169,10 @@ async function poll() {
       if (snap.nav && S.navN !== null && snap.nav.n !== S.navN) {
         const A = snap.nav.args || {};
         if (A.modal === "post") postModal(A.pids || []);
+        else if (A.modal === "finder") finderModal("");
+        else if (A.modal === "update") $("#updateNote").click();
+        else if (A.modal === "ab_quick") abQuickModal(A.pid);
+        else if (A.modal === "ab_step") abStepModal(A.id);
         else if (A.modal === "signin") signinModal(A.account || null);
         else { S.navArgs = A; if (A.lookmode) store.set("lookMode", A.lookmode); if (snap.nav.page) go(snap.nav.page, snap.nav.sub); }
       }
@@ -277,7 +285,7 @@ PAGES.home = (el) => {
           toggle("Only mine", HS.only_me, (v) => set({ only_me: v }), "Only clips you made yourself")),
         field("Check itself", h("select", { onchange: (e) => set({ auto: e.target.value }) }, HS.autos.map((a) => h("option", { selected: a === HS.auto }, a))))) : null,
       h("div", { class: "row", style: { marginTop: "10px" } },
-        h("button", { class: "ghost", onclick: () => act("home.look") }, "🔎 Look for clips…"),
+        h("button", { class: "ghost", onclick: () => finderModal(HS.channel, { "Last hour": 1, "Last 6 hours": 6, "Last 24 hours": 24, "Last 3 days": 72, "Last 7 days": 168, "Last 14 days": 336, "Last 30 days": 720, "Last 90 days": 2160 }[HS.range]) }, "🔎 Look for clips…"),
         h("button", { class: "ghost", onclick: () => act("home.stream_clips") }, "📺 Clips from my stream…")),
       HS.detail ? h("div", { class: "muted small" }, HS.detail) : null);
   }
@@ -531,7 +539,7 @@ PAGES.edit = (el) => {
     const r = h("button", { class: "ghost", title: "Redo (Ctrl+Y)", disabled: !E || !E.redo, onclick: () => undo("edit.redo") }, "↷");
     fill(head, h("div", { class: "row", style: { margin: 0 } }, h("b", {}, "Editing"), sel, u, r, h("span", { class: "grow" }),
       h("button", { class: "btn", disabled: !E, title: "Make 5 seconds from the playhead to check it", onclick: () => act("edit.test_render", { pid: E.id, t }) }, "Test render (5 s)"),
-      h("button", { class: "btn", disabled: !E, onclick: () => act("edit.ab", { pid: E.id }) }, "A/B test…"),
+      h("button", { class: "btn", disabled: !E, onclick: () => abQuickModal(E.id) }, "A/B test…"),
       h("button", { class: "btn", disabled: !E, onclick: () => postModal([E.id]) }, "Post…"),
       h("button", { class: "btn primary", disabled: !E, onclick: () => { act("clip.render", { pid: E.id }); toast("Making the reel - it shows in the activity bar"); } }, "🎬 Make the reel")));
   }
@@ -1602,18 +1610,18 @@ PAGES.upload = (el) => {
     const list = h("div", { class: "list" });
     if (!U.tests.length) list.append(h("div", { class: "empty-note" }, "No tests yet. A quick test posts 2-3 versions of one clip to see which does better."));
     pickTest = U.tests.find((t) => pickTest && t.id === pickTest.id) || U.tests[0] || null;
-    for (const t of U.tests) list.append(h("div", { class: "item" + (pickTest && t.id === pickTest.id ? " sel" : ""), onclick: () => { pickTest = t; draw(); }, ondblclick: () => act("ab.next", { id: t.id }) },
+    for (const t of U.tests) list.append(h("div", { class: "item" + (pickTest && t.id === pickTest.id ? " sel" : ""), onclick: () => { pickTest = t; draw(); }, ondblclick: () => abStepModal(t.id) },
       h("div", { class: "t" }, t.name), h("span", { class: "pill " + (t.key === "done" ? "ok" : t.key === "winner" || t.key === "results" ? "warn" : "") }, t.next)));
     const det = h("div", { class: "abdet" });
     if (pickTest) {
       det.append(h("div", { class: "row" }, h("b", {}, pickTest.name)), h("div", { class: "muted small" }, pickTest.verdict));
       for (const v of pickTest.variants) det.append(h("div", { class: "variant" }, h("span", { class: "vl" }, v.label),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "small" }, v.what || "as it is"), h("div", { class: "muted small" }, v.views != null ? `${v.views} views` : v.output ? "made" : "not made yet"))));
-      det.append(h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => act("ab.next", { id: pickTest.id }), disabled: pickTest.key === "done" }, pickTest.next),
+      det.append(h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => abStepModal(pickTest.id), disabled: pickTest.key === "done" }, pickTest.next),
         h("span", { class: "grow" }), h("button", { class: "ghost", onclick: async () => { if (await ask("Delete this test?", `"${pickTest.name}" is deleted. Rendered videos are kept.`, "Delete")) upd("ab.delete", { id: pickTest.id }); } }, "Delete")));
     }
     fill(abc, h("h3", {}, h("span", { class: "step" }, "3"), "Test what works", h("span", { class: "muted small" }, "optional"), h("span", { class: "grow" }),
-      h("button", { class: "btn primary", onclick: () => act("ab.quick") }, "+ New A/B test…")),
+      h("button", { class: "btn primary", onclick: () => abQuickModal() }, "+ New A/B test…")),
       h("div", { class: "muted small explain" }, "An A/B test posts 2-3 versions of one clip (say, two caption styles) to different accounts. After a few days, enter the views and it tells you which version won."),
       h("div", { class: "abgrid" }, list, det));
   }
@@ -1830,6 +1838,25 @@ function lookEditor(el) {
   return () => player.clear();
 };
 
+// message boxes and questions from the engine, shown here instead of separate Windows dialogs
+function showNotices(list) {
+  if (S.noticeSeen == null) {          // first look after (re)loading: skip old messages, still answer open questions
+    S.noticeSeen = 0;
+    for (const n of list) if (n.kind === "info" || n.kind === "warn" || n.kind === "error" || n.answered) S.noticeSeen = Math.max(S.noticeSeen, n.id);
+  }
+  for (const n of list) {
+    if (n.id <= S.noticeSeen) continue;
+    S.noticeSeen = n.id;
+    if (n.answered) continue;
+    let title = n.title || "Reel Studio", msg = n.msg || "";
+    if (title === "Reel Studio" && msg.includes("\n\n")) { const i = msg.indexOf("\n\n"); title = msg.slice(0, i); msg = msg.slice(i + 2); }
+    if (n.kind === "info" && msg.length < 120 && !msg.includes("\n")) { toast((title !== "Reel Studio" ? title + ": " : "") + msg, 5000); continue; }
+    if (n.kind === "info" || n.kind === "warn" || n.kind === "error") { ask((n.kind === "error" ? "⚠ " : "") + title, msg, "OK", null); continue; }
+    if (n.kind === "text") { promptText(title, msg, n.default || "").then((v) => act("notice.answer", { id: n.id, value: v === "" ? "\x00cancel" : v })); continue; }
+    ask(title, msg, n.yes || "Yes", n.no || "No").then((v) => act("notice.answer", { id: n.id, value: v ? "yes" : "no" }));
+  }
+}
+
 function promptText(title, text, value = "") {
   return new Promise((res) => {
     const back = h("div", { class: "modal-back" });
@@ -2038,6 +2065,128 @@ function modal(title, cls = "") {
   return { body, foot, close, box, set onClose(f) { onClose = f; } };
 }
 
+// ---- Look for clips: every clip on the channel, tick the good ones, get them (and post them)
+async function finderModal(channel, hours) {
+  const m = modal("Look for clips", "wide finder");
+  let F = null, ticked = new Set(), sortBy = "made", hideGot = false, onlyMine = false;
+  hours = hours || store.get("finderHours", 24);
+  const list = h("div", { class: "table-wrap", style: { maxHeight: "56vh" } });
+  const msg = h("span", { class: "muted small" });
+  async function load(refresh) {
+    fill(list, h("div", { class: "empty-note" }, h("span", { class: "spinner" }), " Asking Twitch…"));
+    F = await get(`/api/finder?channel=${encodeURIComponent(channel || "")}&hours=${hours}${refresh ? "&refresh=1" : ""}`).catch(() => null);
+    draw();
+  }
+  const fmtLen = (d) => d ? `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, "0")}` : "";
+  function draw() {
+    if (!F) { fill(list, h("div", { class: "empty-note" }, "Couldn't reach Twitch - try again.")); return; }
+    if (F.error) { fill(list, h("div", { class: "empty-note" }, F.error)); return; }
+    const key = { views: (c) => -c.views, len: (c) => -c.dur, made: (c) => -c.created, pick: (c) => -c.score }[sortBy];
+    const rows = F.clips.filter((c) => !(hideGot && c.imported) && !(onlyMine && F.me && c.by.toLowerCase() !== F.me)).sort((a, b) => key(a) - key(b));
+    const th = (k, label, cls) => h("th", { class: (cls || "") + (k ? " sortable" : "") + (sortBy === k ? " sorted" : ""), onclick: k ? () => { sortBy = k; draw(); } : null }, label);
+    fill(list, rows.length ? h("table", { class: "finder-t" }, h("thead", {}, h("tr", {}, th(null, ""), th("pick", "Pick"), th(null, "Clip"), th(null, "Clipped by"), th(null, "Game"), th("views", "Views", "num"), th("len", "Length", "num"), th("made", "Made"), th(null, ""))),
+      h("tbody", {}, rows.map((c) => { const on = ticked.has(c.key);
+        return h("tr", { class: "clip" + (on ? " sel" : "") + (c.imported ? " have" : ""), onclick: () => { on ? ticked.delete(c.key) : ticked.add(c.key); draw(); }, ondblclick: () => act("open.url", { url: c.url }) },
+          h("td", {}, on ? "☑" : "☐"), h("td", { class: c.star === "★★★" ? "top" : "" }, c.star), h("td", { title: c.title }, c.title), h("td", {}, c.by || "—"), h("td", {}, c.game || "—"),
+          h("td", { class: "num" }, String(c.views)), h("td", { class: "num" }, fmtLen(c.dur)), h("td", {}, c.ago), h("td", { class: c.imported ? "muted" : "ok" }, c.imported ? "✓ have it" : "new")); })))
+      : h("div", { class: "empty-note" }, F.clips.length ? "Nothing left with these filters." : "No clips in this time range."));
+    const nNew = F.clips.filter((c) => !c.imported).length;
+    msg.textContent = `${F.clips.length} clips, ${nNew} new · ${ticked.size} ticked${F.note ? " · " + F.note : ""}`;
+  }
+  const rng = h("select", { onchange: (e) => { hours = +e.target.value; store.set("finderHours", hours); ticked.clear(); load(); } });
+  const hide = h("input", { type: "checkbox" }); hide.onchange = () => { hideGot = hide.checked; draw(); };
+  const mine = h("input", { type: "checkbox" }); mine.onchange = () => { onlyMine = mine.checked; draw(); };
+  await load();
+  if (F && F.ranges) fill(rng, F.ranges.map(([n, hh]) => h("option", { value: hh, selected: hh === hours }, n)));
+  channel = (F && F.channel) || channel;
+  m.box.querySelector("h3").firstChild.textContent = `Clips on ${channel || "the channel"}`;
+  fill(m.body,
+    h("div", { class: "row", style: { marginTop: 0 } }, rng,
+      h("label", { class: "toggle" }, hide, h("span", { class: "sw" }), "Hide ones I already have"),
+      F && F.me ? h("label", { class: "toggle" }, mine, h("span", { class: "sw" }), `Only ones ${F.me} made`) : null,
+      h("span", { class: "grow" }), h("button", { class: "ghost small", onclick: () => load(true) }, "↻ Refresh")),
+    h("div", { class: "muted small", style: { margin: "2px 0 6px" } }, "Click a clip to tick it, double-click to watch it on Twitch. Click Pick, Views, Length or Made to sort."),
+    list);
+  const go2 = async (post) => {
+    if (!ticked.size) return toast("Tick at least one clip");
+    const again = F.clips.filter((c) => ticked.has(c.key) && c.imported);
+    if (again.length && !(await ask("Get them again?", `${again.length} of these you already have.`, "Get them again", "Skip those"))) again.forEach((c) => ticked.delete(c.key));
+    if (!ticked.size) return;
+    const r = await act("finder.get", { channel, hours, keys: [...ticked], post });
+    if (r) { m.close(); toast(`Getting ${r.started} clip${r.started > 1 ? "s" : ""} - they appear in My clips`); }
+  };
+  fill(m.foot, msg, h("span", { class: "grow" }),
+    h("button", { class: "ghost", onclick: async () => { const r = await act("finder.best", { channel, hours, n: F ? F.best_n : 5 }); if (r) { ticked = new Set(r.keys); sortBy = "pick"; draw(); } }, title: "Ticks the most promising new clips: views that came in fast, plenty of views, and a length that suits a short." }, "★ Tick the best for me"),
+    h("button", { class: "btn", onclick: () => go2(false) }, "Get ticked"),
+    h("button", { class: "btn primary", onclick: () => go2(true) }, "Get ticked and post"));
+}
+
+// ---- A/B tests: start one, post the versions, enter results, pick the winner
+async function abQuickModal(pid) {
+  const I = await act("ab.quick_info", { pid });
+  if (!I) return;
+  if (!I.clips.length) return toast("Add a clip first");
+  const m = modal("Quick A/B test", "wide");
+  let cur = I.pid, preset = I.suggested; const accs = new Set(I.accounts.filter((a) => a.on).map((a) => a.id));
+  const rv = h("input", { type: "checkbox" }); rv.checked = I.review;
+  function draw() {
+    const P = I.presets.find((x) => x.key === preset);
+    fill(m.body,
+      h("div", { class: "muted small" }, "Makes 2 versions of one clip that differ in one thing, posts them, and reminds you to enter the results after 48 hours."),
+      h("div", { class: "frow" }, h("label", {}, "Clip"), h("select", { onchange: (e) => { cur = e.target.value; } }, I.clips.map((c) => h("option", { value: c.id, selected: c.id === cur }, c.name + (c.tested ? "  (tested before)" : ""))))),
+      h("div", { class: "frow" }, h("label", {}, "What to test"), h("div", { class: "stylegrid two" }, I.presets.map((x) => h("button", { class: x.key === preset ? "on" : "", onclick: () => { preset = x.key; draw(); } }, x.name + (x.suggested ? " ★" : ""))))),
+      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, (P && P.why) || "", P && P.suggested ? " ★ = Reel Studio's suggestion (not tested yet)." : "")),
+      h("div", { class: "frow" }, h("label", {}, "Post to"), I.accounts.length ? h("div", {}, I.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = accs.has(a.id); c.onchange = () => c.checked ? accs.add(a.id) : accs.delete(a.id);
+        return h("label", { class: "toggle", style: { display: "flex", margin: "3px 0" } }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}`); })) : h("span", { class: "muted" }, "No accounts yet - add them on Upload. You can post the versions later.")),
+      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, "2+ accounts: each gets a different version at the same time (fairest). 1 account: every version goes there - as Instagram Trial Reels together, or a day apart elsewhere.")),
+      h("div", { class: "frow" }, h("label", {}, ""), h("label", { class: "toggle" }, rv, h("span", { class: "sw" }), "Let me check each post before it goes live")));
+  }
+  draw();
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
+    h("button", { class: "btn primary", onclick: async () => { const r = await act("ab.quick_start", { pid: cur, preset, accounts: [...accs], review: rv.checked }); if (r) { m.close(); toast(r.note); } } }, "Start the test"));
+}
+
+async function abStepModal(id) {
+  const T = await act("ab.step", { id });
+  if (!T) return;
+  if (T.step === "render") { await act("ab.render", { id }); return toast("Rendering the versions - see the activity bar"); }
+  if (T.step === "post") {
+    const m = modal("Post the versions", "wide");
+    const grid = new Set(), trial = h("input", { type: "checkbox" }), rv = h("input", { type: "checkbox" });
+    trial.checked = true; rv.checked = T.review;
+    T.accounts.forEach((a, i) => { const v = T.variants[i % T.variants.length]; if (a.instagram || T.accounts.length > 1) grid.add(a.id + "|" + v.id); });
+    const gap = h("input", { type: "number", value: 24, min: 0, max: 168, style: { width: "5em" } });
+    fill(m.body, h("div", { class: "muted small" }, "Tick where each version goes."),
+      h("table", { class: "abgrid-t" }, h("thead", {}, h("tr", {}, h("th", {}, ""), T.variants.map((v) => h("th", { title: v.what }, `Version ${v.label}`)))),
+        h("tbody", {}, T.accounts.map((a) => h("tr", {}, h("td", {}, `${a.site} - ${a.label}`), T.variants.map((v) => { const c = h("input", { type: "checkbox" }); const k = a.id + "|" + v.id; c.checked = grid.has(k); c.onchange = () => c.checked ? grid.add(k) : grid.delete(k); return h("td", { style: { textAlign: "center" } }, c); }))))),
+      h("label", { class: "toggle", style: { marginTop: "10px" } }, trial, h("span", { class: "sw" }), "Post to Instagram as Trial Reels (shown to non-followers first)"),
+      h("div", { class: "row" }, "Hours between versions on the same account", gap),
+      h("div", { class: "muted small" }, "0 = post everything now. Later posts wait in a queue and go out when they're due (Reel Studio has to be open then). Trial Reels can all go out at once."),
+      h("label", { class: "toggle", style: { marginTop: "8px" } }, rv, h("span", { class: "sw" }), "Let me check each post before it goes live"));
+    fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
+      h("button", { class: "btn primary", onclick: async () => { const r = await act("ab.post_versions", { id, grid: [...grid].map((k) => k.split("|")), trial: trial.checked, gap: +gap.value, review: rv.checked }); if (r) { m.close(); toast("Posting - see the activity bar"); } } }, "Post"));
+    return;
+  }
+  if (T.step === "results" || T.step === "winner" || T.step === "wait") {
+    const m = modal(`Results - ${T.name}`, "wide");
+    const vals = {};
+    fill(m.body, h("div", { class: "muted small" }, "Copy these from each post's stats (Instagram: the trial reel's insights; YouTube Studio: Analytics → 'Viewed vs swiped away' and 'Average percentage viewed'; TikTok: the video's analytics). Compare versions at the same age. Leave anything you can't find empty."),
+      h("table", { class: "abgrid-t" }, h("thead", {}, h("tr", {}, h("th", {}, ""), T.variants.map((v) => h("th", { title: v.what }, `Version ${v.label}`)), h("th", {}, ""))),
+        h("tbody", {}, T.metrics.map((mt) => h("tr", {}, h("td", {}, mt.label), T.variants.map((v) => { const i = h("input", { type: "text", value: v.metrics[mt.key] ?? "", style: { width: "6em" } }); (vals[v.id] = vals[v.id] || {})[mt.key] = v.metrics[mt.key] ?? ""; i.oninput = () => { vals[v.id][mt.key] = i.value; }; return h("td", {}, i); }), h("td", { class: "muted small", style: { whiteSpace: "normal" } }, mt.hint))))),
+      h("div", { class: "sub", style: { marginTop: "12px" } }, h("b", {}, "Winner"), h("div", { class: "muted small" }, T.verdict)));
+    let win = T.auto; const ap = h("input", { type: "checkbox" }); ap.checked = true;
+    const pick = h("div", { class: "stylegrid" });
+    const drawPick = () => fill(pick, T.variants.map((v) => h("button", { class: v.id === win ? "on" : "", title: v.what, onclick: () => { win = v.id; drawPick(); } }, `${v.label} - ${v.what}`)));
+    drawPick();
+    m.body.append(pick, h("label", { class: "toggle", style: { marginTop: "8px" } }, ap, h("span", { class: "sw" }), "Use the winner's settings for new clips from now on"));
+    fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
+      h("button", { class: "btn", onclick: async () => { const r = await act("ab.results", { id, values: vals }); if (r) { m.close(); toast("Results saved"); } } }, "Save results"),
+      h("button", { class: "btn primary", onclick: async () => { await act("ab.results", { id, values: vals }); const r = await act("ab.winner", { id, winner: win, apply: ap.checked }); if (r) { m.close(); toast(`Version ${win} won`); } } }, "Save and pick the winner"));
+    return;
+  }
+  toast(T.step === "done" ? "This test is finished." : "Nothing to do yet - " + (T.step === "posting" ? "the versions are posting." : "the versions are rendering."));
+}
+
 async function postModal(pids) {
   const I = await act("post.info", { pids });
   if (!I) return;
@@ -2215,7 +2364,7 @@ PAGES["settings.upkeep"] = (el) => {
 function updBtn() {
   const note = h("span", { class: "muted small" });
   const b = h("button", { class: "btn", onclick: async () => {
-    b.disabled = true; fill(note, h("span", { class: "spin" }), " Checking…");
+    b.disabled = true; fill(note, h("span", { class: "spinner" }), " Checking…");
     const r = await act("app.check_update", { quiet: true }).catch(() => null);
     b.disabled = false;
     fill(note, !r ? "Couldn't check - try again in a moment." : r.version ? h("a", { onclick: () => $("#updateNote").click() }, `Reel Studio ${r.version} is out - update…`) : `✓ You have the latest (${r.current}).`);

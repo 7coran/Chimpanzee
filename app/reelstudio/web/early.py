@@ -33,14 +33,7 @@ def note(msg):
 
 
 def _wanted():
-    if os.environ.get("REELSTUDIO_CLASSIC") or not EXE.exists():
-        return False
-    try:
-        from .. import paths
-        s = json.loads(Path(paths.CONFIG_DIR, "settings.json").read_text(encoding="utf-8"))
-        return s.get("web_ui", True) is not False
-    except Exception:
-        return True
+    return not os.environ.get("REELSTUDIO_CLASSIC") and EXE.exists()
 
 
 def start():

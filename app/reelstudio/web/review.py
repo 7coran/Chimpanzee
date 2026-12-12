@@ -71,8 +71,7 @@ def stream_state(app, sid=None):
 def stream_action(app, name, a):
     sess = _sess(app, a.get("sid"))
     if name == "rs.collect":
-        from .server import popup
-        popup(app, lambda: app.stream_watch.collect_now(a.get("channel") or None))
+        app.stream_watch.collect_now(a.get("channel") or None)
         return True
     if not sess:
         raise ValueError("No streams yet")
