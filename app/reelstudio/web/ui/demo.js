@@ -97,6 +97,29 @@ function chatPanel(layout, ratio, aspect, pos) {
   }
   return [ax0, Math.max(0, Math.min(ay0, H - w / aspect)), w, w / aspect];
 }
+// where the TTS chat card goes (like captions.chat_card_spot): just under the captions; with the stream's chat
+// panel on the reel too, somewhere clear of it - under it, over it or beside it in narrower lines - and always
+// clear of the captions, the face and the app's buttons down the right
+function placeTts(el, panel, L, capSize) {
+  const ratio = parseFloat(L.ratio) || 0.4, capY = captionY(L.layout, ratio, L.caption_pos);
+  const cy0 = Math.min(H - 260, capY + capSize * 1.6), GAP = 16;
+  const size = (mw) => { el.style.maxWidth = mw + "px"; return [el.offsetWidth, el.offsetHeight]; };
+  const put = (cx, cy, mw) => { const [w, h] = size(mw); el.style.left = cx + "px"; el.style.top = (cy - h / 2) + "px"; };
+  let [w0, h0] = size(880);
+  if (!w0) return false;                           // not on screen yet: try again next frame
+  if (!panel) { put(W / 2, cy0, 880); return true; }
+  const [px, py, pw, ph] = panel, face = panels(L.layout, ratio).face;
+  const keep = [panel, [0, capY - capSize * 0.9, W, capSize * 1.8]].concat(face && L.layout !== "gameplay_only" ? [face] : []);
+  const hits = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+  const tries = [[W / 2, cy0, 880], [W / 2, py + ph + GAP + h0 / 2, 880], [W / 2, py - GAP - h0 / 2, 880]];
+  for (const [x0, x1] of [[px + pw + GAP, SAFE_X1], [36, px - GAP]]) if (x1 - x0 >= 260) tries.push([(x0 + x1) / 2, py + ph / 2, x1 - x0], [(x0 + x1) / 2, cy0, x1 - x0]);
+  for (const [cx, cy, mw] of tries) {
+    const [w, h] = size(mw), x = Math.min(Math.max(cx, 36 + w / 2), SAFE_X1 - w / 2), r = [x - w / 2, cy - h / 2, w, h];
+    if (r[0] >= 35 && r[0] + w <= SAFE_X1 + 1 && r[1] >= SAFE_Y0 && r[1] + h <= H - 180 && !keep.some((k) => hits(r, k))) { put(x, cy, mw); return true; }
+  }
+  [w0, h0] = size(880); put(Math.min(Math.max(W / 2, 36 + w0 / 2), SAFE_X1 - w0 / 2), cy0, 880);
+  return true;
+}
 // a made-up stream chat (the example has no real one)
 const STREAM_CHAT = [["#FF4500", "nightowl", "LMAOOO"], ["#1E90FF", "pixel_pat", "he's not making that"], ["#9ACD32", "grumpy_gus", "KEKW"],
   ["#FF69B4", "ivy.exe", "clip it!!"], ["#DAA520", "mod_bot", "!voice 3"], ["#00FF7F", "ttv_rex", "1v3 incoming"], ["#B388FF", "sleepyfern", "no way"]];
@@ -212,11 +235,11 @@ export class DemoReel {
       const sc = document.createElement("div"); sc.className = "demo-schat";
       Object.assign(sc.style, { left: r[0] + "px", top: r[1] + "px", width: r[2] + "px", height: r[3] + "px" });
       sc.innerHTML = STREAM_CHAT.map(([c, n, t]) => `<div><b style="color:${c}">${n}</b>: ${t}</div>`).join("");
-      this.schat = sc; this.top.append(sc);
-    } else this.schat = null;
+      this.schat = sc; this.schatRect = r; this.top.append(sc);
+    } else { this.schat = null; this.schatRect = null; }
     if (L.chat === "on") {           // chat read out by TTS, in the TTS chat window (captions._chat_events)
       const c = document.createElement("div"); c.className = "demo-chat " + (L.chat_theme || "classic"); c.innerHTML = "<b>viewer_42</b>: skill issue";
-      c.style.top = (Math.min(H - 260, captionY(L.layout, parseFloat(L.ratio) || 0.4, L.caption_pos) + 160) - 50) + "px"; this.chat = c; this.top.append(c);
+      this.chat = c; this.chatPlaced = false; this.top.append(c);
     } else this.chat = null;
   }
   // ---- words → captions (like captions.chunk_words)
@@ -285,7 +308,11 @@ export class DemoReel {
     if (ci !== this.curChunk) { this.curChunk = ci; this.buildCaption(c, ci); }
     this.paintWords(c, active, t);
   }
-  drawChat(t) { if (this.chat) this.chat.style.opacity = t > 6.5 && t < 9.5 ? 1 : 0; }
+  drawChat(t) {
+    if (!this.chat) return;
+    if (!this.chatPlaced) this.chatPlaced = placeTts(this.chat, this.schatRect, this.look, +(this.style || {}).size || 100);
+    this.chat.style.opacity = t > 6.5 && t < 9.5 ? 1 : 0;
+  }
   colours(c, ci) {
     const st = this.style, L = this.look, box = !!st.box;
     const spk = c.words[0].spk, people = ["S1", "S2"];
@@ -443,7 +470,12 @@ export class ClipReel extends DemoReel {
       if (i >= 0) {
         const m = msgs[i], esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
         this.chat.innerHTML = `<b style="color:${this.look.chat_theme === "light" ? darker(m.color) : m.color}">${esc(m.name)}</b>: ${esc(m.text)}`;
+        this.chatPlaced = false;
       }
+    }
+    if (i >= 0 && !this.chatPlaced) {
+      const ch = this.E && this.E.chat;
+      this.chatPlaced = placeTts(this.chat, ch && ch.on && ch.panel ? ch.panel : null, this.look, +(this.style || {}).size || 100);
     }
     this.chat.style.opacity = i >= 0 ? 1 : 0;
   }
@@ -461,7 +493,7 @@ export class ClipReel extends DemoReel {
     if (L.progress === true || L.progress === "on") { this.bar = document.createElement("div"); this.bar.className = "demo-bar"; this.top.append(this.bar); }
     if (L.chat === "on" && this.chatMsgs && this.chatMsgs.length) {
       const c = document.createElement("div"); c.className = "demo-chat " + (L.chat_theme || "classic"); c.style.opacity = 0;
-      c.style.top = (Math.min(H - 260, captionY(L.layout, parseFloat(L.ratio) || 0.4, L.caption_pos) + 160) - 50) + "px"; this.chat = c; this.top.append(c);
+      this.chat = c; this.chatPlaced = false; this.top.append(c);
     }
     const ht = E && E.edit && E.edit.hook_text;
     if (ht) {

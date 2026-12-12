@@ -2389,6 +2389,7 @@ function lookEditor(el, goCompare) {
     const r = await get(`/api/lookclip?pid=${id}&look=${encodeURIComponent(JSON.stringify(vals))}`).catch(() => null);
     if (n !== seq || id !== cpid || mode !== "clip") return;
     if (!r || r.none) { note.textContent = "Couldn't show this clip."; return; }
+    if (r.chat && r.chat.scanning) setTimeout(() => { if (n === seq) still(); }, 1500);    // looking for its chat: show it once found
     const first = !CE; CE = r;
     reel.setClip(r);
     reel.E = r; reel.face = r.layout.face_box; reel.faceTrack = false;

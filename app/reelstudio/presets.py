@@ -8,6 +8,7 @@ from . import ab, paths
 from .util import load_json, save_json
 
 FILE = paths.CONFIG_DIR / "presets.json"
+REMOVED_FILE = paths.CONFIG_DIR / "presets_removed.json"   # ready-made looks someone removed: never added back
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"   # A-P were the first 16; the rest came later (never renumbered)
 MY_STYLE = "My Style"   # everyone starts with one look of their own
 
@@ -120,9 +121,29 @@ STARTERS_REV = 4   # bump when the ready-made recipes change; untouched ready-ma
 TITLE_OFF_REV = 4  # from this one on, no ready-made look puts a title over the first seconds (even one you changed)
 
 
+def removed_names():
+    """Names of the ready-made looks that were removed (under every name they've had)."""
+    out = {str(x.get("name")) for x in (load_json(REMOVED_FILE, []) or []) if isinstance(x, dict)}
+    return out | {RENAMED[n] for n in out if n in RENAMED} | {k for k, v in RENAMED.items() if v in out}
+
+
+def remove(letter):
+    """Remove a look. A ready-made one is remembered as removed, so updates don't put it back."""
+    items = load()
+    gone = [p for p in items if p["letter"] == letter]
+    items = [p for p in items if p["letter"] != letter]
+    save(items)
+    if gone and is_ready_made(gone[0]):
+        rec = [x for x in (load_json(REMOVED_FILE, []) or []) if isinstance(x, dict)]
+        rec.append({"letter": letter, "name": gone[0].get("name")})
+        save_json(REMOVED_FILE, rec)
+    return items
+
+
 def load():
     data = load_json(FILE, None)
-    if not isinstance(data, list) or {p.get("name") for p in data} <= OLD_STARTERS:
+    removed = removed_names()
+    if not isinstance(data, list) or (not removed and {p.get("name") for p in data} <= OLD_STARTERS):
         data = [dict(p, settings=dict(p["settings"]), rev=STARTERS_REV) for p in STARTERS]   # first run / old set
         save(data)
     elif any(p.get("rev", 1) < STARTERS_REV and p.get("name") in {x["name"] for x in STARTERS} for p in data):
@@ -145,7 +166,7 @@ def load():
         used, have = {p["letter"] for p in data}, {p.get("name") for p in data}
         added = False
         for st in STARTERS:
-            if st["name"] in have:
+            if st["name"] in have or st["name"] in removed:
                 continue
             letter = st["letter"] if st["letter"] not in used else next_letter(data, LETTERS[:16])
             if letter:   # a letter someone already uses for their own preset is left alone
@@ -154,7 +175,7 @@ def load():
                 added = True
         if added:
             save(data)
-    elif not any(p.get("sites") for p in data):   # someone's own presets: add the site recipes in the free letters
+    elif not any(p.get("sites") for p in data) and not removed:   # someone's own presets: add the site recipes
         have = {p.get("name") for p in data}
         for st in STARTERS:
             letter = next_letter(data)

@@ -452,8 +452,7 @@ class LookTab:
                                    (f"\n\nThese accounts use it and will go back to the default look: "
                                     f"{', '.join(users)}" if users else "")):
             return
-        items = [x for x in presets.load() if x["letter"] != p["letter"]]
-        presets.save(items)
+        items = presets.remove(p["letter"])
         for a in self.app.accounts:
             if a.get("preset") == p["letter"]:
                 a["preset"] = None

@@ -672,13 +672,14 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
             tag_text = (f"{{\\an5\\pos({x},{ty})\\1c{ass_color(sc)}\\fad(80,60)}}"
                         + _ass_escape(name.upper() if st.get("uppercase") else name))
             add(cs, ce, tag_text, layer=2, style_name="Tag")
-    events += _chat_events(chat_words, speakers, trim, st, x, y, size, st.get("chat_theme") or "classic")
+    events += _chat_events(chat_words, speakers, trim, st, x, y, size, st.get("chat_theme") or "classic", layout, ratio)
     return "\n".join(header + events) + "\n", chunks
 
 
-def _chat_events(words, speakers, trim, st, x, y, size, theme="classic"):
+def _chat_events(words, speakers, trim, st, x, y, size, theme="classic", layout="split_top", ratio=0.4):
     """Chat messages read out by TTS, shown as a chat card: the viewer's name in their
-    colour, then what they typed, filling in as the voice reads it."""
+    colour, then what they typed, filling in as the voice reads it. st["chat_panel"]: where the stream's own
+    chat sits on the reel (render.py), so the card goes somewhere else (chat_card_spot)."""
     if not words:
         return []
     prep = prepare_words(words, trim, dict(st, uppercase=False, censor=False))
@@ -693,34 +694,106 @@ def _chat_events(words, speakers, trim, st, x, y, size, theme="classic"):
     out = []
     from .layout import OUT_H
     cy = int(min(OUT_H - 260, y + size * 1.6))     # just under the captions, off the face
-    _f, _s, text_c, dim_c = (_CHAT_LOOK.get(theme) or _CHAT_LOOK["classic"])[:4]
+    look = _CHAT_LOOK.get(theme) or _CHAT_LOOK["classic"]
+    text_c, dim_c = look[2], look[3]
+    panel = st.get("chat_panel")
     for gi, g in enumerate(groups):
         info = (speakers or {}).get(g[0]["spk"]) or {}
-        name = _ass_escape(info.get("name") or "chat")
+        raw_name = info.get("name") or "chat"
+        name = _ass_escape(raw_name)
         col = ass_color(_chat_name_colour(info.get("color") or "#9146FF", theme))
         start = max(0.0, g[0]["s"] - 0.15)
         end = g[-1]["e"] + 0.6
         if gi + 1 < len(groups):
             end = min(end, groups[gi + 1][0]["s"] - 0.05)
-        parts, t, line_len = [], g[0]["s"], len(name) + 2
-        total = line_len + sum(len(w["t"]) + 1 for w in g)
-        n_lines = max(1, -(-total // 26))
-        width = max(14, -(-total // n_lines) + 2)       # even line lengths, no lone last word
-        for w in g:
-            txt = _ass_escape(w["t"])
-            if line_len + len(txt) > width and line_len > 0:
+        cx, ccy, limit = x, cy, 26
+        if panel:
+            cx, ccy, limit = chat_card_spot(lambda n, g=g: _chat_lines(raw_name, g, n), raw_name, look, panel,
+                                            x, cy, y, size, layout, ratio)
+        lines = _chat_lines(raw_name, g, limit)
+        parts, t = [], g[0]["s"]
+        for li, line in enumerate(lines):
+            if li:
                 parts.append("\\N")
-                line_len = 0
-            pre = max(0, int(round((w["s"] - t) * 100)))
-            k = max(1, int(round((w["e"] - w["s"]) * 100)))
-            parts.append((f"{{\\k{pre}}}" if pre else "") + f"{{\\kf{k}}}{txt} ")
-            line_len += len(txt) + 1
-            t = max(t, w["e"])
-        head = (f"{{\\an5\\pos({x},{cy})\\fad(110,140)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)}}"
+            for w in line:
+                if w is None:
+                    continue
+                pre = max(0, int(round((w["s"] - t) * 100)))
+                k = max(1, int(round((w["e"] - w["s"]) * 100)))
+                parts.append((f"{{\\k{pre}}}" if pre else "") + f"{{\\kf{k}}}{_ass_escape(w['t'])} ")
+                t = max(t, w["e"])
+        head = (f"{{\\an5\\pos({int(cx)},{int(ccy)})\\fad(110,140)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)}}"
                 f"{{\\1c{col}\\2c{col}\\b1}}{name}{{\\b0\\1c{ass_color(text_c)}"
                 f"\\2c{ass_color(dim_c)}}}: ")
         out.append(f"Dialogue: 3,{_ts(start)},{_ts(end)},Chat,,0,0,0,,{head}{''.join(parts).rstrip()}")
     return out
+
+
+def _chat_lines(name, g, limit=26):
+    """A chat card's lines: [[None (the name), word, ...], [word, ...]], even lengths, about `limit` characters
+    a line at most (no lone last word)."""
+    line_len = len(name) + 2
+    total = line_len + sum(len(w["t"]) + 1 for w in g)
+    n_lines = max(1, -(-total // max(8, int(limit))))
+    width = max(min(14, int(limit)), -(-total // n_lines) + 2)
+    lines = [[None]]
+    for w in g:
+        if line_len + len(w["t"]) > width and line_len > 0:
+            lines.append([])
+            line_len = 0
+        lines[-1].append(w)
+        line_len += len(w["t"]) + 1
+    return lines
+
+
+def _chat_card_size(lines, name, look):
+    font, fsize, bs, bord = look[0], look[1], look[6], look[7]
+    pad = bord if bs != 1 else bord + 4
+    texts = [" ".join(([name + ":"] if line and line[0] is None else []) + [w["t"] for w in line if w])
+             for line in lines]
+    w = max(text_width(tx, font, fsize) for tx in texts) + 2 * pad
+    return w, len(lines) * fsize * 1.25 + 2 * pad
+
+
+CARD_GAP = 16
+
+
+def chat_card_spot(lines_for, name, look, panel, x, cy, cap_y, cap_size, layout, ratio):
+    """Where the TTS chat card goes when the stream's chat panel is on the reel too: (centre x, centre y, line
+    length in characters). Its usual spot just under the captions if that's clear, else under the panel,
+    over it, or beside it (in narrower lines) - always clear of the panel, the captions, the face and the
+    app's buttons down the right. The live previews do the same (demo.js placeTts)."""
+    from .layout import OUT_H, OUT_W, SAFE_X1, SAFE_Y0, panels
+    px, py, pw, ph = (float(v) for v in panel)
+    face = panels(layout, ratio).get("face")
+    cap = (0, cap_y - cap_size * 0.9, OUT_W, cap_size * 1.8)
+    keep_out = [(px, py, pw, ph), cap] + ([tuple(face)] if face and layout != "gameplay_only" else [])
+    first = lines_for(26)
+
+    def hits(a, b):
+        return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+    def fits(cx0, cy0, limit):
+        w, h = _chat_card_size(lines_for(limit), name, look)
+        cx0 = min(max(cx0, 36 + w / 2), SAFE_X1 - w / 2)          # clear of the right-hand buttons
+        r = (cx0 - w / 2, cy0 - h / 2, w, h)
+        ok = r[0] >= 35 and r[0] + w <= SAFE_X1 + 1 and r[1] >= SAFE_Y0 and r[1] + h <= OUT_H - 180 \
+            and not any(hits(r, k) for k in keep_out)
+        return ok, cx0
+
+    w0, h0 = _chat_card_size(first, name, look)
+    tries = [(x, cy, 26), (x, py + ph + CARD_GAP + h0 / 2, 26), (x, py - CARD_GAP - h0 / 2, 26)]
+    for side_x0, side_x1 in ((px + pw + CARD_GAP, SAFE_X1), (36, px - CARD_GAP)):   # beside it, narrower
+        room = side_x1 - side_x0
+        if room >= 260:
+            limit = max(8, int(room / (look[1] * 0.56)))
+            tries.append(((side_x0 + side_x1) / 2, py + ph / 2, limit))
+            tries.append(((side_x0 + side_x1) / 2, cy, limit))
+    for cx0, cy0, limit in tries:
+        ok, cx1 = fits(cx0, cy0, limit)
+        if ok:
+            return cx1, cy0, limit
+    return fits(x, cy, 26)[1], cy, 26
 
 
 def _hook_style(kind):

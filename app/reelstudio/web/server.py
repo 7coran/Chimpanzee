@@ -475,9 +475,12 @@ def look_clip(app, pid, vals):
     form: the Look page draws it live from the clip (ClipReel), so nothing is rendered."""
     import copy
     from .. import ab, sticky
+    from .. import chat as chatmod
     p = app.projects.get(pid)
     if not p:
         return None
+    if chatmod.scanned(p) is None:          # never looked for the stream chat: about a second, in the background
+        scan_chat(app, pid)
     acc = {"platform": "youtube", "sticky": dict(_look_settings(vals), enabled=True)}
     q = ab.apply(copy.deepcopy(p), sticky.changes_for(acc, p))
     return edit_state(app, pid, q)
@@ -1281,8 +1284,7 @@ def do_action(app, name, a, s_bridge=None):
         return looks_state(app)
     if name == "look.remove":
         from .. import presets
-        items = [x for x in presets.load() if x["letter"] != a["letter"]]
-        presets.save(items)
+        items = presets.remove(a["letter"])
         if app.settings.get("default_preset") == a["letter"]:
             app.settings.set("default_preset", items[0]["letter"] if items else "")
         app.look.refresh()

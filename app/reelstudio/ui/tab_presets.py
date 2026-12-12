@@ -167,7 +167,7 @@ class PresetsTab:
                    "\n".join(a["label"] for a in users)
         if not messagebox.askyesno("Chimpanzee", msg):
             return
-        presets.save([x for x in presets.load() if x["letter"] != p["letter"]])
+        presets.remove(p["letter"])
         for a in users:
             a["preset"] = ""
         ub.save_accounts(self.app.accounts)
