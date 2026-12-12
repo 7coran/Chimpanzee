@@ -92,9 +92,9 @@ class ABTab:
         ttk.Button(vb, text="Open its post", command=self.open_post).pack(side="left")
         self.verdict = ttk.Label(right, style="Bold.TLabel", wraplength=760, justify="left")
         self.verdict.pack(anchor="w", pady=(6, 6))
-        tf = ttk.LabelFrame(right, text=" Tips ", padding=6)
-        tf.pack(fill="both", expand=True)
-        ttk.Label(tf, text=TIPS, justify="left", wraplength=760).pack(anchor="w")
+        tl = ttk.Label(right, text="Tips for fair tests", style="Link.TLabel", cursor="hand2")
+        tl.pack(anchor="w")
+        tl.bind("<Button-1>", lambda e: messagebox.showinfo("A/B test tips", TIPS))
         self.refresh()
 
     # ------------------------------------------------------------------ data
@@ -171,7 +171,7 @@ class ABTab:
         self.vt.delete(*self.vt.get_children())
         if not t:
             self.head.configure(text="No test selected")
-            self.why.configure(text="Click 'New test…' to make two or three versions of a clip that differ in one thing.")
+            self.why.configure(text="Click '+ Quick test…' to make two or three versions of a clip that differ in one thing.")
             self.verdict.configure(text="")
             return
         self.head.configure(text=t["name"])

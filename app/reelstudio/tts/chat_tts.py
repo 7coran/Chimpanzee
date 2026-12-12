@@ -266,6 +266,7 @@ DEFAULT_SETTINGS = {
     "calm_caps": True,
     "strip_emoji": True,
     "laugh_emotes": True,
+    "say_emotes": False,
     "replace_links": True,
     "max_queue": 15,
     "mods_can_skip": True,
@@ -461,15 +462,37 @@ def strip_emote_ranges(text, emotes_tag):
     return "".join(chars)
 
 
+LAUGH_HINTS = ("LUL", "KEK", "LAUGH", "OMEGA", "LMAO", "ICANT", "XD", "HAHA", "4HEAD")
+
+
+def is_laugh_emote(name):
+    """KEKW, OMEGALUL, pepeLaugh and the many channel-made variations of them."""
+    up = name.upper()
+    return name in LAUGH_EMOTES or (name in CHANNEL_EMOTES and any(h in up for h in LAUGH_HINTS))
+
+
 def clean_message(text, settings, emotes_tag=""):
     if settings.get("strip_emotes", True):
         text = strip_emote_ranges(text, emotes_tag)
         words = text.split()
         known = CHANNEL_EMOTES | COMMON_EMOTES
-        if words and settings.get("laugh_emotes", True) and all(w in LAUGH_EMOTES for w in words):
+
+        def bare(w):
+            return w.strip(".,!?:;\"'()")
+
+        def emote(w):
+            return bare(w) in known or bare(w) in LAUGH_EMOTES
+
+        if words and settings.get("laugh_emotes", True) and all(is_laugh_emote(bare(w)) or
+                                                                 (emote(w) and any(is_laugh_emote(bare(x))
+                                                                                   for x in words))
+                                                                 for w in words):
             text = "haha"       # a message that's only laughing emotes
+        elif settings.get("say_emotes", False):   # read 7TV/BTTV/FFZ emote names out like words
+            text = " ".join(re.sub(r"([a-z])([A-Z0-9])", r"\1 \2", bare(w)).replace("_", " ").lower()
+                            if emote(w) else w for w in words)
         else:
-            text = " ".join(w for w in words if w not in known)
+            text = " ".join(w for w in words if not emote(w))
     if settings.get("strip_emoji", True):
         text = EMOJI_RE.sub(" ", text)
     text = MENTION_RE.sub(lambda m: speakable_name(m.group(1)), text)   # "@some_guy" -> "some guy"
@@ -2056,7 +2079,7 @@ class App:
             cc.pack(side="left", padx=(10, 12))
             Tip(cc, "Checks every 2 minutes whether you're live. When the stream ends it downloads the clips viewers "
                     "made, makes their reels (nothing is posted) and opens them for you to review.")
-            review = ttk.Button(row, text="Stream clips…", command=lambda: self.host.stream_watch.collect_now(
+            review = ttk.Button(row, text="Review them…", command=lambda: self.host.stream_watch.collect_now(
                 self.channel_var.get().strip() or self.s.get("channel")))
             review.pack(side="left")
             Tip(review, "Looks for new clips from this stream (or your last one), then opens them: watch the reels, "
@@ -2440,6 +2463,9 @@ class App:
         check(reading, "calm_caps", "Read SHOUTED messages normally", 10,
               tip="Some voices spell out ALL-CAPS words letter by letter. GG, LOL and the like stay as they are.")
         check(reading, "strip_emoji", "Skip emoji", 11)
+        check(reading, "say_emotes", "Say emote names out loud (7TV, BTTV, FFZ and Twitch)", 12,
+              tip="Off: emotes are skipped, and a message of only laughing emotes (KEKW, OMEGALUL...) is read "
+                  "as \"haha\". On: an emote is read like a word, e.g. \"catJAM\" -> \"cat jam\".")
 
         who = section("Who and what gets read", 0, 1)
         field(who, "who_can_use", "Who can use TTS", 0, width=24, choices=WHO_OPTIONS)
@@ -2950,12 +2976,25 @@ class App:
         self.chat = TwitchChat(ch, self.events)
         self.chat.start()
 
-        def emotes(ch=ch):
+        def emotes(ch=ch, first=True):
             names = load_channel_emotes(ch)
-            CHANNEL_EMOTES.clear()
-            CHANNEL_EMOTES.update(names)
-            if names:
-                self.root.after(0, lambda: self.log(f"Skipping {len(names)} 7TV/BTTV/FFZ emotes", "sys"))
+            if names:   # a failed refresh keeps the last list
+                new = len(names - CHANNEL_EMOTES)
+                CHANNEL_EMOTES.clear()
+                CHANNEL_EMOTES.update(names)
+                if first or new:
+                    how = "read by name" if self.s.get("say_emotes") else "skipped"
+                    self.root.after(0, lambda: self.log(
+                        f"Knows {len(names)} 7TV/BTTV/FFZ emotes ({how})" if first else
+                        f"{new} new 7TV/BTTV/FFZ emote(s) added", "sys"))
+            elif first:
+                self.root.after(0, lambda: self.log("Couldn't get the channel's 7TV/BTTV/FFZ emotes - they'll be "
+                                                    "read as words until the next try", "sys"))
+
+            def again():   # channels add emotes mid-stream: check every 10 minutes while connected
+                if self.chat is not None and getattr(self.chat, "channel", ch) == ch:
+                    threading.Thread(target=emotes, args=(ch, False), daemon=True).start()
+            self.root.after(600_000, again)
 
         threading.Thread(target=emotes, daemon=True).start()
         self.connect_btn.config(text="Disconnect")

@@ -8,8 +8,9 @@ from tkinter import messagebox, ttk
 
 from .. import importer, stream_clips as sc
 from ..upload import browser as ub
-from ..util import log, open_path
+from ..util import log
 from .dialogs import _center
+from .player import Player
 
 
 class StreamWatcher:
@@ -140,7 +141,8 @@ def latest_unreviewed(app):
 
 
 class StreamReview:
-    """Tick the clips worth posting, check the reels, post the ticked ones."""
+    """Go through the clips viewers made: watch each one here, keep or skip it, make it longer if it starts
+    or ends too soon, then post the kept ones."""
 
     def __init__(self, app, sid=None):
         self.app = app
@@ -151,15 +153,19 @@ class StreamReview:
             return
         self.sess = next((s for s in sessions if s["id"] == sid), None) or latest_unreviewed(app) or sessions[-1]
         self.ticked = set(self.sess.get("ticked") or [])
+        self.skipped = set(self.sess.get("skipped") or [])
+        self.show_reel = True
+        self.loaded = None
         win = tk.Toplevel(app.root)
         self.win = win
         win.title("Clips from your stream - Reel Studio")
         try:
-            f = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
+            k = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
         except Exception:
-            f = 1.0
-        win.geometry(f"{int(980 * f)}x{int(620 * f)}")
-        win.transient(app.root)
+            k = 1.0
+        self.k = k
+        win.geometry(f"{int(1180 * k)}x{int(760 * k)}")
+        win.minsize(int(940 * k), int(620 * k))
         f = ttk.Frame(win, padding=12)
         f.pack(fill="both", expand=True)
         top = ttk.Frame(f)
@@ -170,49 +176,113 @@ class StreamReview:
         cb = ttk.Combobox(top, textvariable=self.pick, values=names[::-1], state="readonly", width=40)
         cb.pack(side="right")
         cb.bind("<<ComboboxSelected>>", lambda e: self._switch(sessions[names.index(self.pick.get())]))
-        ttk.Label(f, style="Muted.TLabel", wraplength=940, justify="left", text=(
-            "Tick the ones worth posting (click the box or press Space). Their reels are made in the background, "
-            "nothing is posted until you press Post. Double-click to watch the reel.")).pack(anchor="w", pady=(4, 8))
-        cols = (("tick", "Post?", 50), ("title", "Clip", 360), ("views", "Views", 60), ("len", "Length", 60),
-                ("state", "Reel", 150), ("posted", "Posted", 150))
-        self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=14, selectmode="browse")
-        for c, t, w in cols:
-            self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w")
-        self.tree.pack(fill="both", expand=True)
-        self.tree.bind("<Button-1>", self._click)
-        self.tree.bind("<space>", lambda e: self._toggle(self._sel()))
-        self.tree.bind("<Double-1>", lambda e: self.play(reel=True))
-        b = ttk.Frame(f)
-        b.pack(fill="x", pady=8)
-        ttk.Button(b, text="▶ Watch the reel", command=lambda: self.play(True)).pack(side="left")
-        ttk.Button(b, text="▶ Watch the original", command=lambda: self.play(False)).pack(side="left", padx=4)
-        ttk.Button(b, text="Edit…", command=self.edit).pack(side="left")
-        ttk.Button(b, text="Tick all", command=lambda: self._all(True)).pack(side="left", padx=(16, 4))
-        ttk.Button(b, text="Untick all", command=lambda: self._all(False)).pack(side="left")
-        acc = ttk.LabelFrame(f, text=" Post the ticked clips to ", padding=8)
-        acc.pack(fill="x")
+        ttk.Label(f, style="Muted.TLabel", text=(
+            "Watch each one and press K to keep or X to skip - it moves on to the next by itself. "
+            "↑ ↓ to move, Space to play or pause. Nothing is posted until you press Post the kept ones."
+        )).pack(anchor="w", pady=(4, 8))
+
+        # bottom: accounts + post
+        b2 = ttk.Frame(f)
+        b2.pack(side="bottom", fill="x", pady=(10, 0))
+        self.msg = ttk.Label(b2, style="Muted.TLabel")
+        self.msg.pack(side="left")
+        ttk.Button(b2, text="Close", command=self.close).pack(side="right")
+        ttk.Button(b2, text="Remove the skipped ones", command=self.remove_unticked).pack(side="right", padx=6)
+        ttk.Button(b2, text="Post the kept ones", style="Accent.TButton", command=self.post).pack(side="right")
+        acc = ttk.LabelFrame(f, text=" Post the kept clips to ", padding=8)
+        acc.pack(side="bottom", fill="x")
         home = set(app.home.ticked_ids()) if hasattr(app.home, "ticked_ids") else set()
         self.acc = {}
         row = ttk.Frame(acc)
         row.pack(fill="x")
         for i, a in enumerate(app.accounts):
             v = tk.BooleanVar(value=a["id"] in home)
-            ttk.Checkbutton(row, text=f"{ub.PLATFORMS[a['platform']]['name']} — {a['label']}", variable=v).grid(
+            ttk.Checkbutton(row, text=f"{ub.PLATFORMS[a['platform']]['name']} - {a['label']}", variable=v).grid(
                 row=i // 3, column=i % 3, sticky="w", padx=(0, 18))
             self.acc[a["id"]] = v
         if not app.accounts:
             ttk.Label(row, text="No accounts yet - add them under Clips → Upload.").pack(anchor="w")
-        b2 = ttk.Frame(f)
-        b2.pack(fill="x", pady=(10, 0))
-        self.msg = ttk.Label(b2, style="Muted.TLabel")
-        self.msg.pack(side="left")
-        ttk.Button(b2, text="Close", command=self.close).pack(side="right")
-        ttk.Button(b2, text="Remove the unticked clips", command=self.remove_unticked).pack(side="right", padx=6)
-        ttk.Button(b2, text="Post ticked", style="Accent.TButton", command=self.post).pack(side="right")
+
+        body = ttk.PanedWindow(f, orient="horizontal")
+        body.pack(fill="both", expand=True)
+        left = ttk.Frame(body)
+        right = ttk.Frame(body, padding=(14, 0, 0, 0))
+        body.add(left, weight=1)
+        body.add(right, weight=0)
+        cols = (("tick", "Keep?", 64), ("title", "Clip", 240), ("by", "Clipped by", 110), ("views", "Views", 50),
+                ("len", "Length", 54), ("state", "Reel", 100), ("posted", "Posted", 80))
+        self.tree = ttk.Treeview(left, columns=[c[0] for c in cols], show="headings", selectmode="browse")
+        for c, t, w in cols:
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=int(w * k), anchor="center" if c in ("tick", "views", "len") else "w",
+                             stretch=c == "title")
+        self.tree.tag_configure("keep", foreground="#7ad7a0")
+        self.tree.tag_configure("skip", foreground="#8a8a92")
+        sb = ttk.Scrollbar(left, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.tree.bind("<Button-1>", self._click)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._picked())
+        self.tree.bind("<Double-1>", lambda e: self.toggle_play())
+
+        # right: the clip itself
+        ttk.Frame(right, width=int(440 * k), height=1).pack()   # keeps the player side wide enough
+        self.head = ttk.Label(right, text="", style="Head.TLabel", wraplength=int(420 * k), justify="left")
+        self.head.pack(anchor="w")
+        self.sub = ttk.Label(right, text="", style="Muted.TLabel")
+        self.sub.pack(anchor="w", pady=(0, 6))
+        sw = ttk.Frame(right)
+        sw.pack(anchor="w")
+        self.view = tk.StringVar(value="reel")
+        ttk.Radiobutton(sw, text="The reel", value="reel", variable=self.view, command=self._reload
+                        ).pack(side="left")
+        ttk.Radiobutton(sw, text="The original clip", value="orig", variable=self.view, command=self._reload
+                        ).pack(side="left", padx=(10, 0))
+        self.BOX = int(420 * k)
+        self.screen = tk.Canvas(right, width=self.BOX, height=self.BOX, bg="black", highlightthickness=0)
+        self.screen.pack(anchor="w", pady=6)
+        self.player = Player(self.screen, (self.BOX, self.BOX), on_time=self._time, on_end=self._ended)
+        tr = ttk.Frame(right)
+        tr.pack(fill="x")
+        self.play_btn = ttk.Button(tr, text="▶ Play", width=9, command=self.toggle_play)
+        self.play_btn.pack(side="left")
+        self.time_lbl = ttk.Label(tr, style="Muted.TLabel", text="")
+        self.time_lbl.pack(side="left", padx=8)
+        kb = ttk.Frame(right)
+        kb.pack(fill="x", pady=(8, 0))
+        ttk.Button(kb, text="✓ Keep  (K)", style="Accent.TButton", command=lambda: self.decide(True)
+                   ).pack(side="left")
+        ttk.Button(kb, text="✗ Skip  (X)", command=lambda: self.decide(False)).pack(side="left", padx=6)
+        ttk.Button(kb, text="◀", width=3, command=lambda: self.step(-1)).pack(side="left", padx=(12, 0))
+        ttk.Button(kb, text="▶", width=3, command=lambda: self.step(1)).pack(side="left")
+        lg = ttk.Frame(right)
+        lg.pack(fill="x", pady=(10, 0))
+        ttk.Label(lg, text="Starts or ends too soon?").pack(side="left")
+        ttk.Button(lg, text="+5 s before", command=lambda: self.longer(5, 0)).pack(side="left", padx=(8, 4))
+        ttk.Button(lg, text="+10 s after", command=lambda: self.longer(0, 10)).pack(side="left")
+        ttk.Label(right, style="Muted.TLabel", wraplength=int(420 * k), justify="left", text=(
+            "Gets the extra seconds from the saved stream on Twitch and makes the reel again.")).pack(anchor="w",
+                                                                                                 pady=(4, 0))
+        ttk.Button(right, text="Open in the editor…", command=self.edit).pack(anchor="w", pady=(8, 0))
+
+        for key, fn in (("k", lambda: self.decide(True)), ("x", lambda: self.decide(False)),
+                        ("Delete", lambda: self.decide(False)), ("Down", lambda: self.step(1)),
+                        ("Up", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
+                        ("Left", lambda: self.step(-1)), ("space", self.toggle_play)):
+            win.bind(f"<{key}>" if len(key) > 1 else f"<KeyPress-{key}>", lambda e, fn=fn: (fn(), "break")[1])
+        self.tree.bind("<space>", lambda e: (self.toggle_play(), "break")[1])
+        self.tree.bind("<Up>", lambda e: (self.step(-1), "break")[1])
+        self.tree.bind("<Down>", lambda e: (self.step(1), "break")[1])
         self.refresh()
         _center(win, app.root)
         win.protocol("WM_DELETE_WINDOW", self.close)
+        kids = self.tree.get_children()
+        first = next((x for x in kids if x not in self.ticked and x not in self.skipped), kids[0] if kids else None)
+        if first:
+            self.tree.selection_set(first)
+            self.tree.see(first)
+        self.tree.focus_set()
         self._poll()
 
     # ---------------------------------------------------------------- list
@@ -220,39 +290,56 @@ class StreamReview:
         self._store()
         self.sess = s
         self.ticked = set(s.get("ticked") or [])
+        self.skipped = set(s.get("skipped") or [])
         self.refresh()
 
     def _rows(self):
         return [self.app.projects[p] for p in self.sess["pids"] if p in self.app.projects]
+
+    @staticmethod
+    def _ready(p):
+        st = p.get("status") or {}
+        return st.get("render") == "done" and p.get("output") and Path(p["output"]).exists()
 
     def refresh(self):
         keep = self._sel()
         self.tree.delete(*self.tree.get_children())
         for p in sorted(self._rows(), key=lambda p: -int((p.get("origin") or {}).get("views") or 0)):
             st = p.get("status") or {}
-            if st.get("render") == "done" and p.get("output") and Path(p["output"]).exists():
+            if self._ready(p):
                 state = "✓ ready"
             elif "failed" in (st.get("face"), st.get("captions"), st.get("render")):
-                state = "✗ failed - open Edit"
+                state = "✗ failed - Edit"
             elif st.get("captions") == "needs_engine":
-                state = "needs the speech engine"
+                state = "needs speech engine"
             else:
                 state = "being made…"
             posted = ", ".join(sorted({x["label"] for x in p.get("posts") or []
                                        if x.get("status") in ("posted", "unconfirmed")})) or \
                 ("queued" if any(x.get("status") == "scheduled" for x in p.get("posts") or []) else "")
             dur = float(p["info"].get("duration") or 0)
-            self.tree.insert("", "end", iid=p["id"], values=(
-                "☑" if p["id"] in self.ticked else "☐", p["title"][:70], (p.get("origin") or {}).get("views", ""),
-                f"{int(dur // 60)}:{int(dur % 60):02d}", state, posted))
+            o = p.get("origin") or {}
+            pid = p["id"]
+            tick = "✓ Keep" if pid in self.ticked else "✗ Skip" if pid in self.skipped else "-"
+            self.tree.insert("", "end", iid=pid, tags=("keep",) if pid in self.ticked else
+                             ("skip",) if pid in self.skipped else (), values=(
+                                 tick, p["title"][:70], o.get("by") or "-", o.get("views", ""),
+                                 f"{int(dur // 60)}:{int(dur % 60):02d}", state, posted))
         if keep and self.tree.exists(keep):
             self.tree.selection_set(keep)
         n = len(self._rows())
-        self.msg.configure(text=f"{len(self.ticked & set(self.sess['pids']))} of {n} ticked")
+        left = n - len((self.ticked | self.skipped) & set(self.sess["pids"]))
+        self.msg.configure(text=f"{len(self.ticked & set(self.sess['pids']))} kept · "
+                                f"{len(self.skipped & set(self.sess['pids']))} skipped · {left} to go")
 
     def _poll(self):
         if self.win.winfo_exists():
+            p = self.app.projects.get(self._sel() or "")
+            was = bool(p and self._ready(p))
             self.refresh()
+            if p and not was and self._ready(p) and self.loaded and self.loaded[0] == p["id"] \
+                    and not self.player.playing:
+                self._reload()   # its reel just finished: show that instead of the original
             self.win.after(3000, self._poll)
 
     def _sel(self):
@@ -263,15 +350,40 @@ class StreamReview:
         if self.tree.identify_column(e.x) == "#1":
             row = self.tree.identify_row(e.y)
             if row:
-                self._toggle(row)
+                self.tree.selection_set(row)
+                self.decide(row not in self.ticked, advance=False)
                 return "break"
 
     def _toggle(self, pid):
+        if pid:
+            self.tree.selection_set(pid)
+            self.decide(pid not in self.ticked, advance=False)
+
+    def decide(self, keep, advance=True):
+        pid = self._sel()
         if not pid:
             return
-        self.ticked ^= {pid}
+        (self.ticked if keep else self.skipped).add(pid)
+        (self.skipped if keep else self.ticked).discard(pid)
         self._store()
         self.refresh()
+        if advance:
+            self.step(1, autoplay=True)
+
+    def step(self, d, autoplay=False):
+        kids = list(self.tree.get_children())
+        if not kids:
+            return
+        cur = self._sel()
+        i = kids.index(cur) if cur in kids else -1
+        j = max(0, min(len(kids) - 1, i + d))
+        if j == i and d > 0:
+            self.msg.configure(text=self.msg.cget("text").split("  ·  ")[0] + "  ·  that was the last one")
+            return
+        self.tree.selection_set(kids[j])
+        self.tree.see(kids[j])
+        if autoplay:
+            self.win.after(150, lambda: self.player.video and self.player.play(0))
 
     def _all(self, on):
         self.ticked = set(self.sess["pids"]) if on else set()
@@ -280,6 +392,7 @@ class StreamReview:
 
     def _store(self):
         self.sess["ticked"] = sorted(self.ticked)
+        self.sess["skipped"] = sorted(self.skipped)
         self._save()
 
     def _save(self):
@@ -289,28 +402,138 @@ class StreamReview:
                 sessions[i] = self.sess
         self.app.settings.set("stream_sessions", sessions)
 
-    # ---------------------------------------------------------------- actions
-    def play(self, reel=True):
+    # ---------------------------------------------------------------- watching
+    def _picked(self):
         p = self.app.projects.get(self._sel() or "")
         if not p:
             return
-        path = p.get("output") if reel else p.get("source")
-        if path and Path(path).exists():
-            open_path(path)
-        elif reel:
-            self.msg.configure(text="That reel isn't ready yet.")
+        o = p.get("origin") or {}
+        dur = float(p["info"].get("duration") or 0)
+        self.head.configure(text=p["title"][:120])
+        bits = [f"clipped by {o['by']}" if o.get("by") else "", f"{o['views']} views" if o.get("views") else "",
+                f"{int(dur)} s", o.get("game") or ""]
+        self.sub.configure(text=" · ".join(b for b in bits if b))
+        self._reload()
+
+    def _reload(self):
+        p = self.app.projects.get(self._sel() or "")
+        if not p:
+            return
+        reel = self.view.get() == "reel" and self._ready(p)
+        path = p["output"] if reel else p.get("source")
+        if not path or not Path(path).exists():
+            return
+        if self.loaded == (p["id"], path):
+            return
+        self.player.stop()
+        if reel:
+            w, h = int(self.BOX * 9 / 16), self.BOX
+        else:
+            info = p.get("info") or {}
+            ar = (info.get("width") or 16) / max(1, info.get("height") or 9)
+            w, h = (self.BOX, int(self.BOX / ar)) if ar >= 1 else (int(self.BOX * ar), self.BOX)
+        self.player.size = (w, h)
+        self.screen.configure(width=w, height=h)
+        try:
+            self.player.load(path)
+            self.loaded = (p["id"], path)
+        except Exception as e:
+            self.time_lbl.configure(text=f"can't play it: {e}")
+            return
+        self.screen.delete("all")
+        self.screen.create_text(w / 2, h / 2, text="▶  Space to play", fill="#cccccc", font=("Segoe UI", 12))
+        note = "" if reel or self.view.get() == "orig" else "  · reel not ready, showing the clip"
+        self.time_lbl.configure(text=f"0:00 / {int(self.player.duration)} s{note}")
+        self.play_btn.configure(text="▶ Play")
+
+    def toggle_play(self):
+        if not self.player.video:
+            return
+        if self.player.playing:
+            self.player.pause()
+            self.play_btn.configure(text="▶ Play")
+        else:
+            self.player.play(self.player.now() if 0 < self.player.now() < self.player.duration - 0.3 else 0)
+            self.play_btn.configure(text="⏸ Pause")
+
+    def _time(self, t):
+        self.time_lbl.configure(text=f"{int(t // 60)}:{int(t % 60):02d} / {int(self.player.duration)} s")
+
+    def _ended(self):
+        self.play_btn.configure(text="▶ Play")
+
+    def play(self, reel=True):
+        self.view.set("reel" if reel else "orig")
+        self._reload()
+        self.toggle_play()
 
     def edit(self):
         pid = self._sel()
         if pid in self.app.projects:
+            self.player.stop()
             self.app.edit.load(pid)
             self.app.show_tab("edit")
 
+    def longer(self, before, after):
+        """Get the clip again from the stream's VOD with a few more seconds, and swap it in."""
+        pid = self._sel()
+        p = self.app.projects.get(pid or "")
+        if not p:
+            return
+        if self.app.guard("making it longer"):
+            return
+        tw = p.get("twitch") or {}
+        o = dict(p.get("origin") or {})
+        dur = float(p["info"].get("duration") or 0)
+        app, sess = self.app, self.sess
+        self.msg.configure(text="Getting a longer version from the stream…")
+
+        def work(job, progress):
+            vid, off = tw.get("vod"), tw.get("vod_offset")
+            if not vid and tw.get("slug"):
+                vid, off = importer.clip_position(tw["slug"])
+            if not vid or off is None:
+                raise RuntimeError("This clip's stream isn't saved on Twitch any more (or never was), so there's "
+                                   "nothing either side of it to add. Edit can still trim it.")
+            ch = tw.get("channel") or sess.get("channel")
+            st, en = max(0.0, float(off) - before), float(off) + dur + after
+            item = {"kind": "vodmoment", "key": f"longer:{vid}:{int(st)}:{int(en)}", "vod_id": vid,
+                    "url": f"https://www.twitch.tv/videos/{vid}", "channel": ch, "start": st, "end": en,
+                    "name": p["title"][:40], "title": p["title"], "why": "", "by": o.get("by", ""),
+                    "views": o.get("views", 0), "created": o.get("created"), "game": o.get("game", "")}
+            return importer.fetch_vod_section(item, app.settings, progress, job.cancel), item
+
+        def done(job):
+            path, item = job.result
+            new = app.add_for_review(path, item, sess["id"])
+            if not new:
+                return
+            np_ = app.projects[new]
+            np_["title"], np_["name"] = p["title"], p["name"]
+            np_["origin"]["label"] = (p.get("origin") or {}).get("label", "")
+            app.save_project(np_)
+            sess["pids"] = [new if x == pid else x for x in sess["pids"]]
+            if pid in self.ticked:
+                self.ticked.discard(pid)
+                self.ticked.add(new)
+            self.skipped.discard(pid)
+            app.remove_clips([pid])
+            self._store()
+            if self.win.winfo_exists():
+                self.loaded = None
+                self.refresh()
+                self.tree.selection_set(new)
+                self.msg.configure(text=f"Now {int(item['end'] - item['start'])} s - its reel is being made again.")
+
+        app.jobs.submit("import", f"Making \"{p['title'][:30]}\" longer", work, None, done,
+                        lambda job, e: (self.msg.configure(text=str(e)[:140]) if self.win.winfo_exists() else None))
+
+    # ---------------------------------------------------------------- posting
     def post(self):
         accs = [a for a in self.app.accounts if self.acc.get(a["id"]) and self.acc[a["id"]].get()]
         pids = [p for p in self.sess["pids"] if p in self.ticked and p in self.app.projects]
         if not pids:
-            messagebox.showinfo("Reel Studio", "Tick at least one clip.", parent=self.win)
+            messagebox.showinfo("Reel Studio", "Keep at least one clip (K).", parent=self.win)
             return
         if not accs:
             messagebox.showinfo("Reel Studio", "Tick at least one account to post to.", parent=self.win)
@@ -330,22 +553,31 @@ class StreamReview:
                 self.app._autopost(pid)  # otherwise it posts as soon as its captions are done
         self.sess["reviewed"] = True
         self._save()
-        self.msg.configure(text=f"Posting {len(pids)} clip(s)" + (" - spaced out as set on Home." if gap else "."))
+        self.msg.configure(text=f"Posting {len(pids)} clip(s)" + (" - spaced out as set on Upload." if gap else "."))
 
     def remove_unticked(self):
-        gone = [p for p in self.sess["pids"] if p not in self.ticked and p in self.app.projects]
+        gone = [p for p in self.sess["pids"] if p in self.skipped and p in self.app.projects]
         if not gone:
+            messagebox.showinfo("Reel Studio", "Nothing skipped yet - press X on the ones you don't want.",
+                                parent=self.win)
             return
-        if not messagebox.askyesno("Reel Studio", f"Remove the {len(gone)} unticked clip(s) from your clip list?\n\n"
+        if not messagebox.askyesno("Reel Studio", f"Remove the {len(gone)} skipped clip(s) from your clip list?\n\n"
                                                   "The downloaded files stay in the Imported clips folder.",
                                    parent=self.win):
             return
+        self.player.stop()
+        self.loaded = None
         self.app.remove_clips(gone)
         self.sess["pids"] = [p for p in self.sess["pids"] if p not in gone]
+        self.skipped -= set(gone)
         self.sess["reviewed"] = True
-        self._save()
+        self._store()
         self.refresh()
 
     def close(self):
         self._store()
+        try:
+            self.player.close()
+        except Exception:
+            pass
         self.win.destroy()

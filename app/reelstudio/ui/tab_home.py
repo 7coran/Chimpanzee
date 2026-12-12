@@ -29,7 +29,8 @@ class HomeTab:
         self.run_pids = []
 
         # ---- status line (like Chat TTS's Live tab)
-        top = ttk.Frame(f)
+        self.status_box = sbx = ttk.Frame(f)   # only shown while getting clips, or after (with what happened)
+        top = ttk.Frame(sbx)
         top.pack(fill="x")
         self.dot = tk.Canvas(top, width=16, height=16, highlightthickness=0, bd=0)
         self.dot.pack(side="left", padx=(0, 6))
@@ -38,14 +39,16 @@ class HomeTab:
         self.stop_btn = ttk.Button(top, text="Stop", command=self.stop)
         tip(self.stop_btn, "Stop importing. Clips already imported keep going through captions and posting "
                            "unless you cancel those jobs too.")
-        self.detail = ttk.Label(f, text="", style="Muted.TLabel")
+        self.detail = ttk.Label(sbx, text="", style="Muted.TLabel")
         self.detail.pack(anchor="w", pady=(2, 0))
-        self.bar = ttk.Progressbar(f, mode="determinate", maximum=1.0)
+        self.bar = ttk.Progressbar(sbx, mode="determinate", maximum=1.0)
         self.bar.pack(fill="x", pady=(6, 10))
 
         # ---- paste any link
         pl = ttk.Frame(f)
         pl.pack(fill="x", pady=(0, 10))
+        self._link_row = pl
+        f.after(1500, self._status_vis)
         ttk.Label(pl, text="Paste a link", style="Head.TLabel").pack(side="left")
         self.link = tk.StringVar()
         le = ttk.Entry(pl, textvariable=self.link, width=70)
@@ -176,17 +179,18 @@ class HomeTab:
         look.pack(side="left")
         tip(look, "See every clip in the time range - who clipped it, views, length, how long ago - tick the ones "
                   "you want, then get them (and post them) in one go.")
-        self.go_btn = ttk.Button(go, text="Get all new and post", command=lambda: self.start(True))
+        self.go_btn = ttk.Button(go, text="Get all new", command=lambda: self.start(bool(self.and_post.get())))
         self.go_btn.pack(side="left", padx=(8, 0))
-        tip(self.go_btn, "Gets every new clip, makes each one into a reel (face on top, captions), and posts it to "
-                         "every ticked account using that account's preset.")
-        self.imp_btn = ttk.Button(go, text="Get all new only", command=lambda: self.start(False))
-        self.imp_btn.pack(side="left", padx=8)
-        tip(self.imp_btn, "Gets the clips and makes the reels, but doesn't post. They wait under My clips.")
-        sc = ttk.Button(go, text="Stream clips…", command=lambda: self.app.stream_watch.collect_now(
+        tip(self.go_btn, "Gets the new clips and makes each one into a reel. Tick \"and post them\" to post each to "
+                         "every ticked account (Upload) using that account's look; otherwise they wait in My clips.")
+        self.and_post = tk.BooleanVar(value=False)
+        ttk.Checkbutton(go, text="and post them", variable=self.and_post).pack(side="left", padx=(6, 0))
+        self.imp_btn = self.go_btn   # (older code disables both)
+        sc = ttk.Button(go, text="Clips from my stream…", command=lambda: self.app.stream_watch.collect_now(
             self.channel.get().strip() or None))
-        sc.pack(side="left")
-        tip(sc, "The clips made during the channel's current (or last) stream, ready to review and post.")
+        sc.pack(side="left", padx=(16, 0))
+        tip(sc, "The clips viewers made during the channel's current (or last) stream: watch each, keep or skip, "
+                "then post the kept ones.")
         ttk.Label(go, text="Check by itself").pack(side="left", padx=(24, 6))
         self.auto = tk.StringVar(value=next((n for n, h in AUTO if h == int(s.get("auto_check_hours") or 0)), "Off"))
         cb = ttk.Combobox(go, textvariable=self.auto, state="readonly", width=14, values=[n for n, _ in AUTO])
@@ -360,8 +364,7 @@ class HomeTab:
         on = bool(self.best.get())
         self.app.settings.set("pick_best", on)
         n = self._int(self.limit, 10)
-        self.go_btn.configure(text="Get the best and post" if on else "Get all new and post")
-        self.imp_btn.configure(text="Get the best only" if on else "Get all new only")
+        self.go_btn.configure(text="Get the best" if on else "Get all new")
         self.best_note.configure(text=f"the top {n} new clips each time, ranked by how fast views came in"
                                  if on else "every new clip with at least the views set under More options")
 
@@ -460,6 +463,18 @@ class HomeTab:
         if any(s == "unconfirmed" for s in states):
             return "Posted (check the ? ones)", "   ".join(bits), "ok", True
         return "Posted", "   ".join(bits), "ok", True
+
+    def _status_vis(self):
+        """The status line takes room only when there's something to say."""
+        try:
+            show = bool(self.running) or self.state.cget("text") not in ("Ready", "")
+            if show and not self.status_box.winfo_ismapped():
+                self.status_box.pack(fill="x", before=self._link_row)
+            elif not show and self.status_box.winfo_ismapped():
+                self.status_box.pack_forget()
+            self.status_box.after(1000, self._status_vis)
+        except tk.TclError:
+            pass
 
     def refresh(self):
         t = self.tree

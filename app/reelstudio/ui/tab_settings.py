@@ -82,8 +82,8 @@ class SettingsTab:
 
         rr = row("Chat TTS")
         self.chat_tts = tk.BooleanVar(value=bool(s.get("chat_tts", True)))
-        c = ttk.Checkbutton(f, text="The stream reads chat out loud: show those lines as chat messages, with the "
-                                    "exact text the viewer typed", variable=self.chat_tts,
+        c = ttk.Checkbutton(f, text="My stream has TTS: find the chat lines it read out and show them as typed "
+                                    "(where they go: Clips → Look)", variable=self.chat_tts,
                             command=lambda: s.set("chat_tts", bool(self.chat_tts.get())))
         c.grid(row=rr, column=1, columnspan=3, sticky="w", padx=8)
         from .tooltip import tip

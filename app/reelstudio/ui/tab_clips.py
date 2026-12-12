@@ -20,15 +20,25 @@ class ClipsTab:
         self.frame = ttk.Frame(parent, padding=8)
         bar = ttk.Frame(self.frame)
         bar.pack(fill="x")
-        ttk.Button(bar, text="Add clips…", command=app.add_clips_dialog).pack(side="left")
+        ttk.Button(bar, text="▶ Play", command=self.play_selected).pack(side="left")
         ttk.Button(bar, text="Edit", command=self.edit_selected).pack(side="left", padx=(6, 0))
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(bar, text="Make captions", command=self.transcribe_selected).pack(side="left")
-        ttk.Button(bar, text="Render", command=self.render_selected).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="Post…", command=self.post_selected).pack(side="left", padx=(6, 0))
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(bar, text="Play video", command=self.play_selected).pack(side="left")
         ttk.Button(bar, text="Show in folder", command=self.folder_selected).pack(side="left", padx=(6, 0))
+        mb = ttk.Menubutton(bar, text="More ▾")
+        more = tk.Menu(mb, tearoff=0)
+        more.add_command(label="Add clips from your PC…", command=app.add_clips_dialog)
+        more.add_separator()
+        more.add_command(label="Make captions again", command=self.transcribe_selected)
+        more.add_command(label="Make the reel again", command=self.render_selected)
+        more.add_separator()
+        more.add_command(label="Compare all presets (one video)",
+                         command=lambda: [self.app.render_every_preset(p) for p in self._need()[:1]])
+        more.add_command(label="Compare caption styles (one video)",
+                         command=lambda: [self.app.render_every_style(p) for p in self._need()[:1]])
+        more.add_command(label="Compare speeds (one video)",
+                         command=lambda: [self.app.render_every_speed(p) for p in self._need()[:1]])
+        mb["menu"] = more
+        mb.pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="Remove", command=self.remove_selected).pack(side="right")
         self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_pipeline")))
         cb = ttk.Checkbutton(bar, text="Make reels automatically", variable=self.auto_var,
@@ -238,7 +248,10 @@ class ClipsTab:
         for g, label, _ in self.GROUPS:
             n = sum(1 for v in groups.values() if v == g)
             if n and not self.tree.exists(g):
-                self.tree.insert("", "end", iid=g, text=f"{label} ({n})", open=False, tags=("group",))
+                none_new = not any(v == "" for v in groups.values())
+                # nothing new this session: open the last week's group so the list isn't empty-looking
+                self.tree.insert("", "end", iid=g, text=f"{label} ({n})", open=none_new and g == "earlier",
+                                 tags=("group",))
             elif n:
                 self.tree.item(g, text=f"{label} ({n})")
             elif self.tree.exists(g):

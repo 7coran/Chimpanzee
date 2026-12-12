@@ -356,7 +356,7 @@ class App:
         t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
         t.add_separator()
-        t.add_command(label="Stream clips…", command=lambda: self.stream_watch.collect_now(
+        t.add_command(label="Clips from my stream…", command=lambda: self.stream_watch.collect_now(
             self.tts.s.get("channel") if self.tts else None))
         t.add_command(label="Chat TTS: voice speed test…", command=lambda: self.tts and self.tts.open_bench())
         t.add_command(label="Chat TTS: custom voices…", command=lambda: self.tts and self.tts.open_custom_voices())
