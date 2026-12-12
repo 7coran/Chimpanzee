@@ -15,7 +15,11 @@ DEFAULT = {"tight": False, "cut_pauses": False, "pause": 0.8, "cold_open": None,
            "hook_text": "", "hook_dur": 2.5, "hook_style": "box",
            "zoom": "",          # "" none / "punch" (quick zoom-ins on the loudest moments) / "push" (slow push-in)
            "progress": False,   # thin bar across the top that fills up as the reel plays
-           "speed": 1.0}        # play the whole reel faster (1.1 = 10% quicker; pitch stays the same)
+           "speed": 1.0,        # play the whole reel faster (1.1 = 10% quicker; pitch stays the same)
+           "removed": [],       # [start, end] parts of the clip deleted on the timeline (source time)
+           "splits": [],        # where the timeline was split (source times) - pieces you can delete or trim
+           "fx": [],            # effects: sounds, stickers, text pops, zooms, shakes (see fx.py)
+           "fx_level": "off"}   # Auto effects: off / subtle / normal / lots
 
 
 def settings_of(project):
@@ -52,11 +56,72 @@ def segments(project):
                 cur = max(cur, gap_e - 0.2)
         out.append((cur, e))
         segs = [x for x in out if x[1] - x[0] > 0.25] or segs
+    rem = _ranges(ed.get("removed"))
+    if rem:
+        segs = subtract(segs, rem) or segs[:1]
     if ed.get("cold_open"):
         cs, ce = (float(v) for v in ed["cold_open"])
         if ce - cs > 0.3:
             segs = [(cs, ce)] + segs
     return segs
+
+
+def _ranges(v):
+    out = []
+    for r in v or []:
+        try:
+            a, b = float(r[0]), float(r[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b - a > 0.01:
+            out.append((a, b))
+    return merge(out)
+
+
+def merge(ranges):
+    out = []
+    for a, b in sorted(ranges):
+        if out and a <= out[-1][1] + 1e-3:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def subtract(segs, rem):
+    """segs with the removed ranges taken out (bits under 0.1 s are dropped)."""
+    out = []
+    for s, e in segs:
+        cur = [(s, e)]
+        for a, b in rem:
+            nxt = []
+            for x, y in cur:
+                if b <= x or a >= y:
+                    nxt.append((x, y))
+                    continue
+                if a > x:
+                    nxt.append((x, a))
+                if b < y:
+                    nxt.append((b, y))
+            cur = nxt
+        out += [c for c in cur if c[1] - c[0] >= 0.1]
+    return out
+
+
+def pieces(project):
+    """The timeline's pieces, for the editor: the kept parts, also split at the user's split points.
+    [{"s", "e", "cold": plays first}] in source time, in reel order."""
+    ed = settings_of(project)
+    segs = segments(project)
+    cuts = sorted(float(x) for x in (ed.get("splits") or []))
+    co = ed.get("cold_open")
+    out = []
+    for i, (s, e) in enumerate(segs):
+        cold = bool(co) and i == 0 and abs(s - float(co[0])) < 1e-3
+        pts = [s] + [c for c in cuts if s + 0.05 < c < e - 0.05] + [e]
+        for a, b in zip(pts[:-1], pts[1:]):
+            out.append({"s": round(a, 3), "e": round(b, 3), "cold": cold})
+    return out
 
 
 def is_plain(project):

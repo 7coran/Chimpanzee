@@ -130,6 +130,8 @@ def sticky_maps(app):
                                    "fit_blur": "Whole game on a blurred background"}),
         ("zoom", "Camera", {"": "No zooms", "punch": "Zoom in on the loudest moments", "push": "Slow push-in"}),
         ("progress", "Progress bar", {"off": "No progress bar", "on": "Progress bar along the top"}),
+        ("fx", "Effects", {"": KEEP, "off": "No effects", "subtle": "Auto effects: subtle", "normal": "Auto effects: normal",
+                           "lots": "Auto effects: lots"}),
         ("sounds", "Sounds", {"": KEEP, "on": "Sounds as small captions", "off": "No sound captions"}),
         ("people", "People", {"": KEEP, "on": "Each person their own colour", "off": "Everyone the same colour"}),
         ("speed", "Speed", {"": KEEP, "1.0": "Normal speed", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",

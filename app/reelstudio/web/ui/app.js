@@ -475,9 +475,10 @@ PAGES.edit = (el) => {
   video.addEventListener("loadeddata", () => prep.classList.add("hidden"));
   video.addEventListener("error", () => { prep.textContent = "Couldn't load the clip."; });
   const tl = h("canvas", { class: "timeline" });
+  const tlBarSlot = h("div", {});
   const transport = h("div", { class: "row transport" });
-  const keysHelp = "Keys: Space or K play / pause · ← → 1 s (Shift 10 s) · J / L 10 s · , . one frame · I / O set start / end · Ctrl+Z / Ctrl+Y undo / redo. Click the picture to play / pause.\nDrag the yellow handles on the timeline to trim; drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
-  fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tl, transport);
+  const keysHelp = "Keys: Space or K play / pause · ← → 1 s (Shift 10 s) · J / L 10 s · , . one frame · I / O set start / end · S split · Delete cut the picked piece or effect · Esc unpick · + / - zoom the timeline (0 fits) · A new Auto effects mix · Ctrl+D copy the picked effect to the playhead · [ / ] or Page Up / Down previous / next clip · Ctrl+Enter mark done and go to the next clip · Ctrl+Z / Ctrl+Y undo / redo. Click the picture to play / pause.\nTimeline: drag the yellow handles to trim; drag a piece's edge next to a cut to cut more or bring it back; drag effects to move them (they snap - hold Alt not to); drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
+  fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tlBarSlot, tl, transport);
   new ResizeObserver(() => fit()).observe(box);
   function fit() {
     if (!E) return;
@@ -492,6 +493,7 @@ PAGES.edit = (el) => {
   const pnote = h("div", { class: "muted small", style: { textAlign: "center" } }, "");
   const player = new Player(h("div"), { emptyText: "" });
   let reelPlaying = false;
+  let sel = null;
   const playReel = h("button", { class: "btn primary", onclick: () => toggleReel() }, "▶ Play reel");
   fill(prevCard, h("h3", {}, "Reel preview", h("span", { class: "grow" }), playReel), pbox, pnote);
   function toggleReel() {
@@ -504,7 +506,8 @@ PAGES.edit = (el) => {
       player.load({ src: withT(`/live.mp4?pid=${E.id}&r=${Date.now()}`), live: true, title: "", sub: "", duration: E.reel_len,
         liveFrom: (t) => withT(`/live.mp4?pid=${E.id}&from=${t.toFixed(2)}&r=${Date.now()}`) }, true);
       pnote.textContent = "The whole reel with sound - captions, cuts and all (not saved).";
-    } else { player.clear(); fill(pbox, still); stillNow(); }
+    } else { player.clear(); fill(pbox, still, fxLayer); stillNow(); }
+    drawFxLayer();
   }
   let stillT = 0, stillN = 0;
   function stillNow() {
@@ -525,6 +528,7 @@ PAGES.edit = (el) => {
   async function open(id) {
     if (!id) { E = null; drawAll(); return; }
     pid = id; store.set("editPid", id);
+    sel = null; zoom = 1; view0 = 0;
     // start the video and the sound wave straight away, alongside asking for the clip's settings
     const at = store.get("editAt", null); store.set("editAt", null);
     prep.classList.remove("hidden"); prep.textContent = "Getting the clip ready to scrub…";
@@ -532,6 +536,7 @@ PAGES.edit = (el) => {
     peaks = []; get("/api/wave?pid=" + id).then((r) => { if (pid === id) { peaks = r.peaks || []; drawTimeline(); } }).catch(() => { });
     E = await act("edit.open", { pid: id });
     if (!E || pid !== id) { drawAll(); return; }
+    if (LIB && LIB.channel !== E.channel) LIB = null;
     // carry on from where it was being watched (Home or Review), else just after the start
     t = at && at.pid === id && at.t != null ? Math.max(0, Math.min(E.dur - 0.05, at.t)) : Math.min(E.dur, (E.trim[0] || 0) + Math.min(1, E.dur / 3));
     video.currentTime = t;
@@ -545,11 +550,18 @@ PAGES.edit = (el) => {
   // ---- header
   function drawHead() {
     const projects = S.snap ? S.snap.projects : [];
-    const sel = h("select", { onchange: (e) => open(e.target.value), style: { maxWidth: "340px" } },
-      projects.map((p) => h("option", { value: p.id, selected: E && p.id === E.id }, p.title)));
+    const pick = h("select", { onchange: (e) => open(e.target.value), style: { maxWidth: "300px" } },
+      projects.map((p) => h("option", { value: p.id, selected: E && p.id === E.id }, (p.edited ? "✓ " : "") + p.title)));
+    const i = E ? projects.findIndex((p) => p.id === E.id) : -1, nDone = projects.filter((p) => p.edited).length;
     const u = h("button", { class: "ghost", title: "Undo (Ctrl+Z)", disabled: !E || !E.undo, onclick: () => undo("edit.undo") }, "↶");
     const r = h("button", { class: "ghost", title: "Redo (Ctrl+Y)", disabled: !E || !E.redo, onclick: () => undo("edit.redo") }, "↷");
-    fill(head, h("div", { class: "row", style: { margin: 0 } }, h("b", {}, "Editing"), sel, u, r, h("span", { class: "grow" }),
+    fill(head, h("div", { class: "row", style: { margin: 0 } }, h("b", {}, "Editing"),
+      h("button", { class: "ghost", title: "Previous clip ([ or Page Up)", disabled: i <= 0, onclick: () => stepClip(-1) }, "◀"), pick,
+      h("button", { class: "ghost", title: "Next clip (] or Page Down)", disabled: i < 0 || i >= projects.length - 1, onclick: () => stepClip(1) }, "▶"),
+      E ? h("span", { class: "muted small", title: "Clips marked done" }, `${i + 1} of ${projects.length} · ${nDone} done`) : null,
+      E ? h("button", { class: "btn small" + (E.done ? " on" : ""), title: E.done ? "Marked done - click to unmark" : "Mark done and go to the next clip (Ctrl+Enter)", onclick: () => E.done ? change({ done: false }) : doneNext() }, E.done ? "✓ Done" : "Done → next") : null,
+      h("button", { class: "ghost small", disabled: !E, title: "Copy this clip's layout, look, timing and effects onto the next clips", onclick: () => applyModal() }, "⇉ Apply to next…"),
+      u, r, h("span", { class: "grow" }),
       h("button", { class: "btn", disabled: !E, title: "Make 5 seconds from the playhead to check it", onclick: () => act("edit.test_render", { pid: E.id, t }) }, "Test render (5 s)"),
       h("button", { class: "btn", disabled: !E, onclick: () => abQuickModal(E.id) }, "A/B test…"),
       h("button", { class: "btn", disabled: !E, onclick: () => postModal([E.id]) }, "Post…"),
@@ -663,12 +675,40 @@ PAGES.edit = (el) => {
   frame.addEventListener("mouseenter", () => { hover = true; drawBoxes(); });
   frame.addEventListener("mouseleave", () => { hover = false; drawBoxes(); });
 
-  // ---- timeline: sound wave, words, what's kept, trim handles, playhead
-  const PAD = 10, TLH = 98;
-  let TLW = 600;
-  const tx = (s) => PAD + (s / E.dur) * (TLW - 2 * PAD);
-  const ts = (x) => Math.max(0, Math.min(E.dur, (x - PAD) / (TLW - 2 * PAD) * E.dur));
+  // ---- timeline: lanes for the clip's pieces (with the sound), the captions and the effects.
+  // Zoom with Ctrl+wheel or + / -, drag things around (they snap to words, cuts, effects and the playhead; hold Alt to stop snapping).
+  const PAD = 10, TLH = 140, RUL = 16, VY = 19, VH = 44, CY = 67, CH = 24, FY = 95, FRH = 20;
+  let TLW = 600, zoom = 1, view0 = 0, snapLine = null;   // sel: {type: "fx", id} or {type: "piece", s, e}
+  const FXC = { sfx: "#38c9b4", sticker: "#f5a742", text: "#ef6fae", zoom: "#9b7bff", shake: "#ff6b6b" };
+  const FXI = { sfx: "♪", sticker: "☺", text: "T", zoom: "⤢", shake: "≋" };
+  const span = () => E.dur / zoom;
+  const tx = (s) => PAD + ((s - view0) / span()) * (TLW - 2 * PAD);
+  const ts = (x) => Math.max(0, Math.min(E.dur, view0 + (x - PAD) / (TLW - 2 * PAD) * span()));
+  const clampView = () => { view0 = Math.max(0, Math.min(E.dur - span(), view0)); };
+  function setZoom(z, at) {
+    if (!E) return;
+    at = at == null ? t : at;
+    const x = tx(at);
+    zoom = Math.max(1, Math.min(60, z));
+    view0 = at - (x - PAD) / (TLW - 2 * PAD) * span();
+    clampView(); drawTimeline(); drawTlBar();
+  }
+  function follow() {        // keep the playhead in sight when zoomed in
+    if (zoom <= 1) return;
+    if (t < view0 || t > view0 + span()) { view0 = t - span() * 0.1; clampView(); }
+  }
   function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim() || "#888"; }
+  const fxById = (id) => E && E.fx.find((f) => f.id === id);
+  const fxLabel = (f) => f.kind === "text" ? `“${f.text}”` : f.kind === "zoom" ? "Zoom punch" : f.kind === "shake" ? "Shake" : (f.label || f.asset || "");
+  function fxRows() {          // effects that overlap go on the second row
+    const ends = [-1e9, -1e9];
+    return [...E.fx].sort((a, b) => a.t - b.t).map((f) => {
+      const r = ends[0] <= f.t + 1e-3 ? 0 : ends[1] <= f.t + 1e-3 ? 1 : ends[0] <= ends[1] ? 0 : 1;
+      ends[r] = Math.max(ends[r], f.t + Math.max(f.dur, span() * 0.025));
+      return { f, row: r };
+    });
+  }
+  const inPiece = (s) => E.pieces.find((p) => !p.cold && p.s <= s && s < p.e);
   function drawTimeline() {
     const W = tl.clientWidth || 600, dpr = window.devicePixelRatio || 1;
     TLW = W;
@@ -678,91 +718,440 @@ PAGES.edit = (el) => {
     c.clearRect(0, 0, W, H);
     c.fillStyle = "#121318"; c.fillRect(0, 0, W, H);
     if (!E) return;
-    const t0 = E.trim[0], t1 = E.trim[1] || E.dur;
+    clampView();
+    const t0 = E.trim[0], t1 = E.trim[1] || E.dur, font = css("--font");
+    // lanes
+    c.fillStyle = "#171920"; c.fillRect(0, VY, W, VH); c.fillRect(0, CY, W, CH); c.fillRect(0, FY, W, FRH * 2 + 2);
     // time ruler
-    c.fillStyle = "#1b1d24"; c.fillRect(0, 0, W, 15);
-    const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120];
-    const step = steps.find((st) => (W - 2 * PAD) / (E.dur / st) >= 56) || 300;
-    c.font = "10px " + css("--font"); c.textBaseline = "middle";
-    for (let s0 = 0; s0 <= E.dur + 1e-6; s0 += step / 2) {
+    c.fillStyle = "#1b1d24"; c.fillRect(0, 0, W, RUL);
+    const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120];
+    const step = steps.find((st) => (W - 2 * PAD) / (span() / st) >= 56) || 300;
+    c.font = "10px " + font; c.textBaseline = "middle";
+    for (let s0 = Math.floor(view0 / step) * step; s0 <= view0 + span() + 1e-6; s0 += step / 2) {
+      if (s0 < -1e-6) continue;
       const x = Math.round(tx(s0)) + 0.5, major = Math.abs(s0 / step - Math.round(s0 / step)) < 1e-6;
-      c.fillStyle = major ? "#7d8494" : "#454a57"; c.fillRect(x, major ? 9 : 11, 1, major ? 6 : 4);
+      c.fillStyle = major ? "#7d8494" : "#454a57"; c.fillRect(x, major ? 10 : 12, 1, major ? 6 : 4);
       if (major) { c.fillStyle = "#9aa1b0"; c.fillText(fmt(s0).replace(/\.0$/, ""), x + 3, 6); }
     }
-    // kept pieces
-    c.fillStyle = "rgba(90,169,255,.12)";
-    for (const [a, b] of E.segs) c.fillRect(tx(a), 15, tx(b) - tx(a), H - 15);
-    // sound
-    const mid = 38;
-    c.fillStyle = "#6c7a8c";
-    if (peaks.length) for (let i = 0; i < peaks.length; i++) { const x = PAD + i / peaks.length * (W - 2 * PAD), a = peaks[i] * 19; c.fillRect(x, mid - a, Math.max(1, (W - 2 * PAD) / peaks.length), a * 2 || 1); }
-    else { c.fillStyle = "#444"; c.fillRect(PAD, mid, W - 2 * PAD, 1); }
-    // words
-    const col = Object.fromEntries(E.speakers.map((s) => [s.id, s.color]));
-    c.font = "600 11px " + css("--font"); c.textBaseline = "alphabetic";
-    E.words.forEach((w) => {
-      if (w.type !== "word") return;
-      const x0 = tx(w.s), x1 = Math.max(x0 + 2, tx(w.e));
-      c.fillStyle = col[w.spk] || "#ddd"; c.globalAlpha = .9; c.beginPath(); c.roundRect ? c.roundRect(x0, 63, x1 - x0, 26, 3) : c.rect(x0, 63, x1 - x0, 26); c.fill(); c.globalAlpha = 1;
-      if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, 63, x1 - x0, 26); c.clip(); c.fillText(w.w, x0 + 3, 80); c.restore(); }
+    // the pieces that make the reel (cut-out parts are hatched)
+    const pcs = E.pieces.filter((p) => !p.cold);
+    c.save(); c.beginPath(); c.rect(tx(t0), VY, tx(t1) - tx(t0), VH); c.clip();
+    c.strokeStyle = "rgba(255,255,255,.06)"; c.lineWidth = 1;
+    for (let x = tx(t0) - VH; x < tx(t1); x += 7) { c.beginPath(); c.moveTo(x, VY + VH); c.lineTo(x + VH, VY); c.stroke(); }
+    c.restore();
+    pcs.forEach((p, i) => {
+      const x0 = tx(p.s), x1 = tx(p.e), on = sel && sel.type === "piece" && Math.abs(sel.s - p.s) < 1e-3;
+      c.fillStyle = "#1a2433"; c.fillRect(x0 + 1, VY + 1, Math.max(1, x1 - x0 - 2), VH - 2);
+      c.fillStyle = on ? "rgba(90,169,255,.42)" : "rgba(90,169,255,.2)";
+      c.beginPath(); c.roundRect ? c.roundRect(x0 + 1, VY + 1, Math.max(1, x1 - x0 - 2), VH - 2, 4) : c.rect(x0 + 1, VY + 1, x1 - x0 - 2, VH - 2); c.fill();
+      c.strokeStyle = on ? "#fff" : "rgba(90,169,255,.75)"; c.lineWidth = on ? 2 : 1; c.stroke();
+      if (pcs.length > 1 && x1 - x0 > 18) { c.fillStyle = "rgba(255,255,255,.55)"; c.font = "bold 9px " + font; c.fillText(String(i + 1 + (E.edit.cold_open ? 1 : 0)), x0 + 4, VY + 8); }
     });
-    if (!E.words.length) { c.fillStyle = "#5b6070"; c.font = "11px " + css("--font"); c.fillText("captions appear here once they're made", PAD + 4, 80); }
-    // the "best bit first" part
+    // sound: bright inside the pieces, dim where it's cut
+    const mid = VY + VH / 2 + 2, pw = Math.max(1, (W - 2 * PAD) / Math.max(1, peaks.length) * zoom);
+    if (peaks.length) for (let i = 0; i < peaks.length; i++) {
+      const s = i / peaks.length * E.dur;
+      if (s < view0 - 1 || s > view0 + span() + 1) continue;
+      const x = tx(s), a = peaks[i] * 17;
+      c.fillStyle = inPiece(s) ? "#8fa3bd" : "#3c4250";
+      c.fillRect(x, mid - a, pw, a * 2 || 1);
+    }
+    // the "best bit first" part (top of the clip lane)
     const co = E.edit.cold_open;
     if (co) {
       const x0 = tx(co[0]), x1 = tx(co[1]);
-      c.fillStyle = "rgba(255,140,40,.28)"; c.fillRect(x0, 15, x1 - x0, 45);
-      c.fillStyle = "#ff8c28"; c.fillRect(x0 - 1, 15, 3, 45); c.fillRect(x1 - 1, 15, 3, 45);
-      c.font = "bold 10px " + css("--font"); c.fillText("PLAYS FIRST", x0 + 5, 27);
+      c.fillStyle = "rgba(255,140,40,.35)"; c.fillRect(x0, VY, x1 - x0, 13);
+      c.fillStyle = "#ff8c28"; c.fillRect(x0 - 1, VY, 3, 13); c.fillRect(x1 - 1, VY, 3, 13);
+      c.font = "bold 9px " + font; c.fillStyle = "#ffd2a8"; c.textBaseline = "middle"; c.fillText("1 · PLAYS FIRST", x0 + 5, VY + 7);
     }
+    // captions
+    const col = Object.fromEntries(E.speakers.map((s) => [s.id, s.color]));
+    c.font = "600 11px " + font; c.textBaseline = "alphabetic";
+    E.words.forEach((w) => {
+      if (w.type !== "word") return;
+      const x0 = tx(w.s), x1 = Math.max(x0 + 2, tx(w.e));
+      if (x1 < 0 || x0 > W) return;
+      c.fillStyle = col[w.spk] || "#ddd"; c.globalAlpha = inPiece(w.s) || inPiece(w.e - 0.01) ? .9 : .28;
+      c.beginPath(); c.roundRect ? c.roundRect(x0, CY + 2, x1 - x0, CH - 4, 3) : c.rect(x0, CY + 2, x1 - x0, CH - 4); c.fill(); c.globalAlpha = 1;
+      if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, CY, x1 - x0, CH); c.clip(); c.fillText(w.w, x0 + 3, CY + 16); c.restore(); }
+    });
+    // effects
+    c.textBaseline = "middle";
+    for (const { f, row } of fxRows()) {
+      const x0 = tx(f.t), x1 = Math.max(x0 + 14, tx(f.t + f.dur)), y = FY + 1 + row * (FRH + 1), on = sel && sel.type === "fx" && sel.id === f.id;
+      if (x1 < 0 || x0 > W) continue;
+      const cut = !inPiece(f.t) && !(co && f.t >= co[0] && f.t < co[1]);
+      c.globalAlpha = cut ? .3 : 1;
+      c.fillStyle = FXC[f.kind] || "#aaa";
+      c.beginPath(); c.roundRect ? c.roundRect(x0, y, x1 - x0, FRH, 4) : c.rect(x0, y, x1 - x0, FRH); c.fill();
+      if (on) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.stroke(); }
+      if (f.auto) { c.fillStyle = "rgba(255,255,255,.75)"; c.fillRect(x1 - 5, y + 3, 2, 2); }
+      c.fillStyle = "#101217"; c.font = "bold 11px " + font;
+      c.save(); c.beginPath(); c.rect(x0, y, x1 - x0 - 2, FRH); c.clip();
+      c.fillText(FXI[f.kind] + " " + fxLabel(f), x0 + 4, y + FRH / 2 + 1); c.restore();
+      c.globalAlpha = 1;
+    }
+    // lane names
+    c.font = "bold 9px " + font; c.fillStyle = "rgba(255,255,255,.22)"; c.textBaseline = "middle";
+    c.textAlign = "right";
+    c.fillText("CLIP", W - 4, VY + VH - 7); c.fillText("CAPTIONS", W - 4, CY + CH / 2);
+    c.fillText(E.fx.length ? "EFFECTS" : "EFFECTS - drag one here, or press Auto effects", W - 4, FY + FRH);
+    c.textAlign = "left";
     // outside the trim
     c.fillStyle = "rgba(0,0,0,.62)";
-    c.fillRect(0, 15, tx(t0), H - 15); c.fillRect(tx(t1), 15, W - tx(t1), H - 15);
-    for (const x of [tx(t0), tx(t1)]) { c.fillStyle = FACE_C; c.fillRect(x - 2, 15, 4, H - 15); c.beginPath(); c.moveTo(x - 7, 15); c.lineTo(x + 7, 15); c.lineTo(x, 23); c.fill(); }
+    c.fillRect(0, RUL, Math.max(0, tx(t0)), H - RUL); c.fillRect(tx(t1), RUL, Math.max(0, W - tx(t1)), H - RUL);
+    for (const x of [tx(t0), tx(t1)]) { c.fillStyle = FACE_C; c.fillRect(x - 2, RUL, 4, H - RUL); c.beginPath(); c.moveTo(x - 7, RUL); c.lineTo(x + 7, RUL); c.lineTo(x, RUL + 8); c.fill(); }
+    if (snapLine != null) { c.fillStyle = "#7CFFB2"; c.fillRect(tx(snapLine) - 0.5, RUL, 1, H - RUL); }
     // playhead
     c.fillStyle = "#ff4d4d"; c.fillRect(tx(t) - 1, 0, 2, H); c.beginPath(); c.moveTo(tx(t) - 6, 0); c.lineTo(tx(t) + 6, 0); c.lineTo(tx(t), 8); c.fill();
+  }
+  // snapping: to the playhead, the trim, pieces, words and other effects
+  function snapT(s, e, exclude) {
+    snapLine = null;
+    if (e && e.altKey) return s;
+    const pts = [t, E.trim[0], E.trim[1] || E.dur];
+    for (const p of E.pieces) pts.push(p.s, p.e);
+    for (const w of E.words) if (w.type === "word") pts.push(w.s, w.e);
+    for (const f of E.fx) if (f.id !== exclude) pts.push(f.t, f.t + f.dur);
+    let best = s, bd = 7 / (TLW - 2 * PAD) * span();
+    for (const p of pts) { const d = Math.abs(p - s); if (d < bd) { bd = d; best = p; } }
+    if (best !== s) snapLine = best;
+    return best;
+  }
+  // what's under the pointer
+  function hit(x, y) {
+    const near = (s) => Math.abs(tx(s) - x) < 7;
+    const co = E.edit.cold_open;
+    if (y >= FY) {
+      for (const { f, row } of fxRows().reverse()) {
+        const ry = FY + 1 + row * (FRH + 1), x0 = tx(f.t), x1 = Math.max(x0 + 14, tx(f.t + f.dur));
+        if (y >= ry && y <= ry + FRH && x >= x0 - 3 && x <= x1 + 3) return { what: "fx", f, edge: x > x1 - 6 && f.kind !== "sfx" ? "e" : null };
+      }
+      return { what: "empty" };
+    }
+    if (y >= RUL && (near(E.trim[0]) || near(E.trim[1] || E.dur))) return { what: near(E.trim[0]) ? "start" : "end" };
+    if (y >= VY && y < VY + VH) {
+      if (co && y < VY + 14) {
+        if (near(co[0])) return { what: "co_s" };
+        if (near(co[1])) return { what: "co_e" };
+        if (x > tx(co[0]) && x < tx(co[1])) return { what: "co_move" };
+      }
+      const pcs = E.pieces.filter((p) => !p.cold);
+      for (const p of pcs) {     // an edge next to a cut can be dragged to cut more or bring some back
+        if (near(p.s) && !pcs.some((q) => Math.abs(q.e - p.s) < 1e-3)) return { what: "pedge", p, side: "s" };
+        if (near(p.e) && !pcs.some((q) => Math.abs(q.s - p.e) < 1e-3)) return { what: "pedge", p, side: "e" };
+      }
+      const s = ts(x), p = pcs.find((q) => q.s <= s && s < q.e);
+      if (p) return { what: "piece", p };
+    }
+    return { what: "seek" };
   }
   let tlDrag = null, tlDrag0 = null;
   tl.addEventListener("pointerdown", (e) => {
     if (!E) return;
-    const r = tl.getBoundingClientRect(), x = e.clientX - r.left;
-    const near = (s) => Math.abs(tx(s) - x) < 8;
-    const co = E.edit.cold_open, y = e.clientY - r.top;
-    if (near(E.trim[0])) tlDrag = "start"; else if (near(E.trim[1] || E.dur)) tlDrag = "end";
-    else if (co && y < 60 && near(co[0])) tlDrag = "co_s"; else if (co && y < 60 && near(co[1])) tlDrag = "co_e";
-    else if (co && y < 60 && x > tx(co[0]) && x < tx(co[1])) { tlDrag = "co_move"; tlDrag0 = { x: ts(x), co: [...co] }; }
-    else { tlDrag = "seek"; seek(ts(x)); }
+    const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const hh = hit(x, y);
+    tlDrag = hh.what; tlDrag0 = { x, s: ts(x), moved: false, hit: hh };
+    if (hh.what === "fx") {
+      sel = { type: "fx", id: hh.f.id }; tlDrag0.f = { ...hh.f };
+      tlDrag = hh.edge ? "fx_len" : "fx_move";
+      if (tab !== "fx") { tab = "fx"; store.set("editTab", "fx"); }
+      drawTabs(); drawFxLayer();
+    } else if (hh.what === "piece") { sel = { type: "piece", s: hh.p.s, e: hh.p.e }; tlDrag = "seek"; seek(ts(x)); }
+    else if (hh.what === "empty" || hh.what === "seek") { sel = null; tlDrag = "seek"; seek(ts(x)); drawFxLayer(); }
+    else if (hh.what === "co_move") tlDrag0.co = [...E.edit.cold_open];
+    else if (hh.what === "pedge") tlDrag0.p0 = { s: hh.p.s, e: hh.p.e };
+    drawTimeline(); drawTlBar();
     tl.setPointerCapture(e.pointerId);
   });
   tl.addEventListener("pointermove", (e) => {
-    const r = tl.getBoundingClientRect(), x = e.clientX - r.left;
+    const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     if (E && !tlDrag) {
-      const co = E.edit.cold_open, y = e.clientY - r.top;
-      const edge = Math.abs(tx(E.trim[0]) - x) < 8 || Math.abs(tx(E.trim[1] || E.dur) - x) < 8 || (co && y < 60 && (Math.abs(tx(co[0]) - x) < 8 || Math.abs(tx(co[1]) - x) < 8));
-      tl.style.cursor = edge ? "ew-resize" : co && y < 60 && x > tx(co[0]) && x < tx(co[1]) ? "grab" : "pointer";
+      const hh = hit(x, y);
+      tl.style.cursor = ["start", "end", "co_s", "co_e", "pedge"].includes(hh.what) || (hh.what === "fx" && hh.edge) ? "ew-resize"
+        : hh.what === "co_move" || hh.what === "fx" ? "grab" : "pointer";
+      tl.title = hh.what === "fx" ? `${fxLabel(hh.f)} - drag to move${hh.f.kind !== "sfx" ? ", drag its end to make it longer" : ""} · Delete removes it`
+        : hh.what === "pedge" ? "Drag to cut more, or to bring back what was cut" : hh.what === "piece" ? "Click to pick this piece (Delete cuts it out) · S splits at the playhead" : "";
     }
     if (!tlDrag || !E) return;
-    if (tlDrag === "seek") seek(ts(x));
-    else if (tlDrag === "co_s") { E.edit.cold_open[0] = Math.min(ts(x), E.edit.cold_open[1] - 0.5); drawTimeline(); }
-    else if (tlDrag === "co_e") { E.edit.cold_open[1] = Math.max(ts(x), E.edit.cold_open[0] + 0.5); drawTimeline(); }
-    else if (tlDrag === "co_move") { const d = ts(x) - tlDrag0.x, len = tlDrag0.co[1] - tlDrag0.co[0]; const a = Math.max(0, Math.min(E.dur - len, tlDrag0.co[0] + d)); E.edit.cold_open = [a, a + len]; drawTimeline(); }
-    else if (tlDrag === "start") { E.trim[0] = Math.min(ts(x), (E.trim[1] || E.dur) - 0.5); drawTimeline(); }
-    else { E.trim[1] = Math.max(ts(x), E.trim[0] + 0.5); drawTimeline(); }
+    if (Math.abs(x - tlDrag0.x) > 3) tlDrag0.moved = true;
+    const s = ts(x);
+    if (tlDrag === "seek") seek(s);
+    else if (tlDrag === "co_s") { E.edit.cold_open[0] = Math.min(snapT(s, e), E.edit.cold_open[1] - 0.5); drawTimeline(); }
+    else if (tlDrag === "co_e") { E.edit.cold_open[1] = Math.max(snapT(s, e), E.edit.cold_open[0] + 0.5); drawTimeline(); }
+    else if (tlDrag === "co_move") { const d = s - tlDrag0.s, len = tlDrag0.co[1] - tlDrag0.co[0]; const a = Math.max(0, Math.min(E.dur - len, tlDrag0.co[0] + d)); E.edit.cold_open = [a, a + len]; drawTimeline(); }
+    else if (tlDrag === "start") { E.trim[0] = Math.min(snapT(s, e), (E.trim[1] || E.dur) - 0.5); drawTimeline(); }
+    else if (tlDrag === "end") { E.trim[1] = Math.max(snapT(s, e), E.trim[0] + 0.5); drawTimeline(); }
+    else if (tlDrag === "pedge") { tlDrag0.to = snapT(s, e); const p = tlDrag0.hit.p; if (tlDrag0.hit.side === "s") p.s = Math.min(tlDrag0.to, p.e - 0.2); else p.e = Math.max(tlDrag0.to, p.s + 0.2); drawTimeline(); }
+    else if (tlDrag === "fx_move" && tlDrag0.moved) {
+      const f = fxById(tlDrag0.f.id); if (!f) return;
+      let nt = Math.max(0, Math.min(E.dur - 0.1, tlDrag0.f.t + s - tlDrag0.s));
+      const st = snapT(nt, e, f.id), sl1 = snapLine, en = snapT(nt + f.dur, e, f.id), sl2 = snapLine;   // either end can snap
+      if (sl1 != null && (sl2 == null || Math.abs(st - nt) <= Math.abs(en - nt - f.dur))) { nt = st; snapLine = sl1; }
+      else if (sl2 != null) { nt = en - f.dur; snapLine = sl2; }
+      f.t = Math.round(nt * 100) / 100; drawTimeline();
+    } else if (tlDrag === "fx_len") { const f = fxById(tlDrag0.f.id); if (!f) return; f.dur = Math.max(0.2, Math.min(10, snapT(s, e, f.id) - f.t)); drawTimeline(); }
   });
   tl.addEventListener("pointerup", () => {
-    if (tlDrag === "start" || tlDrag === "end") change({ trim: E.trim });
-    else if (tlDrag && tlDrag.startsWith("co_")) change({ cold_open: E.edit.cold_open.map((v) => Math.round(v * 100) / 100) });
-    tlDrag = null;
+    const d = tlDrag, d0 = tlDrag0; tlDrag = null; snapLine = null;
+    if (!E || !d) return;
+    if (d === "start" || d === "end") change({ trim: E.trim });
+    else if (d.startsWith("co_")) change({ cold_open: E.edit.cold_open.map((v) => Math.round(v * 100) / 100) });
+    else if (d === "pedge" && d0.moved && d0.to != null) change({ piece_edge: { s: d0.p0.s, e: d0.p0.e, side: d0.hit.side, to: d0.to } });
+    else if ((d === "fx_move" || d === "fx_len") && d0.moved) { const f = fxById(d0.f.id); if (f) change({ fx_update: { id: f.id, t: f.t, dur: f.dur } }); }
+    else drawTimeline();
   });
+  tl.addEventListener("wheel", (e) => {
+    if (!E) return;
+    const r = tl.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.25 : 0.8), ts(e.clientX - r.left)); }
+    else if (zoom > 1) {      // zoomed in: the wheel scrolls along the timeline
+      e.preventDefault(); view0 += ((e.deltaX || e.deltaY) / (TLW - 2 * PAD)) * span() * 0.6; clampView(); drawTimeline();
+    }
+  }, { passive: false });
   tl.addEventListener("dblclick", async (e) => {
     if (!E) return;
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    if (y < 60) return;
+    if (y < CY || y >= CY + CH) return;
     const s0 = ts(x), i = E.words.findIndex((w) => w.type === "word" && w.s <= s0 && s0 <= w.e);
     if (i < 0) return;
     const nw = await promptText("Fix a word", "What was said:", E.words[i].w);
     if (nw && nw !== E.words[i].w) change({ word: { i, w: nw } });
   });
+  // drop an effect from the library onto the timeline
+  tl.addEventListener("dragover", (e) => { if (E && e.dataTransfer.types.includes("text/fx")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  tl.addEventListener("drop", (e) => {
+    if (!E) return;
+    const raw = e.dataTransfer.getData("text/fx"); if (!raw) return;
+    e.preventDefault();
+    const r = tl.getBoundingClientRect();
+    addFx(JSON.parse(raw), snapT(ts(e.clientX - r.left), e)); snapLine = null;
+  });
+  // timeline buttons: split, delete, zoom
+  const tlBar = h("div", { class: "row tlbar" });
+  tlBarSlot.append(tlBar);
+  function drawTlBar() {
+    if (!E) { fill(tlBar); return; }
+    const cutN = (E.removed || []).length;
+    fill(tlBar,
+      h("button", { class: "ghost small", title: "Split the piece at the playhead (S)", onclick: () => splitHere() }, "✂ Split"),
+      h("button", { class: "ghost small", title: "Cut the picked piece (or effect) out (Delete)", disabled: !sel, onclick: () => deleteSel() }, "🗑 Delete"),
+      cutN ? h("button", { class: "ghost small", title: "Put back every part you cut out", onclick: () => change({ restore_cuts: true }) }, `↺ Put back ${cutN} cut${cutN > 1 ? "s" : ""}`) : null,
+      h("span", { class: "sep" }),
+      h("button", { class: "ghost small", title: "Zoom out (-)", disabled: zoom <= 1, onclick: () => setZoom(zoom / 1.6) }, "−"),
+      h("span", { class: "muted small", style: { minWidth: "34px", textAlign: "center" } }, zoom <= 1 ? "all" : `${zoom.toFixed(zoom < 10 ? 1 : 0)}×`),
+      h("button", { class: "ghost small", title: "Zoom in (+, or Ctrl+wheel)", disabled: zoom >= 60, onclick: () => setZoom(zoom * 1.6) }, "+"),
+      zoom > 1 ? h("button", { class: "ghost small", title: "Show the whole clip (0)", onclick: () => setZoom(1) }, "Fit") : null,
+      h("span", { class: "grow" }),
+      h("span", { class: "legend" }, Object.entries({ sfx: "sound", sticker: "sticker", text: "text", zoom: "zoom", shake: "shake" }).map(([k, l]) => h("span", {}, h("i", { style: { background: FXC[k] } }), l))));
+  }
+  function splitHere() {
+    if (!E) return;
+    const p = inPiece(t);
+    if (!p || t - p.s < 0.1 || p.e - t < 0.1) return toast("Put the playhead inside a piece to split it");
+    change({ split: Math.round(t * 1000) / 1000 });
+  }
+  function deleteSel() {
+    if (!E || !sel) return;
+    if (sel.type === "fx") { const id = sel.id; sel = null; change({ fx_delete: id }); }
+    else { const s = sel; sel = null; change({ delete_piece: [s.s, s.e] }); }
+  }
+
+  // ---- effects: the library, Auto effects and the picked effect
+  let LIB = null, libTab = store.get("fxLib", "stickers"), libQ = "", fxClip = null, aud = null;
+  const fxUrl = (a) => withT("/api/fx_file?a=" + encodeURIComponent(a));
+  const TEXTS = ["NO WAY", "WAIT…", "WHAT?!", "BRO", "LET'S GO", "HUH?", "CLUTCH", "RIP", "W", "L"];
+  async function loadLib(fetchEmotes) {
+    LIB = await act("edit.fx_library", { channel: E ? E.channel : "", fetch: !!fetchEmotes }).catch(() => null);
+    if (tab === "fx") drawTabs();
+  }
+  async function addFx(item, at, extra) {
+    if (!E) return;
+    const it = { kind: item.kind, t: Math.max(0, Math.round((at != null ? at : t) * 100) / 100), ...extra };
+    for (const k of ["asset", "text", "color", "x", "y", "size", "vol", "amount", "dur"]) if (item[k] != null && it[k] == null) it[k] = item[k];
+    if (!inReel(it.t)) toast("That part of the clip is cut out - move the effect onto a kept piece to hear or see it");
+    await change({ fx_add: it });
+    const f = [...E.fx].reverse().find((x) => x.kind === it.kind && Math.abs(x.t - it.t) < 0.011);
+    if (f) { sel = { type: "fx", id: f.id }; drawTimeline(); drawTlBar(); drawTabs(); drawFxLayer(); }
+  }
+  const audition = (a) => { if (aud) aud.pause(); aud = new Audio(fxUrl(a)); aud.play().catch(() => { }); };
+  const dragFx = (data) => (e) => { e.dataTransfer.setData("text/fx", JSON.stringify(data)); e.dataTransfer.effectAllowed = "copy"; };
+  function tile(it) {
+    const snd = it.kind === "sfx";
+    return h("button", { class: "fxtile" + (snd ? " snd" : ""), draggable: "true", title: `${it.label} - click to add it at the playhead, or drag it onto the timeline${snd ? "" : " or the preview"}`,
+      onclick: () => addFx({ kind: it.kind, asset: it.asset }), ondragstart: dragFx({ kind: it.kind, asset: it.asset }) },
+    snd ? h("span", { class: "fxplay", title: "Listen", onclick: (e) => { e.stopPropagation(); audition(it.asset); } }, "▶") : h("img", { src: fxUrl(it.asset), loading: "lazy", alt: "", draggable: "false" }),
+    h("span", { class: "fxname" }, it.label));
+  }
+  function libraryBody() {
+    if (!LIB) { loadLib(); return h("div", { class: "muted small" }, h("span", { class: "spinner" }), " Getting the library ready…"); }
+    const tabs = [["stickers", "Stickers"], ["sounds", "Sounds"], ["text", "Text"], ["moves", "Zoom & shake"], ["mine", `Mine${LIB.mine.length ? " · " + LIB.mine.length : ""}`]];
+    if (E.channel) tabs.push(["emotes", "Emotes"]);
+    const q = libQ.trim().toLowerCase(), match = (it) => !q || (it.label + " " + (it.tags || "")).toLowerCase().includes(q);
+    let body;
+    if (libTab === "sounds") body = h("div", { class: "fxgrid snd" }, LIB.sounds.concat(LIB.mine.filter((m) => m.kind === "sfx")).filter(match).map(tile));
+    else if (libTab === "stickers") body = h("div", { class: "fxgrid" }, LIB.stickers.concat(LIB.mine.filter((m) => m.kind === "sticker")).filter(match).map(tile));
+    else if (libTab === "text") {
+      const own = h("input", { type: "text", placeholder: "Your own words", maxlength: 60, style: { flex: 1, minWidth: 0 } });
+      const go = () => { if (own.value.trim()) addFx({ kind: "text", text: own.value.trim() }); };
+      own.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      body = [h("div", { class: "fxgrid txt" }, TEXTS.filter((x) => !q || x.toLowerCase().includes(q)).map((x) => h("button", { class: "fxtile txt", draggable: "true", title: "Click to add at the playhead", onclick: () => addFx({ kind: "text", text: x }), ondragstart: dragFx({ kind: "text", text: x }) }, h("b", {}, x)))),
+        h("div", { class: "row" }, own, h("button", { class: "btn small", onclick: go }, "Add"))];
+    } else if (libTab === "moves") {
+      body = h("div", { class: "fxgrid txt" },
+        h("button", { class: "fxtile txt", draggable: "true", title: "A quick punch-in on the picture (captions stay put)", onclick: () => addFx({ kind: "zoom" }), ondragstart: dragFx({ kind: "zoom" }) }, h("b", {}, "⤢ Zoom punch")),
+        h("button", { class: "fxtile txt", draggable: "true", title: "The picture shakes for a moment - for hits and shouts", onclick: () => addFx({ kind: "shake" }), ondragstart: dragFx({ kind: "shake" }) }, h("b", {}, "≋ Shake")));
+    } else if (libTab === "mine") {
+      body = [h("div", { class: "row" },
+        h("button", { class: "btn small primary", onclick: async () => { const r = await act("edit.fx_add_files"); if (r && r.added && r.added.length) { toast(`Added ${r.added.length}`); loadLib(); } } }, "＋ Add pictures, GIFs or sounds…"),
+        h("button", { class: "ghost small", title: "Open the folder - files you put there show up here", onclick: () => act("edit.fx_folder") }, "📂 Folder"),
+        h("button", { class: "ghost small", title: "Look again", onclick: () => loadLib() }, "↻")),
+      LIB.mine.length ? h("div", { class: "fxgrid" }, LIB.mine.filter(match).map((m) => { const b = tile(m); b.append(h("span", { class: "fxdel", title: "Remove from the library", onclick: async (e) => { e.stopPropagation(); if (await ask("Remove it?", `"${m.label}" leaves your library (reels already made keep it).`, "Remove")) { await act("edit.fx_remove_mine", { name: m.asset.slice(5) }); loadLib(); } } }, "✕")); return b; }))
+        : h("div", { class: "muted small" }, "PNG, GIF, JPG or WebP pictures and WAV / MP3 / OGG sounds. They're kept in Chimpanzee's own folder, so moving the originals is fine.")];
+    } else {
+      const em = (LIB.emotes || []).filter(match);
+      body = [h("div", { class: "row" }, h("span", { class: "muted small" }, `${E.channel}'s 7TV, BTTV and FFZ emotes`), h("span", { class: "grow" }),
+        h("button", { class: "ghost small", title: "Get the list again", onclick: async (e) => { e.target.disabled = true; e.target.textContent = "Getting…"; await loadLib(true); } }, LIB.emotes && LIB.emotes.length ? "↻" : "Get them")),
+      em.length ? h("div", { class: "fxgrid" }, em.slice(0, 150).map(tile)) : h("div", { class: "muted small" }, LIB.emotes && LIB.emotes.length ? "None match." : "Click Get them - it takes a second.")];
+    }
+    const search = h("input", { type: "search", placeholder: "Search", value: libQ, style: { width: "100%" } });
+    search.addEventListener("input", () => { libQ = search.value; const p = search.selectionStart; drawTabs(); const s2 = tabsCard.querySelector(".fxsearch input"); if (s2) { s2.focus(); s2.setSelectionRange(p, p); } });
+    return [h("div", { class: "seg wrap fxlibtabs" }, tabs.map(([k, l]) => h("button", { class: libTab === k ? "on" : "", onclick: () => { libTab = k; store.set("fxLib", k); if (k === "emotes" && !(LIB.emotes || []).length) loadLib(true); drawTabs(); } }, l))),
+      libTab !== "moves" && libTab !== "text" ? h("div", { class: "fxsearch" }, search) : null].concat(body);
+  }
+  function inspector() {
+    const f = sel && sel.type === "fx" && fxById(sel.id);
+    if (!f) return h("div", { class: "muted small" }, "Click an effect on the timeline to change it. Click anything in the library to add it at the playhead (or drag it onto the timeline).");
+    const upd = (ch) => change({ fx_update: { id: f.id, ...ch } });
+    const num = (v, fn, step = 0.1, min = 0, max = 600) => { const i = h("input", { type: "number", value: Math.round(v * 100) / 100, step, min, max, style: { width: "5.2em" } }); i.onchange = () => fn(+i.value); return i; };
+    const slider = (v, min, max, step, fn, tip) => { const i = h("input", { type: "range", min, max, step, value: v, title: tip || "", style: { flex: 1 } }); i.onchange = () => fn(+i.value); return i; };
+    const kindName = { sfx: "Sound", sticker: "Sticker", text: "Text", zoom: "Zoom punch", shake: "Shake" }[f.kind];
+    const rows = [optrow("Starts at", num(f.t, (v) => upd({ t: v })), "s", h("button", { class: "ghost small", title: "Move it to the playhead", onclick: () => upd({ t: Math.round(t * 100) / 100 }) }, "⇥ playhead"))];
+    if (f.kind !== "sfx") rows.push(optrow("Lasts", num(f.dur, (v) => upd({ dur: v }), 0.1, 0.2, 10), "s"));
+    if (f.kind === "sfx") rows.push(optrow("Volume", slider(f.vol, 0, 2, 0.05, (v) => upd({ vol: v }), "100% is the sound as it is"), h("button", { class: "ghost small", title: "Listen", onclick: () => audition(f.asset) }, "▶")));
+    if (f.kind === "sticker" || f.kind === "text") rows.push(optrow("Size", slider(f.size, f.kind === "text" ? 0.2 : 0.08, 1, 0.01, (v) => upd({ size: v }))),
+      optrow("Place", h("div", { class: "seg" }, [["Top", 0.16], ["Middle", 0.5], ["Bottom", 0.8]].map(([l, y]) => h("button", { class: Math.abs(f.y - y) < 0.06 ? "on" : "", onclick: () => upd({ y }) }, l))),
+        h("div", { class: "seg" }, [["◧", 0.27], ["▣", 0.5], ["◨", 0.73]].map(([l, x]) => h("button", { class: Math.abs(f.x - x) < 0.06 ? "on" : "", onclick: () => upd({ x }) }, l)))));
+    if (f.kind === "text") {
+      const ti = h("input", { type: "text", value: f.text, maxlength: 60, style: { flex: 1, minWidth: 0 } }); ti.onchange = () => upd({ text: ti.value });
+      const co = h("input", { type: "color", class: "swatch", value: f.color }); co.onchange = () => upd({ color: co.value });
+      rows.unshift(optrow("Words", ti, co));
+    }
+    if (f.kind === "zoom" || f.kind === "shake") rows.push(optrow("Strength", slider(f.amount, f.kind === "zoom" ? 0.04 : 0.15, f.kind === "zoom" ? 0.4 : 1, 0.01, (v) => upd({ amount: v }))));
+    return [h("div", { class: "row fxsel" }, h("i", { class: "fxdot", style: { background: FXC[f.kind] } }), h("b", {}, kindName), h("span", { class: "muted small ell" }, f.kind === "text" || f.kind === "zoom" || f.kind === "shake" ? "" : fxLabel(f)),
+      h("span", { class: "grow" }),
+      h("button", { class: "ghost small", title: "A copy at the playhead (Ctrl+D)", onclick: () => dupFx(f) }, "⧉"),
+      h("button", { class: "ghost small", title: "Delete (Delete key)", onclick: () => deleteSel() }, "🗑")),
+    f.auto ? h("div", { class: "muted small" }, "Placed by Auto effects. Change it and it's yours - a new mix won't touch it.") : null, ...rows,
+    f.kind === "sticker" || f.kind === "text" ? h("div", { class: "muted small" }, "Drag it around on the reel preview; drag its corner to resize.") : null];
+  }
+  function dupFx(f) { if (f) addFx(f, t, { dur: f.dur }); }
+  function fxTab() {
+    const nAuto = E.fx.filter((f) => f.auto).length, nMine = E.fx.length - nAuto;
+    return h("div", { class: "cols2" },
+      sec("Auto effects", "on laughs, shouts and punchlines",
+        sg([["off", "Off"], ["subtle", "Subtle"], ["normal", "Normal"], ["lots", "Lots"]], E.fx_level, (v) => change({ fx_level: v })),
+        h("div", { class: "row" },
+          h("button", { class: "btn small", title: "Pick different moments and effects (A)", onclick: () => change({ fx_auto: true }) }, "🎲 New mix"),
+          E.fx.length ? h("button", { class: "ghost small", onclick: async () => { if (await ask("Remove every effect?", "Both the ones Auto effects placed and yours. Ctrl+Z brings them back.", "Remove all")) change({ fx_clear: "all" }); } }, "Clear all") : null,
+          h("span", { class: "muted small" }, E.fx.length ? `${nAuto} auto · ${nMine} yours` : "")),
+        h("div", { class: "muted small" }, "A few, well placed - sounds, stickers and zooms on the big moments. Yours are never changed.")),
+      sec("Picked", "", inspector()),
+      sec("Library", "free to use - made by Chimpanzee", libraryBody()));
+  }
+
+  // ---- stickers and text on the reel preview: drag to move, corner to resize
+  const fxLayer = h("div", { class: "fxlayer" });
+  const aspects = {};
+  function fxAspect(f) {
+    if (f.kind === "text") return Math.max(1.4, (f.text || "").length * 0.6 + 0.5);
+    const a = aspects[f.asset];
+    if (a) return a;
+    if (a === undefined) { aspects[f.asset] = 0; const im = new Image(); im.onload = () => { aspects[f.asset] = im.naturalWidth / im.naturalHeight || 1; drawFxLayer(); }; im.src = fxUrl(f.asset); }
+    return 1;
+  }
+  const inReel = (s) => !!inPiece(s) || (E.edit.cold_open && s >= E.edit.cold_open[0] && s < E.edit.cold_open[1]);
+  const fxNow = (f) => (f.kind === "sticker" || f.kind === "text") && t >= f.t - 0.01 && t <= f.t + f.dur && inReel(t) && inReel(f.t);
+  function drawFxLayer() {
+    fxLayer.replaceChildren();
+    if (!E || reelPlaying || !still.naturalWidth || !still.isConnected) return;
+    const pr = pbox.getBoundingClientRect(), r = still.getBoundingClientRect();
+    if (!r.width) return;
+    Object.assign(fxLayer.style, { left: r.left - pr.left + "px", top: r.top - pr.top + "px", width: r.width + "px", height: r.height + "px" });
+    for (const f of E.fx.filter(fxNow)) {
+      const on = sel && sel.type === "fx" && sel.id === f.id;
+      const box = h("div", { class: "fxbox" + (on ? " on" : ""), title: fxLabel(f) + " - drag to move, drag the corner to resize" },
+        f.kind === "sticker" ? h("img", { src: fxUrl(f.asset), alt: "", draggable: "false" }) : h("span", { style: { color: f.color } }, (f.text || "").toUpperCase()),
+        h("i", { class: "fxgrip" }));
+      const place = () => { const w = f.size * r.width, hh = w / fxAspect(f); Object.assign(box.style, { left: f.x * r.width - w / 2 + "px", top: f.y * r.height - hh / 2 + "px", width: w + "px", height: hh + "px", fontSize: hh * 0.62 + "px" }); };
+      place();
+      box.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (!on) { sel = { type: "fx", id: f.id }; if (tab !== "fx") { tab = "fx"; store.set("editTab", "fx"); } drawTimeline(); drawTlBar(); drawTabs(); }
+        const grip = e.target.classList.contains("fxgrip"), x0 = e.clientX, y0 = e.clientY, o = { x: f.x, y: f.y, size: f.size };
+        box.classList.add("drag", "on"); box.setPointerCapture(e.pointerId);
+        let moved = false;
+        const mv = (ev) => {
+          const dx = (ev.clientX - x0) / r.width, dy = (ev.clientY - y0) / r.height;
+          if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 2) moved = true;
+          if (grip) f.size = Math.max(0.06, Math.min(1, o.size + dx * 2));
+          else { f.x = Math.max(0, Math.min(1, o.x + dx)); f.y = Math.max(0, Math.min(1, o.y + dy)); }
+          place();
+        };
+        const up = () => {
+          box.removeEventListener("pointermove", mv); box.removeEventListener("pointerup", up); box.classList.remove("drag");
+          if (moved) change({ fx_update: { id: f.id, x: Math.round(f.x * 1000) / 1000, y: Math.round(f.y * 1000) / 1000, size: Math.round(f.size * 1000) / 1000 } });
+        };
+        box.addEventListener("pointermove", mv); box.addEventListener("pointerup", up);
+      });
+      fxLayer.append(box);
+    }
+  }
+  still.addEventListener("load", () => drawFxLayer());
+  new ResizeObserver(() => drawFxLayer()).observe(pbox);
+  pbox.addEventListener("dragover", (e) => { if (E && !reelPlaying && e.dataTransfer.types.includes("text/fx")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  pbox.addEventListener("drop", (e) => {
+    const raw = e.dataTransfer.getData("text/fx"); if (!raw || !E) return;
+    e.preventDefault();
+    const it = JSON.parse(raw), r = still.getBoundingClientRect();
+    const pos = r.width && it.kind !== "sfx" && it.kind !== "zoom" && it.kind !== "shake" ? { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) } : {};
+    addFx(it, t, pos);
+  });
+
+  // ---- going through a batch of clips
+  const projList = () => (S.snap ? S.snap.projects : []);
+  function stepClip(d) {
+    if (!E) return;
+    const L = projList(), i = L.findIndex((p) => p.id === E.id), n = L[i + d];
+    if (n) open(n.id); else toast(d > 0 ? "That's the last clip" : "That's the first clip");
+  }
+  async function doneNext() {
+    if (!E) return;
+    await change({ done: true });
+    toast("Marked done ✓");
+    stepClip(1);
+  }
+  const APPLY = [["layout", "Layout and crop boxes"], ["look", "Caption style and position"], ["timing", "Timing (tight start, cut silences, speed)"], ["fx", "Auto effects at the same strength"]];
+  function applyModal() {
+    const L = projList(), i = L.findIndex((p) => p.id === E.id), left = L.length - i - 1;
+    if (left <= 0) return toast("This is the last clip in the list");
+    const m = modal("Use these settings on the next clips");
+    const parts = new Set(["layout", "look", "timing"].concat(E.fx_level !== "off" ? ["fx"] : []));
+    const n = h("input", { type: "number", min: 1, max: left, value: Math.min(5, left), style: { width: "5em" } });
+    const boxes = h("input", { type: "checkbox" }); boxes.checked = true;
+    fill(m.body,
+      h("div", { class: "muted small" }, "Copies this clip's settings onto the clips after it in the list (newest first) - handy when they're all from the same stream."),
+      h("div", { class: "frow" }, h("label", {}, "How many"), h("div", { class: "row" }, n, h("span", { class: "muted small" }, `of the ${left} after this one`))),
+      h("div", { class: "frow" }, h("label", {}, "What"), h("div", {}, APPLY.map(([k, l]) => { const c = h("input", { type: "checkbox" }); c.checked = parts.has(k); c.onchange = () => c.checked ? parts.add(k) : parts.delete(k); return h("label", { class: "toggle", style: { display: "flex", margin: "3px 0" } }, c, h("span", { class: "sw" }), l); }))),
+      h("div", { class: "frow" }, h("label", {}, ""), h("label", { class: "toggle" }, boxes, h("span", { class: "sw" }), "Same crop boxes when the clip is the same size")));
+    fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
+      h("button", { class: "btn primary", onclick: async () => {
+        const r = await act("edit.apply_next", { pid: E.id, n: +n.value, parts: [...parts], boxes: boxes.checked });
+        m.close(); if (r) toast(`Done - ${r.n} clip${r.n === 1 ? "" : "s"} updated`);
+      } }, "Apply"));
+  }
+
+  pbox.append(fxLayer);
 
   // ---- playback of the source + transport
   const timeEl = h("span", { class: "time" });
@@ -772,7 +1161,7 @@ PAGES.edit = (el) => {
     t = Math.max(0, Math.min(E.dur - 0.02, s));
     if (!keepPlaying && !video.paused) video.pause();
     video.currentTime = t;
-    drawTimeline(); drawTime(); drawBoxes(); stillNow();
+    follow(); drawTimeline(); drawTime(); drawBoxes(); stillNow(); drawFxLayer();
   }
   function togglePlay() {
     if (!E) return;
@@ -790,7 +1179,7 @@ PAGES.edit = (el) => {
     if (!playing || !E) return;
     t = video.currentTime;
     if (t >= (E.trim[1] || E.dur)) { video.pause(); }
-    drawTimeline(); drawTime(); if (E.layout.face_follow) drawBoxes();
+    follow(); drawTimeline(); drawTime(); if (E.layout.face_follow) drawBoxes();
     requestAnimationFrame(tick);
   }
   function drawTime() {
@@ -811,7 +1200,7 @@ PAGES.edit = (el) => {
   }
 
   // ---- bottom tabs
-  const TABS = [["layout", "🧩 Layout"], ["captions", "💬 Captions"], ["text", "⏱ Timing"], ["post", "📝 Post"], ["transcript", "✏ .srt"]];
+  const TABS = [["layout", "🧩 Layout"], ["fx", "✨ Effects"], ["captions", "💬 Captions"], ["text", "⏱ Timing"], ["post", "📝 Post"], ["transcript", "✏ .srt"]];
   const sec = (title, note, ...kids) => h("section", { class: "esec" }, h("div", { class: "esec-h" }, h("span", {}, title), note ? h("span", { class: "muted small" }, note) : null), ...kids);
   // a little drawing of each layout: yellow = face, blue = gameplay
   const LAYOUT_ART = { split_top: [["f", 0, 0, 100, 40], ["g", 0, 40, 100, 60]], split_bottom: [["g", 0, 0, 100, 60], ["f", 0, 60, 100, 40]],
@@ -905,6 +1294,8 @@ PAGES.edit = (el) => {
           h("div", { class: "row" }, h("span", { class: "lbl", style: { minWidth: 0 } }, "Speed"), sg([[0.75, "0.75×"], [1, "1×"], [1.1, "1.1×"], [1.25, "1.25×"], [1.5, "1.5×"]], ed.speed || 1, (v) => change({ speed: +v }))),
           h("div", { class: "muted small" }, `Reel length: ${fmt(E.reel_len)}${E.segs.length > 1 ? `, ${E.segs.length} pieces` : ""}`)),
       );
+    } else if (tab === "fx") {
+      body = fxTab();
     } else if (tab === "post") {
       const ptitle = h("input", { type: "text", value: E.title, style: { width: "100%" } }); ptitle.onchange = () => change({ title: ptitle.value });
       const pcap = h("textarea", { rows: 5 }); pcap.value = E.caption_text; pcap.onchange = () => change({ caption_text: pcap.value });
@@ -960,12 +1351,24 @@ PAGES.edit = (el) => {
     }
     fill(tabsCard, bar, body);
   }
-  function drawAll() { drawHead(); drawTransport(); drawBoxes(); drawTimeline(); drawTabs(); }
+  function drawAll() {
+    if (E && sel && sel.type === "fx" && !fxById(sel.id)) sel = null;
+    if (E && sel && sel.type === "piece" && !E.pieces.some((p) => Math.abs(p.s - sel.s) < 1e-3 && Math.abs(p.e - sel.e) < 1e-3)) sel = null;
+    drawHead(); drawTransport(); drawBoxes(); drawTimeline(); drawTlBar(); drawTabs(); drawFxLayer();
+  }
 
   // ---- keys
   const keys = (e) => {
     if (S.page !== "clips" || S.sub !== "edit" || !E) return;
     if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "y")) { if (e.target.closest("input,textarea")) return; e.preventDefault(); undo(e.key === "z" && !e.shiftKey ? "edit.undo" : "edit.redo"); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.target.closest("input,select,textarea")) {
+      if (e.key === "Enter") { e.preventDefault(); doneNext(); return; }
+      const f = sel && sel.type === "fx" && fxById(sel.id);
+      if (e.key === "d" && f) { e.preventDefault(); dupFx(f); return; }
+      if (e.key === "c" && f) { fxClip = { ...f }; toast("Copied - Ctrl+V puts it at the playhead"); return; }
+      if (e.key === "v" && fxClip) { e.preventDefault(); addFx(fxClip, t, { dur: fxClip.dur }); return; }
+    }
+    if (document.querySelector(".modal-back")) return;
     if (e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
     if (reelPlaying && player.key(e)) return;
     const k = e.key, step = e.shiftKey ? 10 : 1;
@@ -974,7 +1377,11 @@ PAGES.edit = (el) => {
       j: () => seek(t - 10, true), J: () => seek(t - 10, true), l: () => seek(t + 10, true), L: () => seek(t + 10, true),
       ",": () => seek(t - 1 / 30), ".": () => seek(t + 1 / 30),
       Home: () => seek(E.trim[0]), End: () => seek((E.trim[1] || E.dur) - 0.05),
-      i: () => change({ trim: [t, E.trim[1]] }), I: () => change({ trim: [t, E.trim[1]] }), o: () => change({ trim: [E.trim[0], t] }), O: () => change({ trim: [E.trim[0], t] }) }[k];
+      i: () => change({ trim: [t, E.trim[1]] }), I: () => change({ trim: [t, E.trim[1]] }), o: () => change({ trim: [E.trim[0], t] }), O: () => change({ trim: [E.trim[0], t] }),
+      s: splitHere, S: splitHere, Delete: deleteSel, Backspace: deleteSel, Escape: () => { sel = null; drawTimeline(); drawTlBar(); drawTabs(); drawFxLayer(); },
+      "=": () => setZoom(zoom * 1.6), "+": () => setZoom(zoom * 1.6), "-": () => setZoom(zoom / 1.6), "_": () => setZoom(zoom / 1.6), 0: () => setZoom(1),
+      a: () => change({ fx_auto: true }), A: () => change({ fx_auto: true }),
+      "[": () => stepClip(-1), "]": () => stepClip(1), PageUp: () => stepClip(-1), PageDown: () => stepClip(1) }[k];
     if (fn) { e.preventDefault(); fn(); }
   };
   document.addEventListener("keydown", keys);
