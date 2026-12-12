@@ -51,17 +51,27 @@ class StickyDialog:
             "cut_pauses": {"clip": KEEP, "off": "Don't cut pauses", "0.7": "Cut pauses over 0.7 s",
                            "1.0": "Cut pauses over 1 s"},
             "ratio": {"": KEEP, "0.33": "1/3 face", "0.4": "2/5 face", "0.5": "Half and half"},
+            "layout": {"": KEEP, "split_top": "Face on top, gameplay below", "split_bottom": "Gameplay on top, "
+                                                                                           "face below",
+                       "face_bubble": "Gameplay full screen, face in a bubble"},
+            "game_mode": {"": KEEP, "crop": "Zoom the gameplay to fill", "fit_blur": "Whole game on a blurred "
+                                                                                     "background"},
+            "zoom": {"": "No zooms", "punch": "Zoom in on the loudest moments", "push": "Slow push-in"},
+            "progress": {"off": "No progress bar", "on": "Progress bar along the top"},
             "max_len": {0: "No limit", 15: "15 seconds", 30: "30 seconds", 45: "45 seconds", 60: "60 seconds",
                         90: "90 seconds"},
         }
-        labels = [("style_id", "Caption style"), ("caption_pos", "Caption position"), ("hook", "Hook title"),
-                  ("hook_style", "Hook look"), ("cold_open", "Cold open"), ("tight", "Start / end"),
-                  ("cut_pauses", "Pauses"), ("ratio", "Face size"), ("max_len", "Longest reel")]
+        labels = [("style_id", "Caption style"), ("caption_pos", "Caption position"), ("layout", "Layout"),
+                  ("ratio", "Face size"), ("game_mode", "Gameplay"), ("zoom", "Camera"), ("progress", "Progress bar"),
+                  ("hook", "Hook title"), ("hook_style", "Hook look"), ("cold_open", "Cold open"),
+                  ("tight", "Start / end"), ("cut_pauses", "Pauses"), ("max_len", "Longest reel")]
         self.vars = {}
         for i, (key, lab) in enumerate(labels):
             ttk.Label(f, text=lab).grid(row=2 + i, column=0, sticky="w", pady=3)
             mp = self.maps[key]
-            cur = s[key] if key != "ratio" else (str(s[key]) if s[key] else "")
+            cur = s.get(key, "") if key != "ratio" else (str(s[key]) if s[key] else "")
+            if key == "progress":
+                cur = "on" if s.get("progress") else "off"
             if key == "ratio" and cur:
                 cur = min(("0.33", "0.4", "0.5"), key=lambda k: abs(float(k) - float(cur)))
             v = tk.StringVar(value=mp.get(cur, list(mp.values())[0]))
@@ -98,6 +108,7 @@ class StickyDialog:
         for key, v in self.vars.items():
             mp = self.maps[key]
             out[key] = next((k for k, val in mp.items() if val == v.get()), list(mp)[0])
+        out["progress"] = out.get("progress") == "on"
         out["hashtags"] = self.tags.get().strip()
         out["note"] = self.note.get().strip()
         if self.preset is not None:

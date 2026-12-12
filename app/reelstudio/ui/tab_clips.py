@@ -96,6 +96,8 @@ class ClipsTab:
             sub.add_command(label=presets.label(pr), command=lambda l=pr["letter"]: self.app.use_look(
                 self.selected(), l))
         m.add_cascade(label="Use a preset's look", menu=sub)
+        m.add_command(label="Compare all caption styles (one video)",
+                      command=lambda: [self.app.render_every_style(p) for p in self._need()[:1]])
         m.add_command(label="Compare all presets (one video)",
                       command=lambda: [self.app.render_every_preset(p) for p in self._need()])
         m.add_command(label="Post…", command=self.post_selected)

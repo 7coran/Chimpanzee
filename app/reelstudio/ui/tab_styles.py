@@ -66,6 +66,8 @@ class StylesTab:
         ttk.Button(b, text="Delete", command=self._delete).pack(side="left", padx=4)
         ttk.Button(left, text="Use for new clips", command=self._default).pack(fill="x", pady=(6, 0))
         ttk.Button(left, text="Use for all clips in the list", command=self._apply_all).pack(fill="x", pady=(4, 0))
+        ttk.Button(left, text="▶ Compare all on a clip", style="Accent.TButton",
+                   command=lambda: app.compare_looks(styles=True)).pack(fill="x", pady=(8, 0))
         self.def_lbl = ttk.Label(left, style="Muted.TLabel", wraplength=230)
         self.def_lbl.pack(anchor="w", pady=(6, 0))
 

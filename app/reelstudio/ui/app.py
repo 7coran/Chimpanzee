@@ -333,6 +333,7 @@ class App:
         t = tk.Menu(m, tearoff=0)
         t.add_command(label="Presets", command=lambda: self.show_tab("presets"))
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
+        t.add_command(label="Who's-talking test…", command=self.speaker_test)
         t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
         t.add_separator()
@@ -729,8 +730,13 @@ class App:
         title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
         self.jobs.submit("render", title, work, pid, done, fail)
 
-    def compare_looks(self):
-        """Every preset side by side on the clip selected in My clips (or the newest ready one)."""
+    def speaker_test(self):
+        from .speaker_test import SpeakerTest
+        SpeakerTest(self)
+
+    def compare_looks(self, styles=False):
+        """Every preset (or caption style) side by side on the clip selected in My clips (or the newest ready
+        one)."""
         sel = [p for p in self.clips.selected() if (self.projects[p].get("status") or {}).get("captions") == "done"]
         if not sel:
             ready = [p for p in self.projects.values() if (p.get("status") or {}).get("captions") == "done"]
@@ -739,8 +745,8 @@ class App:
         if not sel:
             messagebox.showinfo(APP_NAME, "Get a clip first - the comparison is made from one of your clips.")
             return
-        self.render_every_preset(sel[0])
-        self.status(f"Making every look of '{self.projects[sel[0]]['name']}' side by side - it opens when it's done")
+        (self.render_every_style if styles else self.render_every_preset)(sel[0])
+        self.status(f"Making '{self.projects[sel[0]]['name']}' side by side - it opens when it's done")
 
     def use_look(self, pids, letter):
         """Right-click → Use a preset's look: apply it to the clips and make their reels again."""
@@ -754,34 +760,48 @@ class App:
 
     def render_every_preset(self, pid):
         """The clip in every preset, side by side in one video, so you can compare them at a glance."""
+        from .. import presets, sticky
+        v = []
+        for pr in presets.load():
+            p = self.projects[pid]
+            v.append((pr["letter"], pr["name"], sticky.short_note(pr.get("settings") or {}, self.styles),
+                      sticky.changes_for({"preset": pr["letter"], "platform": "youtube"}, p)))
+        self._render_variants(pid, v, "all presets")
+
+    def render_every_style(self, pid):
+        """The clip in every caption style (nothing else changed), side by side in one video."""
+        v = [(str(i + 1), st["name"].split(" (")[0], (st["name"].split(" (", 1) + [""])[1].rstrip(")"),
+              {"style_id": st["id"], "captions_on": True}) for i, st in enumerate(self.styles)]
+        self._render_variants(pid, v, "all caption styles")
+
+    def _render_variants(self, pid, variants, what):
+        """variants: [(tag, name, note, project changes)] -> one side-by-side video, opened when done."""
         import shutil
         import uuid
-        from .. import ab, presets, sticky
+        from .. import ab
         p = self.projects[pid]
         if (p.get("status") or {}).get("captions") != "done":
             messagebox.showinfo(APP_NAME, "Make this clip's captions first (right-click → Make captions).")
             return
-        items = presets.load()
         base = render.output_name(p, self.settings)
-        out = base.with_name(f"{base.stem} - all presets.mp4")
+        out = base.with_name(f"{base.stem} - {what}.mp4")
         tmp = paths.WORK_DIR / ("compare-" + uuid.uuid4().hex[:8])
 
         def work(job, progress):
             tmp.mkdir(parents=True, exist_ok=True)
             vids, labels, notes = [], [], []
             try:
-                n = len(items)
-                for k, pr in enumerate(items):
+                n = len(variants)
+                for k, (tag, name, note, ch) in enumerate(variants):
                     if job.cancel.cancelled:
                         raise RuntimeError("Cancelled")
-                    vp = ab.apply(p, sticky.changes_for({"preset": pr["letter"], "platform": "youtube"}, p))
-                    v = tmp / f"{pr['letter']}.mp4"
-                    render.render(vp, v, dict(self.settings.data, save_srt=False), self.styles,
-                                  lambda f, m, k=k: progress((k + (f or 0)) / (n + 1),
-                                                             f"{pr['letter']} {pr['name']}: {m or ''}"), job.cancel)
+                    v = tmp / f"{k:02d}.mp4"
+                    render.render(ab.apply(p, ch), v, dict(self.settings.data, save_srt=False), self.styles,
+                                  lambda f, m, k=k, name=name: progress((k + (f or 0)) / (n + 1),
+                                                                        f"{name}: {m or ''}"), job.cancel)
                     vids.append(v)
-                    labels.append(f"{pr['letter']}  {pr['name']}")
-                    notes.append(sticky.short_note(pr.get("settings") or {}, self.styles))
+                    labels.append(f"{tag}  {name}")
+                    notes.append(note)
                 return render.compare_grid(vids, labels, out, self.settings,
                                            lambda f, m: progress((n + (f or 0)) / (n + 1), m), job.cancel,
                                            notes=notes)
@@ -789,11 +809,11 @@ class App:
                 shutil.rmtree(tmp, ignore_errors=True)
 
         def done(job):
-            self.status(f"All presets side by side: {job.result}")
+            self.status(f"Side by side: {job.result}")
             open_path(job.result)
 
-        self.jobs.submit("render", f"Rendering {p['name']} in all {len(items)} presets", work, pid, done,
-                         lambda job, e: self.error("Rendering the preset comparison failed", e))
+        self.jobs.submit("render", f"Rendering {p['name']} in {what}", work, pid, done,
+                         lambda job, e: self.error("Rendering the comparison failed", e))
 
     # ------------------------------------------------------------------ posting
     def post(self, pids, account_ids, review, overrides=None):

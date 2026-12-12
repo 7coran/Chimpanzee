@@ -84,6 +84,11 @@ Pick the look new reels get on Clips -> Upload -> "New reels look like". Account
 use theirs. To see them all at once: "Compare every look on a clip" (Upload), "Compare all on a clip"
 (Presets window) or My clips -> right-click -> Compare all presets. Right-click -> Use a preset's look
 changes one clip.
+MAKING YOUR OWN LOOK: Presets window -> pick the closest one -> Copy -> Edit... (captions, layout, face
+size, gameplay, zooms, progress bar, title). Caption styles window -> Compare all on a clip shows every
+caption style side by side (also My clips -> right-click -> Compare all caption styles).
+WHO'S-TALKING TEST: Tools -> Who's-talking test. Fix who said each line on a clip first (Edit ->
+Transcript), tick the box, run - each detector is scored on how many words it gives the right person.
 PICK THE BEST ONES FOR ME (Get clips): gets only the top new clips, ranked by how fast views came in,
 total views and length. Look for clips -> "Tick the best for me" does the same by hand (Pick column).
 

@@ -127,6 +127,16 @@ class EditTab:
         self._build_hook_tab()
         self._build_transcript_tab()
         self._build_post_tab()
+        self._space_plays(self.frame)
+        self.timeline.configure(takefocus=1)
+        self.frame.bind("<Map>", lambda e: self.timeline.focus_set(), add="+")
+
+    def _space_plays(self, w):
+        """Space anywhere in the editor plays/pauses - it doesn't press whatever button was last clicked."""
+        for c in w.winfo_children():
+            if isinstance(c, (ttk.Button, tk.Button, ttk.Checkbutton, ttk.Radiobutton)):
+                c.bind("<space>", lambda e: (self.toggle_play(), "break")[1])
+            self._space_plays(c)
 
     def _build_layout_tab(self):
         f = ttk.Frame(self.tabs, padding=8)
@@ -450,6 +460,8 @@ class EditTab:
     def seek(self, t, final=True):
         if not self.proj:
             return
+        if final:
+            self.timeline.focus_set()
         if self.player.playing:
             self.player.pause()
             self._set_play_btn()

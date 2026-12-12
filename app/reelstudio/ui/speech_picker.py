@@ -66,6 +66,9 @@ class SpeechPicker(ttk.LabelFrame):
         self.hf_lbl.pack(side="left")
         ttk.Button(hf, text="Hugging Face sign-in…", command=lambda: HFDialog(app, on_done=self.refresh)).pack(
             side="left", padx=8)
+        lk = ttk.Label(hf, text="Which tells voices apart best? Test it", style="Link.TLabel", cursor="hand2")
+        lk.pack(side="left", padx=(12, 0))
+        lk.bind("<Button-1>", lambda e: app.speaker_test())
         self.refresh()
 
     def _current(self):
