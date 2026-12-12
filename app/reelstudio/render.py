@@ -253,7 +253,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
         args += ["-filter_complex", graph, "-map", "[vout]"]
         if info.get("has_audio"):
-            args += audio_map + ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+            args += audio_map + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
         args += ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"), dur)
         args += ["-movflags", "+faststart", "-t", f"{dur:.3f}"]
         tmp_out = d / "out.mp4"

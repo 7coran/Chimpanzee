@@ -158,6 +158,9 @@ class EditTab:
         self.style_cb = ttk.Combobox(f, textvariable=self.style_var, state="readonly", width=36)
         self.style_cb.grid(row=1, column=1, sticky="w", padx=6, pady=(6, 0))
         self.style_cb.bind("<<ComboboxSelected>>", lambda e: self._caps_changed())
+        lk = ttk.Label(f, text="Change how styles look…", style="Link.TLabel", cursor="hand2")
+        lk.grid(row=1, column=2, sticky="w", pady=(6, 0))
+        lk.bind("<Button-1>", lambda e: self.app.show_tab("styles"))
         ttk.Label(f, text="Position").grid(row=2, column=0, sticky="w", pady=(6, 0))
         cb = ttk.Combobox(f, textvariable=self.pos_var, values=list(CAPTION_POSITIONS.values()), state="readonly",
                           width=36)
@@ -169,7 +172,7 @@ class EditTab:
         self.eng_lbl = ttk.Label(f, style="Muted.TLabel")
         self.eng_lbl.grid(row=4, column=1, sticky="w", padx=6, pady=(6, 0))
         sp = ttk.LabelFrame(f, text=" Speakers (name and colour) ", padding=6)
-        sp.grid(row=0, column=2, rowspan=6, sticky="nw", padx=(24, 0))
+        sp.grid(row=0, column=3, rowspan=6, sticky="nw", padx=(24, 0))
         self.spk_frame = sp
 
     def _build_hook_tab(self):
@@ -305,7 +308,7 @@ class EditTab:
         e = ttk.Entry(f, textvariable=self.ptags, width=70)
         e.grid(row=2, column=1, sticky="w", padx=6, pady=(6, 0))
         e.bind("<FocusOut>", lambda ev: self._save_post_text())
-        ttk.Label(f, text="Leave the caption or hashtags empty to use the defaults from the Post to tab. "
+        ttk.Label(f, text="Leave the caption or hashtags empty to use the defaults from Clips → Upload. "
                           "YouTube uses the title; TikTok/Instagram/Facebook use the caption (or the title if empty).",
                   style="Muted.TLabel", wraplength=700).grid(row=3, column=1, sticky="w", padx=6, pady=(6, 0))
 

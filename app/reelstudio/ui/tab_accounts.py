@@ -19,12 +19,15 @@ class AccountsTab:
         ttk.Button(bar, text="Open its browser", command=self.open_browser).pack(side="left")
         ttk.Button(bar, text="Check sign-in", command=self.check).pack(side="left", padx=6)
         ttk.Button(bar, text="Rename", command=self.rename).pack(side="left")
-        ttk.Button(bar, text="Preset…", command=self.pick_preset).pack(side="left", padx=6)
+        ttk.Button(bar, text="Change preset…", command=self.pick_preset).pack(side="left", padx=6)
+        lk = ttk.Label(bar, text="What each preset does", style="Link.TLabel", cursor="hand2")
+        lk.pack(side="left", padx=(6, 0))
+        lk.bind("<Button-1>", lambda e: app.show_tab("presets"))
         ttk.Button(bar, text="Remove", command=self.remove).pack(side="right")
         wrap = ttk.Frame(self.frame)
-        wrap.pack(fill="both", expand=True, pady=8)
+        wrap.pack(fill="both", expand=True, pady=6)
         self.tree = ttk.Treeview(wrap, columns=("platform", "status", "last", "preset", "sticky"),
-                                 show="tree headings", height=8)
+                                 show="tree headings", height=4)
         self.tree.heading("#0", text="Post here · Account")
         self.tree.column("#0", width=230)
         for c, t, w in (("platform", "Platform", 120), ("status", "Status", 100), ("last", "Last posted", 120),
@@ -41,8 +44,8 @@ class AccountsTab:
                                     "or Facebook normally.")
         self.ticked = app.settings.get("home_accounts")   # None = every account
 
-        opts = ttk.LabelFrame(self.frame, text=" Posting ", padding=8)
-        opts.pack(fill="x")
+        opts = ttk.Frame(self.frame)
+        opts.pack(fill="x", side="bottom", before=wrap, pady=(4, 0))   # stays visible when space is short
         s = app.settings
         from .tab_home import GAPS
         ttk.Label(opts, text="New reels go up").grid(row=0, column=0, sticky="w")
@@ -51,38 +54,39 @@ class AccountsTab:
         cb.grid(row=0, column=1, sticky="w", padx=6)
         cb.bind("<<ComboboxSelected>>", lambda e: s.set("home_gap", dict(GAPS)[self.gap.get()]))
         self.review = tk.BooleanVar(value=bool(s.get("home_review") or s.get("review_before_post")))
-        ttk.Checkbutton(opts, text="Let me check each post first (everything's filled in, I click Post)",
-                        variable=self.review, command=self._review_changed).grid(row=0, column=2, sticky="w", padx=(12, 0))
-        ttk.Label(opts, text="YouTube visibility").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(opts, text="Let me check each post first", variable=self.review,
+                        command=self._review_changed).grid(row=0, column=6, sticky="w", padx=(18, 0))
+        ttk.Label(opts, text="YouTube").grid(row=0, column=2, sticky="w", padx=(18, 0))
         self.vis = tk.StringVar(value=s.get("yt_visibility", "public").title())
         cb = ttk.Combobox(opts, textvariable=self.vis, values=["Public", "Unlisted", "Private"], state="readonly",
                           width=12)
-        cb.grid(row=1, column=1, sticky="w", padx=6, pady=(6, 0))
+        cb.grid(row=0, column=3, sticky="w", padx=6)
         cb.bind("<<ComboboxSelected>>", lambda e: s.set("yt_visibility", self.vis.get().lower()))
-        ttk.Label(opts, text="Default caption").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opts, text="Caption").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.cap = tk.StringVar(value=s.get("default_caption", ""))
-        e = ttk.Entry(opts, textvariable=self.cap, width=70)
-        e.grid(row=2, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
+        e = ttk.Entry(opts, textvariable=self.cap)
+        e.grid(row=1, column=1, columnspan=3, sticky="ew", padx=6, pady=(6, 0))
         e.bind("<FocusOut>", lambda ev: s.set("default_caption", self.cap.get().strip()))
-        ttk.Label(opts, text="Default hashtags").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opts, text="Hashtags").grid(row=1, column=4, sticky="w", padx=(18, 0), pady=(6, 0))
         self.tags = tk.StringVar(value=s.get("default_hashtags", ""))
-        e = ttk.Entry(opts, textvariable=self.tags, width=70)
-        e.grid(row=3, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
+        e = ttk.Entry(opts, textvariable=self.tags)
+        e.grid(row=1, column=5, columnspan=2, sticky="ew", padx=6, pady=(6, 0))
+        opts.columnconfigure(1, weight=1)
+        opts.columnconfigure(5, weight=1)
         e.bind("<FocusOut>", lambda ev: s.set("default_hashtags", self.tags.get().strip()))
-        ttk.Label(opts, text="Browser").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opts, text="Browser").grid(row=0, column=4, sticky="w", padx=(18, 0))
         self.br = tk.StringVar(value={"auto": "Edge (or Chrome)", "edge": "Microsoft Edge",
                                       "chrome": "Google Chrome"}.get(s.get("browser", "auto"), "Edge (or Chrome)"))
         cb = ttk.Combobox(opts, textvariable=self.br, values=["Edge (or Chrome)", "Microsoft Edge", "Google Chrome"],
                           state="readonly", width=18)
-        cb.grid(row=4, column=1, sticky="w", padx=6, pady=(6, 0))
+        cb.grid(row=0, column=5, sticky="w", padx=6)
         cb.bind("<<ComboboxSelected>>", lambda e: s.set("browser", {"Microsoft Edge": "edge", "Google Chrome": "chrome"}
                                                          .get(self.br.get(), "auto")))
-        ttk.Label(self.frame, style="Muted.TLabel", wraplength=1000, justify="left",
-                  text="Each account has its own private browser profile, so you can add several accounts per "
-                       "platform and stay signed in to all of them. Reel Studio posts through the normal upload "
-                       "pages, the same way you would. Sites sometimes change their pages; if a step fails, the "
-                       "browser is left open so you can finish by hand, and a screenshot goes in the logs folder."
-                  ).pack(anchor="w", pady=(8, 0))
+        from .tooltip import tip
+        tip(e, "Used when a clip's own post text is empty (Edit → Post text).")
+        tip(self.tree, "Each account has its own private browser profile, so you can add several per site and stay "
+                       "signed in to all of them. Posting goes through the normal upload pages. If a step fails, "
+                       "the browser is left open so you can finish by hand.")
         self.refresh()
 
     def _review_changed(self):

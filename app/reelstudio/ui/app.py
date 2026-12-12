@@ -82,12 +82,28 @@ class App:
         self.presets_tab = None
         self.clips = ClipsTab(self.cnb, self)
         self.edit = EditTab(self.cnb, self)
-        self.style_tab = StylesTab(self.cnb, self)
+        # Presets and caption styles are opened from where they're used (Upload, Edit, Tools), not tabs
+        self.windows = {"presets": self._tool_window("Presets", (1180, 820)),
+                        "styles": self._tool_window("Caption styles", (1250, 800))}
+        self.style_tab = StylesTab(self.windows["styles"], self)
+        self.style_tab.frame.pack(fill="both", expand=True)
         self.engines = EnginesTab(self.snb, self)
-        self.ab_tab = ABTab(self.cnb, self)
-        self.accounts_tab = AccountsTab(self.cnb, self)
+        # Upload: where reels get posted (top) and A/B tests (below)
+        self.upload_box = ttk.Frame(self.cnb, padding=(6, 6, 6, 4))
+        self.upload_pane = ttk.PanedWindow(self.upload_box, orient="vertical")
+        self.upload_pane.pack(fill="both", expand=True)
+        post_box = ttk.LabelFrame(self.upload_pane, text=" Post to ", padding=(4, 2, 4, 4))
+        ab_box = ttk.LabelFrame(self.upload_pane, text=" A/B tests ", padding=(4, 2, 4, 4))
+        self.ab_tab = ABTab(ab_box, self)
+        self.ab_tab.frame.pack(fill="both", expand=True)
+        self.accounts_tab = AccountsTab(post_box, self)
+        self.accounts_tab.frame.pack(fill="both", expand=True)
+        self.upload_pane.add(post_box, weight=2)
+        self.upload_pane.add(ab_box, weight=3)
+        self.upload_box.bind("<Map>", lambda e: self._size_upload(), add="+")
         self.settings_tab = SettingsTab(self.snb, self)
-        self.presets_tab = PresetsTab(self.cnb, self)
+        self.presets_tab = PresetsTab(self.windows["presets"], self)
+        self.presets_tab.frame.pack(fill="both", expand=True)
         from ..moments.ui.app import App as MomentsApp
         self.moments = MomentsApp(self, self.cnb)
         self.home = HomeTab(self.cnb, self)
@@ -107,15 +123,11 @@ class App:
             self.stream_watch.watch(self.settings.get("twitch_channel"))   # the channel on Get clips (clippers too)
         # key: (frame, label, notebook it sits in). "edit" and "styles" appear when they're needed
         # (or always, with View > Show all tabs).
-        # Clips sub-tabs, in the order you'd use them: set up once, then get clips and watch them go
-        self.tabs = {"accounts": (self.accounts_tab.frame, "Post to", self.cnb),
-                     "presets": (self.presets_tab.frame, "Presets", self.cnb),
-                     "styles": (self.style_tab.frame, "Caption styles", self.cnb),
-                     "home": (self.home.frame, "Get clips", self.cnb),
-                     "recent": (self.home.recent_frame, "Recent", self.cnb),
+        # Clips sub-tabs, in the order you'd use them: get clips, look them over, upload
+        self.tabs = {"home": (self.home.frame, "Get clips", self.cnb),
                      "clips": (self.clips.frame, "My clips", self.cnb),
                      "edit": (self.edit.frame, "Edit", self.cnb),
-                     "ab": (self.ab_tab.frame, "A/B tests", self.cnb),
+                     "upload": (self.upload_box, "Upload", self.cnb),
                      "moments": (self.moments.frame, "Find moments in VODs", self.cnb),
                      "settings": (self.settings_tab.frame, "General", self.snb),
                      "engines": (self.engines.frame, "Speech engines", self.snb)}
@@ -124,7 +136,7 @@ class App:
         self.advanced = ("edit",)
         self._layout_tabs()
         self._guides()
-        self.cnb.select(self.home.frame if self.accounts else self.accounts_tab.frame)
+        self.cnb.select(self.home.frame)
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=4, pady=(2, 4))
         self.status_var = tk.StringVar(value="Ready")
@@ -147,9 +159,11 @@ class App:
             pass
         if self.tts:
             self.tts.apply_theme()
-        self.home.tree.tag_configure("bad", foreground=theme.current["bad"])
-        self.home.tree.tag_configure("ok", foreground=theme.current["ok"])
+        for t in (self.home.tree, self.clips.tree):
+            t.tag_configure("bad", foreground=theme.current["bad"])
+            t.tag_configure("ok", foreground=theme.current["ok"])
         self.home.refresh()
+        self.clips.refresh()
 
     def _layout_tabs(self):
         show_all = bool(self.settings.get("advanced_tabs"))
@@ -176,16 +190,29 @@ class App:
             self.nb.select(cur)
 
     # a quiet line under each Clips tab: what this step is for, and a link to the next one
-    GUIDE = {"accounts": ("Step 1 · Tick where new reels get posted. Each account cuts them with its own preset.",
-                          "presets"),
-             "presets": ("Step 2 · How reels are cut for each site. Click one to see it on a real clip.", "styles"),
-             "styles": ("Step 3 · How captions look. Presets pick from these.", "home"),
-             "home": ("Step 4 · Pull clips from Twitch. Each becomes a reel and goes to the ticked accounts.",
-                      "recent"),
-             "recent": ("Step 5 · What's being made and posted. Double-click to edit, right-click for more.", "clips"),
-             "clips": ("Every reel you've made. Double-click one to edit it.", "ab"),
-             "ab": ("Post one clip two ways and see which does better.", None),
+    GUIDE = {"home": ("Step 1 · Pull clips from Twitch. Each one becomes a reel with captions.", "clips"),
+             "clips": ("Step 2 · Every reel you've got, newest first. Double-click to edit; right-click to play, "
+                       "post or compare presets.", "upload"),
+             "upload": ("Step 3 · Tick where reels go and the preset each account uses. Test two versions "
+                        "below.", None),
              "moments": ("Extra · Find clip-worthy moments in a whole stream; they land in My clips.", "clips")}
+    ALIASES = {"accounts": "upload", "ab": "upload", "recent": "clips"}
+
+    def _size_upload(self):
+        if getattr(self, "_upload_sized", False):
+            return
+        self._upload_sized = True
+        self.root.after(50, lambda: self.upload_pane.sashpos(0, max(230, int(self.upload_pane.winfo_height() * 0.38))))
+
+    def _tool_window(self, title, size):
+        win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.title(f"{title} - Reel Studio")
+        w, h = size
+        win.geometry(f"{min(w, self.root.winfo_screenwidth() - 60)}x{min(h, self.root.winfo_screenheight() - 100)}")
+        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        win.bind("<Escape>", lambda e: win.withdraw())
+        return win
 
     def _guides(self):
         for key, (text, nxt) in self.GUIDE.items():
@@ -204,6 +231,13 @@ class App:
                 bar.grid(row=max(rows, 1) + 50, column=0, columnspan=max(cols, 1), sticky="ew", pady=(6, 0))
 
     def show_tab(self, key):
+        if key in getattr(self, "windows", {}):
+            win = self.windows[key]
+            win.deiconify()
+            win.lift()
+            win.focus_force()
+            return
+        key = self.ALIASES.get(key, key)
         if key == "tts":
             if str(self.tts_frame) not in self.nb.tabs():
                 self.nb.insert(0, self.tts_frame, text="  Chat TTS  ")
@@ -297,6 +331,7 @@ class App:
                                            self._layout_tabs()))
         m.add_cascade(label="View", menu=v, underline=0)
         t = tk.Menu(m, tearoff=0)
+        t.add_command(label="Presets", command=lambda: self.show_tab("presets"))
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
         t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
@@ -820,7 +855,7 @@ class App:
             if out and not opts.get("auto") and not messagebox.askyesno(
                     APP_NAME, "These accounts may need signing in again:\n" + "\n".join(out) +
                     "\n\nCarry on anyway? (Posts to them fail if they're signed out; try again from the "
-                    "Recent list after signing in.)"):
+                    "My clips list after signing in.)"):
                 return
         settings = self.settings
         result = {"found": 0, "skipped": 0}

@@ -138,12 +138,13 @@ def pick_encoder(pref="auto"):
 
 
 QUALITY = {
-    # name: (nvenc cq, x264 crf, max Mbit/s). The sites all re-compress uploads, so "high" gives them a
-    # near-lossless 1080x1920 to start from (YouTube suggests ~12 Mbit/s for 1080p60; more costs nothing
-    # but upload time), while staying far under every size limit.
-    "high": (19, 18, 20),
-    "balanced": (23, 21, 12),
-    "small": (27, 24, 8),
+    # name: (nvenc cq, x264 crf, max Mbit/s). Twitch clips arrive at well under 1 Mbit/s and every site
+    # re-compresses uploads, so past this point extra bits only copy the source's own blockiness.
+    # Measured on a real clip: x264 CRF 22 matched the old CRF 18 render (SSIM 0.995, PSNR 46 dB) at half the
+    # size; the graphics-card encoder needs a couple more steps of CQ for the same size.
+    "high": (25, 22, 8),
+    "balanced": (28, 24, 6),
+    "small": (31, 26, 4),
 }
 TIKTOK_PHONE_LIMIT_MB = 280   # the smallest upload limit of the four sites (TikTok app: 287 MB)
 

@@ -14,7 +14,7 @@ DEFAULTS = {
     "encoder": "auto",            # auto / nvenc / x264
     "fps": "source",              # source / 30 / 60
     "loudnorm": True,
-    "save_srt": True,
+    "save_srt": False,
     "parallel_renders": 1,
     "auto_pipeline": True,        # face + transcribe + render when clips are added
     "default_layout": "split_top",
@@ -87,6 +87,9 @@ class Settings:
             # wasn't on offer, so start everyone on the engine that won the test
             self.data["asr_engine"] = "cohere2"
             self.data["ui_version"] = 3
+        if int(self.data.get("ui_version") or 0) < 4:
+            self.data["save_srt"] = False      # subtitle files are now opt-in (Settings → General)
+            self.data["ui_version"] = 4
         if not self.data.get("output_dir"):
             self.data["output_dir"] = str(paths.default_output_dir())
         self._backup_once()

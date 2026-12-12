@@ -65,9 +65,10 @@ THE LAYOUT
 ----------
 Three tabs: Chat TTS | Clips | Settings. Streamers use both; clippers (people who clip
 a streamer) just use Clips.
-  Clips    In the order you use them: Post to, Presets, Caption styles, Get clips, Recent,
-           My clips, A/B tests, Find moments in VODs (Edit opens when you edit a clip).
-           Each tab's bottom line says what it's for, with a "Next" link.
+  Clips    Get clips -> My clips -> Upload, plus Find moments in VODs (Edit opens when you
+           edit a clip). Each tab's bottom line says what it's for, with a "Next" link.
+           Upload = which accounts reels go to (and each one's preset) + A/B tests.
+           Presets and Caption styles open as their own windows (Upload, Edit, Tools menu).
   Settings General (appearance, videos, quality) and Speech engines.
 
 
@@ -77,7 +78,7 @@ TO COMPARE PRESETS: My clips -> right-click a clip -> Render in every preset.
 
 THE QUICK WAY: CLIPS -> GET CLIPS
 ---------------------------------
-1. Post to: press "Add account...", pick the site and sign in normally in the
+1. Upload: press "Add account...", pick the site and sign in normally in the
    window that opens. Tick the accounts new reels should go to. Each account has a
    preset; double-click it to change. Spacing between posts and "Let me check each
    post first" are here too.
@@ -279,7 +280,7 @@ opens the list; "Gather them when my stream ends" turns the automatic check off.
 
 ACCOUNTS AND POSTING
 --------------------
-Clips -> Post to -> Add account -> pick the platform, give it a name -> Open sign-in.
+Clips -> Upload -> Add account -> pick the platform, give it a name -> Open sign-in.
 A browser window opens: log in the normal way (2-step codes and passkeys work).
 Add as many accounts per platform as you like; each one has its own private browser
 profile and stays signed in.

@@ -29,24 +29,29 @@ class ClipsTab:
         ttk.Button(bar, text="Show in folder", command=self.folder_selected).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="Remove", command=self.remove_selected).pack(side="right")
         self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_pipeline")))
-        ttk.Checkbutton(bar, text="Do everything automatically when clips are added", variable=self.auto_var,
-                        command=lambda: app.settings.set("auto_pipeline", self.auto_var.get())
-                        ).pack(side="right", padx=12)
+        cb = ttk.Checkbutton(bar, text="Make reels automatically", variable=self.auto_var,
+                             command=lambda: app.settings.set("auto_pipeline", self.auto_var.get()))
+        cb.pack(side="right", padx=12)
+        from .tooltip import tip
+        tip(cb, "When you add a clip: find the facecam, make captions and render the reel, all by itself.")
 
-        cols = ("len", "face", "caps", "video", "posted")
+        cols = ("by", "views", "len", "made", "state", "posted")
         wrap = ttk.Frame(self.frame)
         wrap.pack(fill="both", expand=True, pady=(8, 0))
         self.tree = ttk.Treeview(wrap, columns=cols, show="tree headings", selectmode="extended")
         self.tree.heading("#0", text="Clip")
         self.tree.column("#0", width=330)
-        for c, t, w in (("len", "Length", 70), ("face", "Facecam", 170), ("caps", "Captions", 220),
-                        ("video", "Video", 170), ("posted", "Posted", 240)):
+        for c, t, w in (("by", "Clipped by", 120), ("views", "Views", 55), ("len", "Length", 60),
+                        ("made", "Made", 90), ("state", "Where it's at", 260), ("posted", "Posted to", 260)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+        from . import theme
+        self.tree.tag_configure("bad", foreground=theme.current["bad"])
+        self.tree.tag_configure("ok", foreground=theme.current["ok"])
         self.tree.bind("<Double-1>", lambda e: self.edit_selected())
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
         self.tree.bind("<Button-3>", self._menu)
@@ -72,6 +77,16 @@ class ClipsTab:
             self.tree.selection_set(row)
         m = tk.Menu(self.tree, tearoff=0)
         m.add_command(label="Edit", command=self.edit_selected)
+        p = self.app.projects.get((self.selected() or [None])[0]) or {}
+        if p.get("output") and Path(p["output"]).exists():
+            m.add_command(label="Play the reel", command=lambda: open_path(p["output"]))
+            m.add_command(label="Show in folder", command=lambda: show_in_folder(p["output"]))
+        for x in p.get("posts") or []:
+            if x.get("url"):
+                m.add_command(label=f"Open post on {x.get('label', '')}", command=lambda u=x["url"]: open_path(u))
+        if any(x.get("status") == "failed" for x in p.get("posts") or []):
+            m.add_command(label="Try the failed posts again", command=lambda: self.app.retry_posts(p["id"]))
+        m.add_separator()
         m.add_command(label="Find the face again", command=lambda: [self.app.analyse(p) for p in self.selected()])
         m.add_command(label="Make captions", command=self.transcribe_selected)
         m.add_command(label="Render", command=self.render_selected)
@@ -97,15 +112,24 @@ class ClipsTab:
             self.tree.selection_set(pid)
             self.tree.see(pid)
 
+    def _order(self):
+        """Newest first: clips got from Twitch by when they came in, added files by when they were added."""
+        ids = list(self.app.projects)
+        pos = {pid: i for i, pid in enumerate(ids)}
+        return sorted(ids, key=lambda k: (-((self.app.projects[k].get("origin") or {}).get("time") or 0), -pos[k]))
+
     def refresh(self):
         have = set(self.tree.get_children())
-        want = list(self.app.projects)
+        want = self._order()
         for i in have - set(want):
             self.tree.delete(i)
         for pid in want:
             if not self.tree.exists(pid):
                 self.tree.insert("", "end", iid=pid, text=self.app.projects[pid]["name"])
             self.update_row(pid)
+        for i, pid in enumerate(want):
+            if self.tree.index(pid) != i:
+                self.tree.move(pid, "", i)
         if want:
             self.empty.place_forget()
         else:
@@ -150,7 +174,26 @@ class ClipsTab:
                 posted = "Failed"
         else:
             posted = "—"
-        self.tree.item(pid, text=p["name"], values=(fmt_time(p["info"]["duration"]), face, caps, video, posted or "—"))
+        state, auto_posted, tag = "", "", ""
+        home = getattr(self.app, "home", None)
+        if home and p.get("origin"):
+            state, auto_posted, tag, _ = home.status_of(p)
+        busy = [x for x in ((face, "analyse"), (caps, "speech"), (video, "render")) if x[1] in jobs]
+        if busy or "post" in jobs:
+            state = busy[0][0] if busy else posted
+        elif st.get("captions") in ("failed", "needs_engine"):
+            state, tag = caps, "bad"
+        elif not state:
+            state = ("Ready" if st.get("render") == "done" else "Captions done" if st.get("captions") == "done"
+                     else f"Facecam: {face}" if st.get("face") != "found" else "Added")
+            if st.get("render") == "done":
+                tag = "ok"
+        o = p.get("origin") or {}
+        from .. import importer
+        self.tree.item(pid, text=p.get("title") or p["name"], tags=(tag,) if tag else (),
+                       values=(o.get("by") or "—", o.get("views", ""), fmt_time(p["info"]["duration"]),
+                               importer.ago(o.get("created")) if o.get("created") else "", state,
+                               auto_posted or (posted if posted != "—" else "") or "—"))
 
     # ------------------------------------------------------------------ actions
     def _need(self):

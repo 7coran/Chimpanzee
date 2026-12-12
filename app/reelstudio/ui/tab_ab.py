@@ -234,7 +234,7 @@ class ABTab:
             messagebox.showinfo("Reel Studio", "Render the versions first.")
             return
         if not self.app.accounts:
-            messagebox.showinfo("Reel Studio", "Add your accounts on the Post to tab first.")
+            messagebox.showinfo("Reel Studio", "Add your accounts under Clips → Upload first.")
             return
         PostTestDialog(self, t)
 
@@ -333,7 +333,7 @@ class QuickTestDialog:
                 anchor="w")
             self.acc[a["id"]] = v
         if not app.accounts:
-            ttk.Label(box, text="No accounts yet - add them on the Post to tab.").pack(anchor="w")
+            ttk.Label(box, text="No accounts yet - add them under Clips → Upload.").pack(anchor="w")
         ttk.Label(f, wraplength=460, justify="left", style="Muted.TLabel", text=(
             "2+ accounts: each gets a different version at the same time (fairest).  1 account: every version goes "
             "there - as Instagram Trial Reels together, or a day apart on other sites.  You'll be reminded to enter "
