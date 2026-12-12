@@ -146,3 +146,57 @@ def panel_aspect(layout, ratio, which):
     if not box:
         return None
     return box[2] / box[3]
+
+
+# ---------------------------------------------------------------------------- chat overlay
+CHAT_W = 0.42          # default width of the chat panel (share of the reel's width)
+SAFE_X1 = OUT_W - 150  # TikTok / Shorts put their buttons down the right-hand side
+SAFE_Y0, SAFE_Y1 = 150, 1300    # the app's top tabs; the caption text and progress bar at the bottom
+
+
+def chat_panel(layout, ratio, aspect, caption_pos="split", place=None):
+    """Where the chat goes on the 1080x1920 reel: (x, y, w, h), its shape kept (aspect = w / h of the chat box).
+
+    place=[cx, cy, w] (shares of the reel, set by dragging it on the preview) puts it there; otherwise it goes
+    on the gameplay, on the left, clear of the facecam, the captions and the app's buttons."""
+    aspect = max(0.2, min(5.0, float(aspect or 1.0)))
+    if place:
+        cx, cy, wf = (float(v) for v in place)
+        w = max(120.0, min(OUT_W, wf * OUT_W))
+        h = w / aspect
+        if h > OUT_H * 0.7:
+            h = OUT_H * 0.7
+            w = h * aspect
+        x = min(max(cx * OUT_W - w / 2, 0), OUT_W - w)
+        y = min(max(cy * OUT_H - h / 2, 0), OUT_H - h)
+        return [even(x), even(y), even(w), even(h)]
+    p = panels(layout, ratio)
+    area = p["game"] or p["face"]
+    ax0, ay0 = max(area[0], 36), max(area[1], SAFE_Y0)
+    ax1, ay1 = min(area[0] + area[2], SAFE_X1), min(area[1] + area[3], SAFE_Y1)
+    avoid = []
+    cy = caption_y(layout, ratio, caption_pos)
+    avoid.append((0, cy - 120, OUT_W, 240))
+    if layout == "face_bubble":
+        fx, fy, fw, fh = p["face"]
+        avoid.append((fx - 20, fy - 20, fw + 40, fh + 40))
+
+    def hits(r):
+        return any(r[0] < a[0] + a[2] and a[0] < r[0] + r[2] and r[1] < a[1] + a[3] and a[1] < r[1] + r[3]
+                   for a in avoid)
+
+    w = OUT_W * CHAT_W
+    for _ in range(6):
+        h = w / aspect
+        if h > OUT_H * 0.3:
+            h = OUT_H * 0.3
+            w = h * aspect
+        ys = [ay0, ay1 - h] + [a[1] + a[3] + 16 for a in avoid] + [a[1] - h - 16 for a in avoid]
+        for x in (ax0, ax1 - w):
+            for y in sorted(ys):
+                r = (x, y, w, h)
+                if ax0 <= x and x + w <= ax1 + 1 and ay0 <= y and y + h <= ay1 + 1 and not hits(r):
+                    return [even(x), even(y), even(w), even(h)]
+        w *= 0.85
+    h = w / aspect
+    return [even(ax0), even(max(0, min(ay0, OUT_H - h))), even(w), even(h)]

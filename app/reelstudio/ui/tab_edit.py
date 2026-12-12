@@ -1236,7 +1236,7 @@ class EditTab:
         lay["game_mode"] = new_mode
         projmod.refresh_boxes(self.proj)
         self.app.project_changed(self.pid)
-        if was_only and new_type != "gameplay_only" and not self.proj.get("analysis"):
+        if was_only and new_type != "gameplay_only" and not projmod.face_scanned(self.proj):
             self.app.analyse(self.pid)
 
     def _region_changed(self, idx=None):

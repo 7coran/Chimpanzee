@@ -17,9 +17,7 @@ DEFAULT = {"tight": False, "cut_pauses": False, "pause": 0.8, "cold_open": None,
            "progress": False,   # thin bar across the top that fills up as the reel plays
            "speed": 1.0,        # play the whole reel faster (1.1 = 10% quicker; pitch stays the same)
            "removed": [],       # [start, end] parts of the clip deleted on the timeline (source time)
-           "splits": [],        # where the timeline was split (source times) - pieces you can delete or trim
-           "fx": [],            # effects: sounds, stickers, text pops, zooms, shakes (see fx.py)
-           "fx_level": "off"}   # Auto effects: off / subtle / normal / lots
+           "splits": []}        # where the timeline was split (source times) - pieces you can delete or trim
 
 
 def settings_of(project):

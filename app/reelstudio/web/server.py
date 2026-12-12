@@ -144,7 +144,7 @@ def project_row(app, p):
             "w": info.get("width") or 0, "h": info.get("height") or 0,
             "captions": (p.get("status") or {}).get("captions"),
             "trim0": float(((p.get("trim") or [0])[0]) or 0), "speed": _speed(p), "segs": _segs(p),
-            "edited": bool(p.get("edit_done")), "fx": len((p.get("edit") or {}).get("fx") or [])}
+            "edited": bool(p.get("edit_done"))}
 
 
 def _segs(p):
@@ -263,7 +263,7 @@ def _look_settings(vals):
 
 
 SETTINGS_KEYS = {"theme", "quality", "fps", "encoder", "parallel_renders", "loudnorm", "save_srt", "update_check",
-                 "chat_tts", "auto_pipeline", "preview_volume", "web_ui"}
+                 "chat_tts", "auto_pipeline", "preview_volume", "web_ui", "show_chat"}
 
 
 def settings_state(app):
@@ -347,8 +347,59 @@ def _key_info(app, p):
         return {"error": str(e)}
 
 
+CHAT_SCANS = set()      # clips being searched for a chat overlay right now
+
+
+def scan_chat(app, pid, force=False):
+    """Look for the stream chat in the background (about a second), the first time a clip is edited."""
+    from .. import chat as chatmod
+    p = app.projects.get(pid)
+    if not p or pid in CHAT_SCANS or (chatmod.scanned(p) and not force):
+        return
+    CHAT_SCANS.add(pid)
+
+    def work():
+        res = chatmod.find_safe(p)
+
+        def done():
+            CHAT_SCANS.discard(pid)
+            q = app.projects.get(pid)
+            if q:
+                chatmod.keep(q, res)
+                app.project_changed(pid)
+        app.jobs.call(done)
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _chat_info(p):
+    from .. import chat as chatmod
+    from ..layout import chat_panel
+    lay = p["layout"]
+    box, on, auto = chatmod.state(p)
+    sc = chatmod.scanned(p)
+    found = bool(sc and sc.get("box"))
+    manual = bool(lay.get("chat_manual") and lay.get("chat_box"))
+    scanning = p["id"] in CHAT_SCANS
+    msg = ("Looking for chat…" if scanning else "Chat box set by hand." if manual else "Chat found." if found
+           else "No chat found." if sc else "")
+    seen = chatmod.visible(box) if box else None
+    panel = chat_panel(lay.get("type", "split_top"), float(lay.get("ratio", 0.4)), seen[2] / max(1, seen[3]),
+                       p.get("caption_pos", "split"), lay.get("chat_place")) if box else None
+    return {"box": box, "seen": seen, "on": on, "auto": auto, "found": found, "manual": manual, "scanning": scanning,
+            "msg": msg, "panel": panel, "placed": bool(lay.get("chat_place")), "default": chatmod.default_on()}
+
+
+def _live_style(app, p):
+    """The caption style as the render uses it (for the editor's live preview)."""
+    from .. import captions
+    st = dict(captions.get_style(app.styles, p.get("style_id") or "bold_pop"), **(p.get("style_overrides") or {}))
+    st["show_sound_tags"] = bool(p.get("sound_tags", True))
+    st["speaker_tint"] = bool(p.get("speaker_tint", True))
+    return st
+
+
 def edit_state(app, pid):
-    from .. import edit as edit_mod, fx as fxmod, project as projmod
+    from .. import edit as edit_mod, project as projmod
     from ..captions import HOOK_STYLES, STYLE_NOTES
     from ..layout import CAPTION_POSITIONS, GAME_MODES, LAYOUTS, SPLITS, panel_aspect
     p = app.projects.get(pid)
@@ -388,8 +439,9 @@ def edit_state(app, pid):
         "cover": projmod.lay_avoid(p), "cover_on": bool(p.get("cover_old_captions", False)),
         "burned": bool(an.get("burned_captions")),
         "regions": [{"label": r["label"], "rect": r["rect"], "kind": r["kind"]} for r in an.get("regions") or []],
-        "faces": len(an.get("faces") or []), "face_msg": face_msg,
+        "faces": len(an.get("faces") or []), "face_msg": face_msg, "chat": _chat_info(p),
         "style_id": p.get("style_id") or "bold_pop", "caption_pos": p.get("caption_pos", "split"),
+        "style": _live_style(app, p),
         "captions_on": bool(p.get("captions_on", True)),
         "engine": (f"Made with {eng_info(tr.get('engine')).get('name', tr.get('engine', '?'))}" +
                    (f" · language: {tr.get('language')}" if tr.get("language") else "")) if words else "No captions yet.",
@@ -399,8 +451,7 @@ def edit_state(app, pid):
                    "type": w.get("type", "word")} for w in words],
         "lines": lines, "segs": [[round(a, 3), round(b, 3)] for a, b in segs],
         "pieces": edit_mod.pieces(p), "removed": ed.get("removed") or [],
-        "fx": [dict(x, label=fxmod.label_of(x.get("asset")) if x.get("asset") else "") for x in fxmod.items(p)],
-        "fx_level": ed.get("fx_level") or "off", "zoom": ed.get("zoom") or "", "progress": bool(ed.get("progress")),
+        "zoom": ed.get("zoom") or "", "progress": bool(ed.get("progress")),
         "channel": (p.get("twitch") or {}).get("channel") or "", "done": bool(p.get("edit_done")),
         "reel_len": edit_mod.duration(segs) / (float(ed.get("speed") or 1) or 1),
         "edit": {k: ed.get(k) for k in ("hook_text", "hook_style", "hook_dur", "tight", "cut_pauses", "pause", "cold_open",
@@ -418,6 +469,7 @@ def edit_state(app, pid):
 def edit_set(app, pid, ch):
     """Apply changes from the editor, with the same side effects as the classic editor's controls."""
     from .. import project as projmod
+    from ..layout import clamp_box
     p = app.projects[pid]
     lay = p["layout"]
     ed = p.setdefault("edit", {})
@@ -427,7 +479,7 @@ def edit_set(app, pid, ch):
             lay["auto"] = False
             p["layout_locked"] = True
             if k == "type":
-                analyse = lay["type"] == "gameplay_only" and v != "gameplay_only" and not p.get("analysis")
+                analyse = lay["type"] == "gameplay_only" and v != "gameplay_only" and not projmod.face_scanned(p)
                 lay["type"] = v
             elif k == "ratio":
                 lay["ratio"] = float(v)
@@ -445,6 +497,20 @@ def edit_set(app, pid, ch):
             lay["game_manual"] = True
         elif k == "cover_rect":
             p["cover_rect"] = [int(round(x)) for x in v]
+        elif k == "chat_on":
+            lay["chat_on"] = bool(v)
+        elif k == "chat_box":
+            lay["chat_box"] = clamp_box(v, p["info"]["width"], p["info"]["height"])
+            lay["chat_manual"] = True
+        elif k == "chat_place":       # [x, y, w] of its centre and width as shares of the reel, or None = automatic
+            lay["chat_place"] = [round(min(1.0, max(0.0, float(x))), 4) for x in v[:3]] if v else None
+        elif k == "chat_add":         # draw it by hand: start from what was found, else the usual spot on the left
+            from .. import chat as chatmod
+            sw, sh = p["info"]["width"], p["info"]["height"]
+            box = chatmod.state(p)[0] or [sw * 0.01, sh * 0.3, sw * 0.24, sh * 0.42]
+            lay["chat_box"] = clamp_box(box, sw, sh)
+            lay["chat_manual"] = True
+            lay["chat_on"] = True
         elif k == "game_region":
             lay["game_region"] = v
             lay["game_manual"] = False
@@ -502,7 +568,7 @@ def edit_set(app, pid, ch):
                 w["w"] = v["w"].strip()
         elif k in ("zoom", "progress"):
             ed[k] = (v if v in ("", "punch", "push") else "") if k == "zoom" else bool(v)
-        elif k.startswith("fx") or k in ("split", "delete_piece", "piece_edge", "restore_cuts", "done"):
+        elif k in ("split", "delete_piece", "piece_edge", "restore_cuts", "done"):
             _edit_timeline(p, ed, k, v)
         else:
             raise ValueError(f"can't change {k} here")
@@ -513,34 +579,9 @@ def edit_set(app, pid, ch):
 
 
 def _edit_timeline(p, ed, k, v):
-    """Pieces (split / delete / trim) and effects (add / change / delete / Auto)."""
-    from .. import edit as edit_mod, fx as fxmod
-    fxl = fxmod.items(p)
-    if k == "fx_add":
-        items = v if isinstance(v, list) else [v]
-        for it in items:
-            base = fxmod.make(it.get("kind", "sticker"), it.get("t", 0), it.get("asset"))
-            base.update({kk: vv for kk, vv in it.items() if kk not in ("id", "auto")})
-            fxl.append(fxmod.clean(base))
-    elif k == "fx_update":         # {"id": ..., any fields}
-        for i, it in enumerate(fxl):
-            if it["id"] == v.get("id"):
-                fxl[i] = fxmod.clean(dict(it, **{kk: vv for kk, vv in v.items() if kk != "id"}, auto=False))
-    elif k == "fx_delete":
-        ids = set(v if isinstance(v, list) else [v])
-        fxl = [it for it in fxl if it["id"] not in ids]
-    elif k == "fx_clear":
-        fxl = [it for it in fxl if v == "auto" and not it["auto"]]
-    elif k in ("fx_level", "fx_auto"):
-        level = v if k == "fx_level" else (ed.get("fx_level") or "normal")
-        if level not in fxmod.LEVELS:
-            raise ValueError("unknown level")
-        if level == "off" and k == "fx_auto":
-            level = "normal"
-        ed["fx_level"] = level
-        ed["fx"] = fxl
-        fxl = fxmod.auto(p, level, seed=None if k == "fx_level" else int(time.time() * 1000) & 0xFFFF)
-    elif k == "split":
+    """Pieces of the timeline: split / delete / trim."""
+    from .. import edit as edit_mod
+    if k == "split":
         t = round(float(v), 3)
         sp = [x for x in (ed.get("splits") or []) if abs(float(x) - t) > 0.05]
         ed["splits"] = sorted(sp + [t])
@@ -581,8 +622,6 @@ def _edit_timeline(p, ed, k, v):
         ed["removed"], ed["splits"] = [], []
     elif k == "done":
         p["edit_done"] = bool(v)
-    if k.startswith("fx"):
-        ed["fx"] = sorted(fxl, key=lambda x: x["t"])
 
 
 # what "Apply to the next clips" copies
@@ -590,14 +629,14 @@ APPLY_PARTS = {
     "layout": "Layout and crop boxes",
     "look": "Caption style and position",
     "timing": "Timing (tight start, cut silences, speed)",
-    "fx": "Effects (Auto effects at the same strength)",
+    "chat": "Chat (on / off, where it goes and how big)",
 }
 
 
 def apply_next(app, pid, n, parts, boxes=True):
-    """Copy this clip's layout / look / timing / effects settings onto the next n clips in the list."""
+    """Copy this clip's layout / chat / look / timing settings onto the next n clips in the list."""
     import copy
-    from .. import fx as fxmod, project as projmod
+    from .. import project as projmod
     rows = sorted(app.projects.values(), key=lambda p: -(p.get("added") or ((p.get("origin") or {}).get("time") or 0)))
     ids = [p["id"] for p in rows]
     if pid not in ids:
@@ -608,13 +647,13 @@ def apply_next(app, pid, n, parts, boxes=True):
     for oid in ids[ids.index(pid) + 1: ids.index(pid) + 1 + max(0, int(n))]:
         p = app.projects[oid]
         ed = p.setdefault("edit", {})
+        same = (p["info"].get("width"), p["info"].get("height")) == (src["info"].get("width"), src["info"].get("height"))
         if "layout" in parts:
             lay, sl = p["layout"], src["layout"]
             for key in ("type", "ratio", "game_mode"):
                 lay[key] = sl.get(key, lay.get(key))
             lay["auto"] = False
             p["layout_locked"] = True
-            same = (p["info"].get("width"), p["info"].get("height")) == (src["info"].get("width"), src["info"].get("height"))
             if boxes and same:      # same stream layout: the facecam and game are in the same places
                 for key in ("face_box", "game_box"):
                     if sl.get(key):
@@ -623,6 +662,13 @@ def apply_next(app, pid, n, parts, boxes=True):
                 lay["game_manual"] = bool(sl.get("game_manual"))
                 lay["face_follow"] = bool(sl.get("face_follow")) and bool(lay.get("face_track"))
             projmod.refresh_boxes(p)
+        if "chat" in parts:      # on / off (or automatic), its place, and a box drawn by hand on a same-size clip
+            lay, sl = p["layout"], src["layout"]
+            lay["chat_on"] = sl.get("chat_on")
+            lay["chat_place"] = list(sl["chat_place"]) if sl.get("chat_place") else None
+            if boxes and same and sl.get("chat_manual") and sl.get("chat_box"):
+                lay["chat_box"] = list(sl["chat_box"])
+                lay["chat_manual"] = True
         if "look" in parts:
             for key in ("style_id", "caption_pos", "captions_on", "style_overrides", "sound_tags", "speaker_tint",
                         "chat_window"):
@@ -635,10 +681,6 @@ def apply_next(app, pid, n, parts, boxes=True):
             for key in ("tight", "cut_pauses", "pause", "speed"):
                 if key in sed:
                     ed[key] = sed[key]
-        if "fx" in parts:
-            level = sed.get("fx_level") or "off"
-            ed["fx_level"] = level
-            ed["fx"] = fxmod.auto(p, level)
         app.project_changed(oid)
         done += 1
     return done
@@ -1295,11 +1337,10 @@ def do_action(app, name, a, s_bridge=None):
         return app.restore_settings() or False
     # ---- edit
     if name == "edit.open" and p:
-        from .. import fx as fxmod
-        fxmod.warm()
         if app.edit.pid != pid:
             app.edit.load(pid)
         app.settings.set("last_edit", pid)
+        scan_chat(app, pid)
         return edit_state(app, pid)
     if name == "edit.set" and p:
         if app.edit.pid != pid:
@@ -1312,22 +1353,6 @@ def do_action(app, name, a, s_bridge=None):
             app.edit.load(pid)
         (app.edit.undo if name == "edit.undo" else app.edit.redo)()
         return edit_state(app, pid)
-    if name == "edit.fx_add_files":
-        from tkinter import filedialog
-        from .. import fx as fxmod
-        files = filedialog.askopenfilenames(title="Add your own stickers and sounds", filetypes=[
-            ("Pictures, GIFs and sounds", " ".join("*" + e for e in sorted(fxmod.IMAGE_EXT | fxmod.SOUND_EXT))),
-            ("All files", "*.*")])
-        return {"added": fxmod.add_files(files or [])}
-    if name == "edit.fx_remove_mine":
-        from .. import fx as fxmod
-        return fxmod.remove_mine(a["name"])
-    if name == "edit.fx_folder":
-        from .. import fx as fxmod
-        fxmod.MINE.mkdir(parents=True, exist_ok=True)
-        from ..util import open_path
-        open_path(fxmod.MINE)
-        return True
     if name == "edit.apply_next" and p:
         n = apply_next(app, pid, int(a.get("n") or 5), set(a.get("parts") or []), bool(a.get("boxes", True)))
         return {"n": n}
@@ -1335,9 +1360,15 @@ def do_action(app, name, a, s_bridge=None):
         p["layout"]["face_manual"] = False
         app.analyse(pid)
         return True
+    if name == "edit.find_chat" and p:
+        p["layout"]["chat_manual"] = False
+        scan_chat(app, pid, force=True)
+        app.project_changed(pid)
+        return edit_state(app, pid)
     if name == "edit.reset_boxes" and p:
         from .. import project as projmod
-        p["layout"]["face_manual"] = p["layout"]["game_manual"] = False
+        p["layout"]["face_manual"] = p["layout"]["game_manual"] = p["layout"]["chat_manual"] = False
+        p["layout"]["chat_place"] = None
         projmod.refresh_boxes(p)
         app.project_changed(pid)
         return edit_state(app, pid)
@@ -1772,13 +1803,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/edit":
                 pid = q.get("pid", [""])[0]
                 return self._send(200, s.bridge.call(lambda: edit_state(s.app, pid)) or {"none": True})
-            if path == "/api/fx_file":
-                from .. import fx as fxmod
-                f = fxmod.asset_path(q.get("a", [""])[0])
-                if not f:
-                    return self._send(404, {"error": "missing"})
-                ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
-                return self._send(200, f.read_bytes(), ctype, {"Cache-Control": "max-age=86400"})
             if path == "/api/wave":
                 return self._wave(q.get("pid", [""])[0])
             if path == "/api/review/stream":
@@ -1878,18 +1902,6 @@ class Handler(BaseHTTPRequestHandler):
                     res = {"prompt": ai_text.make_prompt((body.get("args") or {}).get("idea") or "")}
                 except Exception as e:
                     res = {"error": str(e)}
-                return self._send(200, {"ok": True, "result": res})
-            if u.path == "/api/do" and body.get("action") == "edit.fx_library":
-                from .. import fx as fxmod        # on this thread: getting emote lists mustn't hold up the window
-                a = body.get("args") or {}
-                ch = a.get("channel") or ""
-                try:
-                    if ch and a.get("fetch"):
-                        fxmod.channel_emotes(ch, fetch=True)
-                    res = fxmod.library(ch)
-                except Exception as e:
-                    log.warning("effects library: %s", e)
-                    res = None
                 return self._send(200, {"ok": True, "result": res})
             if u.path == "/api/do" and body.get("action") == "app.check_update":
                 res = _check_update(s)            # on this thread: a network call mustn't hold up the window

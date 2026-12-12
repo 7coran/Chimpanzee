@@ -5,9 +5,12 @@ import shutil
 import uuid
 from pathlib import Path
 
-from . import captions, edit as edit_mod, ffmpeg_tools, paths, project as projmod
-from .layout import BUBBLE, BUBBLE_RADIUS, OUT_H, OUT_W, panels
+from . import captions, chat as chat_mod, edit as edit_mod, ffmpeg_tools, paths, project as projmod
+from .layout import BUBBLE, BUBBLE_RADIUS, OUT_H, OUT_W, chat_panel, panels
 from .util import log, safe_filename
+
+
+CHAT_ALPHA = 0.9        # the chat panel lets a little of the game show through
 
 
 def _job_dir():
@@ -63,11 +66,11 @@ def _sendcmd(d, track, trim_start):
 
 
 def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, src="[0:v]", words=None,
-                extra_base=1, pre=None, fxp=None):
+                extra_base=1, pre=None, shift=0.0):
     """words: captions already on the output timeline (for edited timelines);
     otherwise the project's words are trimmed to the clip range.
-    extra_base: index of the first extra input (bubble mask/ring, then the effects' pictures and sounds).
-    fxp: the effects to draw (from fx_plan), already on this graph's clock."""
+    extra_base: index of the first extra input (the bubble's mask and ring).
+    shift: this graph's clock minus the reel's (a still of an edited timeline)."""
     lay = project["layout"]
     ltype = lay.get("type", "split_top")
     ratio = float(lay.get("ratio", 0.4))
@@ -80,12 +83,10 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
     gb = lay.get("game_box")
     # captions already burned into the clip are left as they are (never blurred)
     cover = projmod.lay_avoid(project)
-    if face_panel and game_panel:
-        chains.append(head + ",split=2[fsrc][gsrc]")
-    elif face_panel:
-        chains.append(head + "[fsrc]")
-    else:
-        chains.append(head + "[gsrc]")
+    chat_box, chat_on, _ = chat_mod.state(project)
+    outs = (["[fsrc]"] if face_panel else []) + (["[gsrc]"] if game_panel or not face_panel else []) + \
+        (["[csrc]"] if chat_on else [])
+    chains.append(head + (f",split={len(outs)}" if len(outs) > 1 else "") + "".join(outs))
     game_in = "[gsrc]"
 
     # gameplay
@@ -138,51 +139,32 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
 
     tail = "[stack]"
     post = []
+    if chat_on:      # the chat, a little see-through, over the picture (it doesn't zoom or shake with it)
+        bx, by, bw, bh = chat_mod.visible(chat_box)
+        px, py, pw, ph = chat_panel(ltype, ratio, bw / max(1, bh), project.get("caption_pos", "split"),
+                                    lay.get("chat_place"))
+        chains.append(f"[csrc]crop={bw}:{bh}:{bx}:{by},scale={pw}:{ph}:flags=lanczos,setsar=1,format=rgba,"
+                      f"colorchannelmixer=aa={CHAT_ALPHA}[chat]")
     ed = edit_mod.settings_of(project)
     segs = edit_mod.segments(project)
     total = max(0.5, edit_mod.duration(segs))
     zoom = ed.get("zoom") or ""
-    fxp = fxp or {}
-    shift = fxp.get("shift", 0.0)
-    bumps = []
+    z = "1"
     if zoom == "punch":
         times = [edit_mod.to_timeline(t, segs) for t in edit_mod.loud_moments(project)]
         bumps = [f"0.14*clip((t-{t + shift - 0.15:.2f})/0.12,0,1)*clip(({t + shift + 1.1:.2f}-t)/0.35,0,1)"
                  for t in times if t is not None]
-    for it in fxp.get("zooms", []):     # zoom punches placed on the timeline
-        a, b = it["at"], it["at"] + it["dur"]
-        bumps.append(f"{it['amount']:.3f}*clip((t-{a - 0.05:.2f})/0.12,0,1)*clip(({b:.2f}-t)/0.3,0,1)")
-    shakes = [f"{it['amount']:.2f}*between(t,{it['at']:.2f},{it['at'] + it['dur']:.2f})*"
-              f"(1-(t-{it['at']:.2f})/{it['dur'] + 0.05:.2f})" for it in fxp.get("shakes", [])]
-    sh = f"min(1,{'+'.join(shakes)})" if shakes else ""
-    if zoom == "push":
-        z = f"(1+0.09*min(t/{total:.3f},1))"
-    else:
         z = f"(1+{'+'.join(bumps)})" if bumps else "1"
-    if sh:    # a shake needs a little room to move in
-        z = f"({z}+0.05*{sh})"
+    elif zoom == "push":
+        z = f"(1+0.09*min(t/{total:.3f},1))"
     if z != "1":
-        # the picture zooms (and shakes), the captions don't (they're added after)
-        cx = f"(iw-{OUT_W})/2*(1+0.9*sin(t*71)*{sh})" if sh else f"(iw-{OUT_W})/2"
-        cy = f"(ih-{OUT_H})/2*(1+0.9*cos(t*53)*{sh})" if sh else f"(ih-{OUT_H})/2"
+        # the picture zooms, the captions don't (they're added after)
         chains.append(f"{tail}scale=w='trunc({OUT_W}*{z}/2)*2':h='trunc({OUT_H}*{z}/2)*2':eval=frame:"
-                      f"flags=bicubic,crop={OUT_W}:{OUT_H}:'{cx}':'{cy}'[zoomed]")
+                      f"flags=bicubic,crop={OUT_W}:{OUT_H}:(iw-{OUT_W})/2:(ih-{OUT_H})/2[zoomed]")
         tail = "[zoomed]"
-    # stickers, emotes and text pops (under the captions)
-    base = extra_base + (2 if ltype == "face_bubble" else 0)
-    for k, it in enumerate(fxp.get("images", [])):
-        a, b = it["at"], it["at"] + it["dur"]
-        fo = max(0.0, b - 0.18)
-        still = fxp.get("still")      # a still shows the effect fully in (no fade, no bounce)
-        fades = "" if still else f",fade=t=in:st={a:.3f}:d=0.12:alpha=1,fade=t=out:st={fo:.3f}:d=0.18:alpha=1"
-        chains.append(f"[{base + k}:v]format=rgba,scale={it['w']}:{it['h']}:flags=lanczos,"
-                      f"setpts=PTS-STARTPTS+{a:.3f}/TB{fades}[fx{k}]")
-        x = int(it["x"] * OUT_W - it["w"] / 2)
-        y = int(it["y"] * OUT_H - it["h"] / 2)
-        ys = str(y) if still else f"{y}+60*pow(max(0,1-(t-{a:.3f})/0.22),3)"
-        chains.append(f"{tail}[fx{k}]overlay=x={x}:y='{ys}':"
-                      f"enable='between(t,{a:.3f},{b:.3f})':eof_action=pass[fxo{k}]")
-        tail = f"[fxo{k}]"
+    if chat_on:
+        chains.append(f"{tail}[chat]overlay={px}:{py}[chato]")
+        tail = "[chato]"
     has_words = bool((project.get("transcript") or {}).get("words"))
     if ed.get("hook_text") and project.get("title") and ed["hook_text"] == (project.get("name") or "")[:60] \
             and project["title"][:60] != ed["hook_text"]:
@@ -251,12 +233,6 @@ def video_src(project):
     return str(project["source"])
 
 
-def _first_fx_sound(project, ltype, n_main, fxp):
-    """Input index of the first effect sound: after the clip input(s), the bubble's two pictures and the
-    effects' pictures."""
-    return n_main + (2 if ltype == "face_bubble" else 0) + len(fxp["images"])
-
-
 def _inputs(project, start, dur, ltype):
     args = []
     if start > 0:
@@ -267,76 +243,6 @@ def _inputs(project, start, dur, ltype):
     if ltype == "face_bubble":
         args += ["-loop", "1", "-i", "mask.png", "-loop", "1", "-i", "ring.png"]
     return args
-
-
-def fx_plan(project, d, segs=None, shift=0.0, window=None, sounds=True):
-    """The effects to put in: pictures (stickers, emotes, text pops) as extra inputs, sounds as extra
-    inputs, zooms and shakes as numbers. Times are on the reel's clock plus shift.
-    window=(a, b): only what shows between a and b (stills)."""
-    from . import fx as fxmod
-    plan = {"shift": shift, "images": [], "sounds": [], "zooms": [], "shakes": [], "args": []}
-    try:
-        segs = segs if segs is not None else edit_mod.segments(project)
-        items = fxmod.placed(project, segs, shift)
-    except Exception as e:      # an effect must never stop a reel being made
-        log.warning("effects skipped: %s", e)
-        return plan
-    for it in items:
-        if window and (it["at"] + it["dur"] < window[0] or it["at"] > window[1]):
-            continue
-        k = it["kind"]
-        try:
-            if k in ("sticker", "text"):
-                if k == "text":
-                    if not it.get("text", "").strip():
-                        continue
-                    f = d / f"text-{it['id']}.png"
-                    w, h = fxmod.text_png(it, f)
-                else:
-                    f = Path(it["file"])
-                    iw, ih = fxmod.image_size(f)
-                    w = max(16, int(OUT_W * it["size"]) // 2 * 2)
-                    h = max(16, int(w * ih / max(1, iw)) // 2 * 2)
-                anim = f.suffix.lower() == ".gif"
-                plan["images"].append(dict(it, w=w, h=h, f=str(f.resolve())))
-                plan["args"] += (["-ignore_loop", "0"] if anim else ["-loop", "1", "-framerate", "30"]) + \
-                    ["-t", f"{it['dur'] + 0.1:.3f}", "-i", str(f.resolve())]
-            elif k == "zoom":
-                plan["zooms"].append(it)
-            elif k == "shake":
-                plan["shakes"].append(it)
-        except Exception as e:
-            log.warning("effect skipped: %s", e)
-    if sounds:
-        for it in items:
-            if it["kind"] == "sfx" and it.get("vol", 0) > 0:
-                plan["sounds"].append(it)
-    return plan
-
-
-def _fx_sound_args(plan):
-    out = []
-    for it in plan["sounds"]:
-        out += ["-i", str(Path(it["file"]).resolve())]
-    return out
-
-
-def _mix(main, plan, first, zero=0.0, tag="m"):
-    """Mix the effect sounds (inputs first, first+1...) into the main sound. Returns (filters, label)."""
-    parts, labels = [], []
-    for j, it in enumerate(plan["sounds"]):
-        delay = (it["at"] - zero) * 1000
-        if delay < -50:
-            continue
-        parts.append(f"[{first + j}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
-                     f"volume={it['vol']:.2f},adelay={max(0, int(delay))}:all=1[{tag}s{j}]")
-        labels.append(f"[{tag}s{j}]")
-    if not labels:
-        return [], main
-    parts.append(f"{main}aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[{tag}m0];"
-                 f"[{tag}m0]{''.join(labels)}amix=inputs={len(labels) + 1}:normalize=0:duration=first:"
-                 f"dropout_transition=0[{tag}mix]")
-    return parts, f"[{tag}mix]"
 
 
 def out_fps(project, setting):
@@ -360,6 +266,8 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
     ltype = project["layout"].get("type", "split_top")
     fps = out_fps(project, settings.get("fps"))
     plain = edit_mod.is_plain(project)
+    if chat_mod.scanned(project) is None:     # never looked for chat (the editor wasn't opened): a second's work
+        chat_mod.scan(project)
     try:
         speed = min(2.0, max(0.5, float(edit_mod.settings_of(project).get("speed") or 1.0)))
     except (TypeError, ValueError):
@@ -377,17 +285,11 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
                 pf = max(t0, min(preview_from if preview_from is not None else t0, t1 - 0.5))
                 offset = pf - t0
                 start, dur = pf, min(preview_seconds, t1 - pf)
-            fxp = fx_plan(project, d, window=(offset, offset + dur) if preview_seconds else None)
-            graph = build_graph(project, d, styles, offset=offset, fps=fps, fxp=fxp)
-            args = _inputs(project, start, dur, ltype) + fxp["args"]
-            args += _fx_sound_args(fxp)
+            graph = build_graph(project, d, styles, offset=offset, fps=fps)
+            args = _inputs(project, start, dur, ltype)
             audio_map = ["-map", "0:a:0"]
             af = tempo + ("loudnorm=I=-14:TP=-1.5:LRA=11" if settings.get("loudnorm", True) else "")
-            mix, mlabel = _mix("[0:a]", fxp, _first_fx_sound(project, ltype, 1, fxp), zero=offset)
-            if info.get("has_audio") and mix:
-                graph += ";" + ";".join(mix) + f";{mlabel}{af.strip(',') or 'anull'}[cata]"
-                audio_map = ["-map", "[cata]"]
-            elif info.get("has_audio") and af.strip(","):
+            if info.get("has_audio") and af.strip(","):
                 audio_map = ["-af", af.strip(",")] + audio_map
         else:
             # edited timeline: each piece is its own input, joined with concat
@@ -407,20 +309,16 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
                     pre.append(f"[{i}:v]setpts=PTS-STARTPTS[sv{i}]")
                     labels += f"[sv{i}]"
             n = len(segs)
-            fxp = fx_plan(project, d, segs)
             if info.get("has_audio"):
                 pre.append(f"{labels}concat=n={n}:v=1:a=1[catv][cata0]")
                 ln = ",loudnorm=I=-14:TP=-1.5:LRA=11" if settings.get("loudnorm", True) else ""
-                mix, mlabel = _mix("[cata0]", fxp, _first_fx_sound(project, ltype, n, fxp))
-                pre += mix
-                pre.append(f"{mlabel}{tempo}anull{ln}[cata]")
+                pre.append(f"[cata0]{tempo}anull{ln}[cata]")
             else:
                 pre.append(f"{labels}concat=n={n}:v=1:a=0[catv]")
             words = edit_mod.timeline_words((project.get("transcript") or {}).get("words") or [], segs)
-            graph = build_graph(project, d, styles, fps=fps, src="[catv]", words=words, extra_base=n, pre=pre, fxp=fxp)
+            graph = build_graph(project, d, styles, fps=fps, src="[catv]", words=words, extra_base=n, pre=pre)
             if ltype == "face_bubble":
                 args += ["-loop", "1", "-i", "mask.png", "-loop", "1", "-i", "ring.png"]
-            args += fxp["args"] + _fx_sound_args(fxp)
             audio_map = ["-map", "[cata]"]
         enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
         fast = bool(settings.get("fast_preview"))
@@ -432,7 +330,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         if live_size:
             keep = True
             return _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, live_size,
-                         locals().get("start", t0), locals().get("segs"), fxp)
+                         locals().get("start", t0), locals().get("segs"))
         if fast:   # the editor's Play: small and quick, it's only for watching
             graph += f";{vlabel}scale=540:960:flags=fast_bilinear,fps=30[vfast]"
             vlabel = "[vfast]"
@@ -479,7 +377,7 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
             shutil.rmtree(d, ignore_errors=True)
 
 
-def _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, size, start, segs, fxp=None):
+def _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, size, start, segs):
     """Instant preview: the reel's own filters, run as it plays at preview size (no file is written).
     The sound is made first (it takes a moment), the picture is made while you watch."""
     lw, lh = size
@@ -495,35 +393,25 @@ def _live(project, settings, info, plain, args, graph, vlabel, dur, tempo, d, si
     wav = d / "live.wav"
     if info.get("has_audio"):
         src = video_src(project)
-        fxp = fxp or {"sounds": []}
         if plain:
             a = ["-ss", f"{start:.3f}", "-t", f"{dur * (1.0 if not tempo else float(tempo[7:-1])):.3f}", "-i", src]
-            mix, ml = _mix("[0:a]", fxp, 1, zero=start - t0_of(project))
-            if mix:
-                cmd = a + _fx_sound_args(fxp) + ["-filter_complex", ";".join(mix) + f";{ml}{tempo}anull[ca]", "-map", "[ca]"]
-            else:
-                fl = ["-af", tempo.rstrip(",")] if tempo else []
-                cmd = a + fl + ["-map", "0:a:0"]
+            fl = ["-af", tempo.rstrip(",")] if tempo else []
+            cmd = a + fl + ["-map", "0:a:0"]
         else:
             a, ch = [], []
             for i, (s0, e0) in enumerate(segs):
                 a += ["-ss", f"{s0:.3f}", "-t", f"{e0 - s0:.3f}", "-i", src]
                 ch.append(f"[{i}:a]asetpts=PTS-STARTPTS,aresample=48000[sa{i}]")
             n = len(segs)
-            mix, ml = _mix("[ca0]", fxp, n)
             fc = ";".join(ch) + ";" + "".join(f"[sa{i}]" for i in range(n)) + \
-                f"concat=n={n}:v=0:a=1[ca0];" + "".join(m + ";" for m in mix) + f"{ml}{tempo}anull[ca]"
-            cmd = a + _fx_sound_args(fxp) + ["-filter_complex", fc, "-map", "[ca]"]
+                f"concat=n={n}:v=0:a=1[ca0];[ca0]{tempo}anull[ca]"
+            cmd = a + ["-filter_complex", fc, "-map", "[ca]"]
         res = ffmpeg_tools.run([ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y"] + cmd +
                                ["-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(wav)], timeout=120)
         if res.returncode != 0:
             log.warning("live preview sound: %s", res.stderr[-300:])
     return {"args": at, "wav": str(wav) if wav.exists() else None, "duration": float(dur), "cwd": str(d),
             "dir": str(d)}
-
-
-def t0_of(project):
-    return float((project.get("trim") or [0, None])[0] or 0)
 
 
 def _fit(text, n):
@@ -612,12 +500,9 @@ def render_still(project, t, out_png, styles, with_captions=True):
         segs = edit_mod.segments(project)
         tl = edit_mod.to_timeline(t, segs)
         off = max(0.0, t - t0)
-        fxp = fx_plan(project, d, segs, shift=off - tl, window=(off - 0.02, off + 0.02), sounds=False) \
-            if tl is not None and (project.get("edit") or {}).get("fx") else None
-        if fxp:
-            fxp["still"] = True
-        graph = build_graph(project, d, styles, offset=off, with_captions=with_captions, fxp=fxp)
-        args = _inputs(project, t, None, ltype) + (fxp["args"] if fxp else [])
+        graph = build_graph(project, d, styles, offset=off, with_captions=with_captions,
+                            shift=off - tl if tl is not None else 0.0)
+        args = _inputs(project, t, None, ltype)
         args += ["-filter_complex", graph, "-map", "[vout]", "-frames:v", "1", str(Path(out_png).resolve())]
         ffmpeg_tools.run_ffmpeg(args, 1, None, None, cwd=str(d), label="Preview")
         return out_png
