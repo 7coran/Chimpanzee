@@ -818,3 +818,31 @@ table.viewers select.small, table.viewers td select { padding-top: 3px; padding-
 .svrow.on { border-color: var(--select); background: color-mix(in srgb, var(--select) 12%, transparent); }
 table.viewers td:last-child, table.vtable td:last-child { max-width: none; overflow: visible; }
 table.viewers td:last-child select { width: auto; }
+
+/* ---------------------------------------------------------------- Review (tidied) */
+.rbar .modetabs { margin: 0 6px 0 0; }
+.rprog { margin: 2px 0 10px; }
+.rbarline { height: 6px; border-radius: 99px; background: var(--trough); overflow: hidden; display: flex; }
+.rbarline i { display: block; height: 100%; }
+.rbarline i.k { background: var(--ok); } .rbarline i.s { background: var(--bad); }
+.racc { border-top: 1px solid var(--border); margin-top: 8px; }
+.decide .btn.big { min-width: 108px; }
+.khint { font-size: .74em; color: var(--muted); opacity: .8; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vcards { display: flex; flex-direction: column; gap: 6px; }
+.vcard { text-align: left; background: var(--field); border: 1px solid var(--border); border-radius: var(--rsmall); padding: 9px 11px; cursor: pointer; color: var(--fg); }
+.vcard:hover { border-color: var(--accent); }
+.vcard.on { border-color: var(--select); box-shadow: inset 3px 0 0 var(--select); }
+.vcard .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vcard .m { color: var(--muted); font-size: .84em; margin-top: 2px; }
+.howto { margin: 4px 0 0 18px; padding: 0; line-height: 1.6; color: color-mix(in srgb, var(--fg) 85%, var(--bg)); }
+.howto li { margin-bottom: 6px; }
+.vitem { grid-template-columns: 30px 1fr; align-items: start; }
+.vi-main { min-width: 0; }
+.vi-top { display: flex; align-items: center; gap: 8px; }
+.vi-top .tnum { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9em; }
+.sbar { width: 60px; height: 6px; border-radius: 99px; background: var(--trough); overflow: hidden; display: inline-block; }
+.sbar i { display: block; height: 100%; background: var(--ok); }
+.aipill { color: var(--accent); }
+.vi-why { font-size: .9em; margin-top: 3px; line-height: 1.35; color: color-mix(in srgb, var(--fg) 88%, var(--bg));
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.said { font-size: .9em; margin: -4px 0 8px; font-style: italic; line-height: 1.4; }

@@ -544,26 +544,44 @@ def _scan_vod(vod, progress=None, cancel=None):
     return scan
 
 
-def vod_moments(vod, count=5, length=30, progress=None, cancel=None, skip_got=True):
-    """The best moments in one past stream, found from its sound and chat (the video isn't downloaded).
+def vod_moments(vod, count=5, length=30, progress=None, cancel=None, skip_got=True, judge=True):
+    """The best moments in one past stream. Candidates come from its sound and chat (the video isn't
+    downloaded); the top ones then get their words written down and an AI rating (moments/judge.py).
     Returns import items, best first, minus ones already got."""
     from .moments import analysis as A
-    scan = scan_vod(vod, progress, cancel)
+    from .moments import judge as J
+    p = progress or (lambda f, m: None)
+    scan = scan_vod(vod, lambda f, m: p(0.8 * (f or 0), m), cancel)
     sig = A.Signals(scan)
-    ms = sorted(A.find_moments(scan, sig, A.PRESETS["funny"], length=length, count=count * 3),
+    weights = A.PRESETS["funny"]
+    ms = sorted(A.find_moments(scan, sig, weights, length=length, count=max(12, count * 3)),
                 key=lambda m: -A.total_score(m))
     done = load_imported()
+    if skip_got:
+        ms = [m for m in ms if f"vodmoment:{vod['id']}:{int(m['start'] // 20)}" not in done]
+    cands = ms[:max(8, min(30, count * 3))]
+    if judge and cands:
+        try:
+            J.judge(scan, cands, weights, lambda f, m: p(0.8 + 0.2 * f, m),
+                    lambda: bool(cancel and cancel.cancelled), title=vod.get("title", ""))
+        except Exception as e:
+            if type(e).__name__ == "Cancelled":
+                raise
+            log.info("AI judge skipped: %s", e)
+            J.final_scores(cands)
+            cands.sort(key=lambda m: -m["final"])
+    else:
+        J.final_scores(cands)
+        cands.sort(key=lambda m: -m["final"])
     out = []
-    for m in ms:
+    for m in cands:
         key = f"vodmoment:{vod['id']}:{int(m['start'] // 20)}"
-        if skip_got and key in done:
-            continue
-        why = ", ".join(r.get("label", "") for r in (m.get("reasons") or [])[:2] if r.get("label"))
         st = float(m["start"])
         out.append({"kind": "vodmoment", "key": key, "vod_id": vod["id"], "url": vod["url"],
                     "channel": vod["channel"], "start": st, "end": float(m["end"]), "name": vod["title"][:40],
                     "title": f"{vod['title'][:40]} {int(st // 3600)}:{int(st % 3600 // 60):02d}:{int(st % 60):02d}",
-                    "why": why, "score": A.total_score(m), "created": vod["created"], "views": 0})
+                    "why": J.why(m), "score": float(m.get("final", A.total_score(m))), "ai": m.get("ai"),
+                    "text": (m.get("text") or "")[:300], "created": vod.get("created", 0), "views": 0})
         if len(out) >= count:
             break
     return out
@@ -595,36 +613,16 @@ def download_vod(vod, settings, progress=None, cancel=None):
 def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length=30, progress=None, cancel=None):
     """The best moments from the channel's VODs in the time range, minus ones already
     imported. Returns (moments, skipped)."""
-    from .moments import analysis as A
     p = progress or (lambda f, m: None)
     vods = list_vods(channel, hours)
     if not vods:
         return [], 0
-    done = load_imported()
     found, skipped = [], 0
     for i, v in enumerate(vods):
         if cancel and cancel.cancelled:
             raise Cancelled()
-        scan = scan_vod(v, lambda f, m: p((i + f) / len(vods), f"VOD {i + 1} of {len(vods)}: {m}"), cancel)
-        sig = A.Signals(scan)
-        weights = A.PRESETS["funny"]
-        ms = A.find_moments(scan, sig, weights, length=length, count=per_vod * 3)
-        ms = sorted(ms, key=lambda m: -A.total_score(m))
-        took = 0
-        for m in ms:
-            key = f"vodmoment:{v['id']}:{int(m['start'] // 20)}"
-            if key in done:
-                skipped += 1
-                continue
-            if took >= per_vod:
-                break
-            took += 1
-            why = ", ".join(r.get("label", "") for r in (m.get("reasons") or [])[:2] if r.get("label"))
-            found.append({"kind": "vodmoment", "key": key, "vod_id": v["id"], "url": v["url"], "channel": v["channel"],
-                          "start": float(m["start"]), "end": float(m["end"]), "name": v["title"][:40],
-                          "title": f"{v['title'][:40]} {int(m['start'] // 3600)}:{int(m['start'] % 3600 // 60):02d}:"
-                                   f"{int(m['start'] % 60):02d}", "why": why, "score": A.total_score(m),
-                          "created": v["created"], "views": 0})
+        found += vod_moments(v, count=per_vod, length=length, cancel=cancel, skip_got=True,
+                             progress=lambda f, m, i=i: p((i + (f or 0)) / len(vods), f"Stream {i + 1} of {len(vods)}: {m}"))
     found.sort(key=lambda m: -m["score"])
     return found[:limit], skipped
 

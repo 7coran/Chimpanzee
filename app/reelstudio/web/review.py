@@ -230,7 +230,7 @@ def _item_out(it):
     return {"start": it["start"], "end": it["end"], "at": at, "score": round(float(it.get("score") or 0), 3),
             "span": it.get("span"), "why": it.get("why") or "", "use": it.get("use", True),
             "msg": it.get("msg_text") or "", "who": it.get("msg_name") or "", "file": it.get("file") or "",
-            "fetching": bool(it.get("fetching"))}
+            "fetching": bool(it.get("fetching")), "ai": it.get("ai"), "text": (it.get("text") or "")[:240]}
 
 
 def vod_state(app, vid, graph=False):
