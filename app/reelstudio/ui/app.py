@@ -880,6 +880,13 @@ class App:
         def done(job):
             self.home.import_finished(job, result["found"], result["skipped"])
             self.status(f"Imported {result['found']} new clip(s)")
+            if opts.get("link") and not result["found"]:   # already got it: show it instead
+                slug = importer.clip_slug(opts["link"])
+                pid = next((k for k, p in self.projects.items() if (p.get("twitch") or {}).get("slug") == slug), None)
+                if pid:
+                    self.show_tab("clips")
+                    self.clips.select(pid)
+                    self.status(f"You already have that clip: {self.projects[pid]['name']}")
 
         def fail(job, e):
             self.home.import_finished(job, err=e)
