@@ -10,7 +10,7 @@ from ..engines.registry import ENGINES, GROUPS, group_of
 from ..settings import Settings
 from ..upload import browser as ub
 from ..upload import platforms as up
-from ..util import log, now_stamp, setup_logging
+from ..util import log, now_stamp, open_path, setup_logging
 from . import theme
 from .jobs import JobManager
 
@@ -724,27 +724,45 @@ class App:
         self.jobs.submit("render", title, work, pid, done, fail)
 
     def render_every_preset(self, pid):
-        """One video per preset, side by side in the output folder, so you can compare them. Doesn't post."""
+        """The clip in every preset, side by side in one video, so you can compare them at a glance."""
+        import shutil
+        import uuid
         from .. import ab, presets, sticky
         p = self.projects[pid]
         if (p.get("status") or {}).get("captions") != "done":
             messagebox.showinfo(APP_NAME, "Make this clip's captions first (right-click → Make captions).")
             return
+        items = presets.load()
         base = render.output_name(p, self.settings)
-        for pr in presets.load():
-            fake = {"preset": pr["letter"], "platform": (pr.get("sites") or ["youtube"])[0]}
-            vp = ab.apply(p, sticky.changes_for(fake, p))
-            safe = "".join(c for c in pr["name"] if c.isalnum() or c in " -_").strip()
-            out = base.with_name(f"{base.stem} - {pr['letter']} {safe}.mp4")
+        out = base.with_name(f"{base.stem} - all presets.mp4")
+        tmp = paths.WORK_DIR / ("compare-" + uuid.uuid4().hex[:8])
 
-            def work(job, progress, vp=vp, out=out):
-                return render.render(vp, out, self.settings, self.styles, progress, job.cancel)
+        def work(job, progress):
+            tmp.mkdir(parents=True, exist_ok=True)
+            vids, labels = [], []
+            try:
+                n = len(items)
+                for k, pr in enumerate(items):
+                    if job.cancel.cancelled:
+                        raise RuntimeError("Cancelled")
+                    vp = ab.apply(p, sticky.changes_for({"preset": pr["letter"], "platform": "youtube"}, p))
+                    v = tmp / f"{pr['letter']}.mp4"
+                    render.render(vp, v, dict(self.settings.data, save_srt=False), self.styles,
+                                  lambda f, m, k=k: progress((k + (f or 0)) / (n + 1),
+                                                             f"{pr['letter']} {pr['name']}: {m or ''}"), job.cancel)
+                    vids.append(v)
+                    labels.append(f"{pr['letter']}  {pr['name']}")
+                return render.compare_grid(vids, labels, out, self.settings,
+                                           lambda f, m: progress((n + (f or 0)) / (n + 1), m), job.cancel)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
 
-            def done(job, name=pr["name"]):
-                self.status(f"Rendered '{name}': {job.result}")
+        def done(job):
+            self.status(f"All presets side by side: {job.result}")
+            open_path(job.result)
 
-            self.jobs.submit("render", f"Rendering {p['name']} as {pr['letter']} {pr['name']}", work, pid, done,
-                             lambda job, e, n=pr["name"]: self.error(f"Rendering '{n}' failed", e))
+        self.jobs.submit("render", f"Rendering {p['name']} in all {len(items)} presets", work, pid, done,
+                         lambda job, e: self.error("Rendering the preset comparison failed", e))
 
     # ------------------------------------------------------------------ posting
     def post(self, pids, account_ids, review, overrides=None):

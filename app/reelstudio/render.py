@@ -288,6 +288,51 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         shutil.rmtree(d, ignore_errors=True)
 
 
+def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None):
+    """Several renders of one clip side by side in one video (up to 4 across), each labelled, for comparing
+    presets at a glance. Sound comes from the first one."""
+    import math
+    n = len(videos)
+    cols = min(4, n)
+    rows = math.ceil(n / cols)
+    tw, th = 480, 854
+    durs = [ffmpeg_tools.probe(v)["duration"] for v in videos]
+    dur = max(durs)
+    d = _job_dir()
+    try:
+        args, parts, layout = [], [], []
+        for i, (v, lab) in enumerate(zip(videos, labels)):
+            args += ["-i", str(v)]
+            (d / f"label{i}.txt").write_text(lab, encoding="utf-8")
+            parts.append(f"[{i}:v]scale={tw}:{th}:flags=lanczos,setsar=1,fps=60,"
+                         f"tpad=stop_mode=clone:stop_duration={dur - durs[i] + 0.1:.3f},"
+                         f"drawtext=fontfile=fonts/Poppins-Bold.ttf:textfile=label{i}.txt:fontsize=30:"
+                         f"fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=12:y=12[t{i}]")
+            layout.append(f"{(i % cols) * tw}_{(i // cols) * th}")
+        graph = ";".join(parts) + ";" + "".join(f"[t{i}]" for i in range(n)) + \
+            f"xstack=inputs={n}:layout={'|'.join(layout)}:fill=black[vout]"
+        if n == 1:
+            graph = parts[0].replace("[t0]", "[vout]")
+        enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
+        args += ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?", "-c:a", "aac", "-b:a", "192k",
+                 *ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"), dur),
+                 "-movflags", "+faststart", "-t", f"{dur:.3f}", str(d / "grid.mp4")]
+        try:
+            ffmpeg_tools.run_ffmpeg(args, dur, progress, cancel, cwd=str(d), label="Putting them side by side")
+        except RuntimeError:
+            if enc != "h264_nvenc":
+                raise
+            i, end = args.index("-c:v"), args.index("-movflags")
+            args[i:end] = ffmpeg_tools.encoder_args("libx264", settings.get("quality", "high"), dur)
+            ffmpeg_tools.run_ffmpeg(args, dur, progress, cancel, cwd=str(d), label="Putting them side by side")
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(d / "grid.mp4"), str(out_path))
+        return out_path
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def render_still(project, t, out_png, styles, with_captions=True):
     """One composed frame at source time t (for previews)."""
     info = project["info"]

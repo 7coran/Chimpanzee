@@ -90,7 +90,7 @@ class ClipsTab:
         m.add_command(label="Find the face again", command=lambda: [self.app.analyse(p) for p in self.selected()])
         m.add_command(label="Make captions", command=self.transcribe_selected)
         m.add_command(label="Render", command=self.render_selected)
-        m.add_command(label="Render in every preset (to compare)",
+        m.add_command(label="Compare all presets (one video)",
                       command=lambda: [self.app.render_every_preset(p) for p in self._need()])
         m.add_command(label="Post…", command=self.post_selected)
         m.add_command(label="A/B test this clip…", command=lambda: (self.app.show_tab("ab"),

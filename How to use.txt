@@ -73,7 +73,7 @@ a streamer) just use Clips.
 
 
 ONE CLIP FROM ITS LINK: File -> Add a Twitch clip from its link (Ctrl+L).
-TO COMPARE PRESETS: My clips -> right-click a clip -> Render in every preset.
+TO COMPARE PRESETS: My clips -> right-click a clip -> Compare all presets (one video, side by side).
 
 
 THE QUICK WAY: CLIPS -> GET CLIPS
