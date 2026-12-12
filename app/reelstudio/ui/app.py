@@ -48,7 +48,7 @@ class App:
         except tk.TclError:
             pass
         theme.apply(self.root, self.settings.get("theme"))
-        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1,
+        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1, "stats": 1,
                                            "render": max(1, int(self.settings.get("parallel_renders") or 1))},
                                self._job_changed)
         self.user_post_done = {}
@@ -481,6 +481,8 @@ class App:
             if self.home.due_auto():
                 self.home.start(True, auto=True)
             self.home.update_next()
+            from ..web import stats_web       # how posted reels are doing: on start, then every few hours
+            stats_web.tick(self)
         finally:
             self.root.after(60000, self._tick)
 
@@ -1339,8 +1341,8 @@ class App:
                 items = [] if it["key"] in importer.load_imported() and not opts.get("again") else [it]
                 skipped = 1 - len(items)
             elif opts.get("vod"):        # the best moments of one past stream (Streams window)
-                items = importer.vod_moments(opts["vod"], opts.get("limit", 5),
-                                             progress=lambda f, m: progress(0.5 * (f or 0), m), cancel=job.cancel)
+                items = importer.vod_moments(opts["vod"], opts.get("limit", 5), length=opts.get("length") or "short",
+                                             topic=opts.get("topic") or "", progress=lambda f, m: progress(0.5 * (f or 0), m), cancel=job.cancel)
             elif opts.get("items"):      # picked by hand in Look for clips
                 items = list(opts["items"])
             elif opts.get("best") and src in ("twitch", "both"):   # let it pick the most promising ones
@@ -1475,7 +1477,8 @@ class App:
                 p["twitch"] = {"vod": it["vod_id"], "vod_offset": it.get("start", 0), "channel": it.get("channel")}
         p["origin"] = {"kind": it["kind"], "key": it["key"], "label": label, "time": _t.time(),
                        "by": it.get("by", ""), "views": it.get("views", ""), "created": it.get("created"),
-                       "game": it.get("game", "")}
+                       "game": it.get("game", ""), "score": it.get("score99"), "parts": it.get("parts"),
+                       "topic": it.get("topic", "")}
         if opts.get("accounts"):
             p["autopost"] = {"accounts": list(opts["accounts"]), "gap": int(opts.get("gap") or 0),
                              "review": bool(opts.get("review"))}

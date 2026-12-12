@@ -106,8 +106,10 @@ class Transcriber:
         return segs
 
 
-def transcribe_moments(path, moments, track=0, progress=None, cancel=None):
-    """Fills m['text'] for each moment (only those without text yet)."""
+def transcribe_moments(path, moments, track=0, progress=None, cancel=None, pad=0.0):
+    """Fills m['text'] for each moment (only those without text yet). With `pad`, a few seconds either side are
+    listened to as well and m['segs'] gets [[start_s, end_s, text], ...] in stream time, so the cut points can be
+    moved to where a line starts and ends (m['text'] still only has the moment's own words)."""
     todo = [m for m in moments if not m.get("text_done")]
     if not todo:
         return
@@ -118,9 +120,12 @@ def transcribe_moments(path, moments, track=0, progress=None, cancel=None):
         if progress:
             progress(i / len(todo), f"Listening for words... {i + 1} of {len(todo)}")
         try:
-            x = ff.read_audio(path, m["start"], m["end"] - m["start"], track, SR)
-            segs = tr.transcribe(x)
-            m["text"] = " ".join(s[2] for s in segs)
+            a = max(0.0, float(m["start"]) - pad)
+            x = ff.read_audio(path, a, float(m["end"]) + pad - a, track, SR)
+            segs = [[round(a + s0, 2), round(a + s1, 2), t] for s0, s1, t in tr.transcribe(x)]
+            m["text"] = " ".join(t for s0, s1, t in segs if s1 > m["start"] + 0.3 and s0 < m["end"] - 0.3)
+            if pad:
+                m["segs"] = segs
             m["text_done"] = True
         except Cancelled:
             raise

@@ -450,11 +450,16 @@ def top_tokens(chat, t0, t1, kind):
     return ", ".join(w for w, _ in best)
 
 
-def find_moments(scan, sig, weights, length=30, count=25, keep=()):
-    """Ranks peaks into clip windows. `keep` = existing moments to preserve (ticked or edited)."""
+def find_moments(scan, sig, weights, length=30, count=25, keep=(), extra=None, max_len=None):
+    """Ranks peaks into clip windows. `keep` = existing moments to preserve (ticked or edited).
+    `extra` = an already-weighted curve added to the score (chat clip requests, a topic); `max_len` caps how far
+    a long reaction may stretch the window (default +50%)."""
     dur = sig.dur
     length = float(max(8, min(180, length)))
+    grow = max(1.0, min(1.5, float(max_len) / length)) if max_len else 1.5
     score = sig.combined(weights)
+    if extra is not None:
+        score = score + extra
     taken = np.zeros(sig.n, bool)
     out = []
     for m in keep:
@@ -473,9 +478,9 @@ def find_moments(scan, sig, weights, length=30, count=25, keep=()):
         end = start + length
         # let a long reaction run on, up to +50%
         j = i
-        while j < sig.n - 1 and (j + 1) * BIN < start + length * 1.5 and score[j + 1] > 0.5 * peak_v:
+        while j < sig.n - 1 and (j + 1) * BIN < start + length * grow and score[j + 1] > 0.5 * peak_v:
             j += 1
-        end = max(end, min(start + length * 1.5, (j + 1) * BIN + 3))
+        end = max(end, min(start + length * grow, (j + 1) * BIN + 3))
         if start < 0:
             end, start = end - start, 0.0
         if end > dur:
@@ -508,7 +513,7 @@ def apply_words(moments, weights, keywords=""):
             continue
         hits = [k for k in STRONG_WORDS + extra if k in text]
         weak = [k for k in WEAK_WORDS if f" {k} " in f" {text} "]
-        asked = "clip that" in text or "clip it" in text
+        asked = "clip that" in text or "clip it" in text or "clip this" in text
         v = min(1.0, 0.45 * len(hits) + 0.12 * len(weak) + (0.6 if asked else 0))
         if v > 0 and w > 0:
             m["word_boost"] = round((0.6 * v + (0.4 if asked else 0)) * w, 4)
