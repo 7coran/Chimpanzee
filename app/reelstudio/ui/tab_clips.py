@@ -90,6 +90,12 @@ class ClipsTab:
         m.add_command(label="Find the face again", command=lambda: [self.app.analyse(p) for p in self.selected()])
         m.add_command(label="Make captions", command=self.transcribe_selected)
         m.add_command(label="Render", command=self.render_selected)
+        from .. import presets
+        sub = tk.Menu(m, tearoff=0)
+        for pr in presets.load():
+            sub.add_command(label=presets.label(pr), command=lambda l=pr["letter"]: self.app.use_look(
+                self.selected(), l))
+        m.add_cascade(label="Use a preset's look", menu=sub)
         m.add_command(label="Compare all presets (one video)",
                       command=lambda: [self.app.render_every_preset(p) for p in self._need()])
         m.add_command(label="Post…", command=self.post_selected)

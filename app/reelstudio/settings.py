@@ -61,6 +61,8 @@ DEFAULTS = {
     "home_accounts": None,        # None = all accounts ticked
     "home_gap": 0,                # minutes between posts to the same account (0 = straight away)
     "home_review": False,
+    "pick_best": True,
+    "default_preset": "A",     # the look new reels get (Upload → New reels use)
     "auto_check_hours": 0,        # 0 = off; else look for new clips every N hours while open
     "last_auto_check": 0,
     # window

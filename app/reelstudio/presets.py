@@ -15,37 +15,71 @@ LETTERS = "ABCDEFGHIJKL"
 # Older ready-made sets; if presets.json holds only these, it's swapped for the current set
 OLD_STARTERS = {"Cold open + Bold Pop", "Straight in + One Word", "Karaoke, full clip", "Hook first", "Loop it",
                 "Build-up and payoff", "Fast and loud", "Title card", "Trial reel", "Clean and sendable",
-                "Full context"}
+                "Full context", "Tall Yellow", "Karaoke", "Subtitles", "Word box", "Who's talking", "Reveal",
+                "Comic", "Bubble"}
 SITE_NAMES = {"all": "Any site", "youtube": "YouTube Shorts", "tiktok": "TikTok", "instagram": "Instagram",
               "facebook": "Facebook"}
-# Ready-made presets. They all play the clip as it happened with its title on top (no jumping to the best bit
-# first, no fast cutting) and differ in how the captions look, which is what people notice.
-_PLAY = {"hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "clip"}
+
+
+def _p(style, **kw):
+    """Every ready-made preset plays the clip as it happened with its title on screen first (no jumping to the
+    best bit, no fast cutting); they differ in the captions AND the look around them."""
+    s = {"hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style}
+    s.update(kw)
+    return s
+
+
 STARTERS = [
     {"letter": "A", "name": "Tall Yellow", "sites": ["all"],
-     "why": "Two words at a time in tall letters; the word being said turns yellow. Punchy but easy to follow.",
-     "settings": dict(_PLAY, style_id="condensed")},
-    {"letter": "B", "name": "Karaoke", "sites": ["all"],
-     "why": "Three words at a time; yellow sweeps across each word as it's said, like a sing-along.",
-     "settings": dict(_PLAY, style_id="karaoke")},
-    {"letter": "C", "name": "Subtitles", "sites": ["all"],
-     "why": "Whole sentences in normal case on a dark band, like TV subtitles. Calm and easy to read.",
-     "settings": dict(_PLAY, style_id="subtitle", caption_pos="lower")},
-    {"letter": "D", "name": "Word box", "sites": ["all"],
-     "why": "A purple box jumps to each word as it's said. Clear on busy backgrounds.",
-     "settings": dict(_PLAY, style_id="highlight_box")},
+     "why": "Two tall words at a time, the spoken one turns yellow. Face on top, gameplay below, white title box.",
+     "settings": _p("condensed", layout="split_top", ratio=0.4, caption_pos="split", hook_style="box")},
+    {"letter": "B", "name": "Karaoke + bar", "sites": ["all"],
+     "why": "Yellow sweeps across each word like a sing-along; a bar along the top shows how long is left. "
+            "Smaller face, more gameplay.",
+     "settings": _p("karaoke", layout="split_top", ratio=0.33, caption_pos="split", progress=True,
+                    hook_style="bold")},
+    {"letter": "C", "name": "Calm subtitles", "sites": ["all"],
+     "why": "Whole sentences on a dark band near the bottom, like TV. Half face, half gameplay, and the whole game "
+            "picture is shown on a blurred background instead of zoomed in.",
+     "settings": _p("subtitle", layout="split_top", ratio=0.5, game_mode="fit_blur", caption_pos="lower")},
+    {"letter": "D", "name": "Face bubble", "sites": ["all"],
+     "why": "Gameplay fills the screen with the streamer in a round bubble; a purple box jumps to each word. "
+            "Best when the game is the show.",
+     "settings": _p("highlight_box", layout="face_bubble", caption_pos="center", hook_style="red")},
     {"letter": "E", "name": "Who's talking", "sites": ["all"],
-     "why": "Each person's words in their own colour with their name. Best when two or more people talk.",
-     "settings": dict(_PLAY, style_id="duo_tags")},
-    {"letter": "F", "name": "Reveal", "sites": ["all"],
-     "why": "A full line appears and fills in word by word as it's spoken, in chunky rounded letters.",
-     "settings": dict(_PLAY, style_id="beast")},
-    {"letter": "G", "name": "Comic", "sites": ["all"],
-     "why": "Tilted comic-book lettering with big words picked out in orange. Fun and loud.",
-     "settings": dict(_PLAY, style_id="comic")},
-    {"letter": "H", "name": "Bubble", "sites": ["all"],
-     "why": "Round, bouncy letters with a thick purple edge; the spoken word turns pink.",
-     "settings": dict(_PLAY, style_id="bubble")},
+     "why": "Each person's words in their own colour. Half and half split so both faces read clearly. "
+            "Best for chats with guests.",
+     "settings": _p("duo_tags", layout="split_top", ratio=0.5, caption_pos="split", hook_style="bold")},
+    {"letter": "F", "name": "Slow push-in", "sites": ["all"],
+     "why": "The picture slowly pushes in over the whole clip, building tension; a full line fills in word by "
+            "word. Good for stories.",
+     "settings": _p("beast", layout="split_top", ratio=0.4, zoom="push", caption_pos="split", hook_style="red")},
+    {"letter": "G", "name": "Punch-in zooms", "sites": ["all"],
+     "why": "Snaps in close on the loudest moments (shouts, laughs, reactions), with tilted comic lettering. "
+            "Loud and fun.",
+     "settings": _p("comic", layout="split_top", ratio=0.4, zoom="punch", caption_pos="split", hook_style="bold")},
+    {"letter": "H", "name": "Game on top", "sites": ["all"],
+     "why": "Flipped: gameplay on top, face below, with round bouncy pink-highlight captions and a progress bar.",
+     "settings": _p("bubble", layout="split_bottom", ratio=0.4, caption_pos="split", progress=True,
+                    hook_style="box")},
+    {"letter": "I", "name": "TikTok classic", "sites": ["all"],
+     "why": "Black text on white boxes, normal case - the look of text typed in the TikTok app. Feels native, "
+            "not edited.",
+     "settings": _p("tiktok", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box")},
+    {"letter": "J", "name": "Neon bubble", "sites": ["all"],
+     "why": "Glowing cyan captions, face in a bubble over the whole game picture on a blurred background, and a "
+            "slow push-in.",
+     "settings": _p("neon", layout="face_bubble", game_mode="fit_blur", zoom="push", caption_pos="center",
+                    hook_style="bold")},
+    {"letter": "K", "name": "Rainbow hype", "sites": ["all"],
+     "why": "Two big words at a time in a new colour every time, bouncing in, plus zoom-ins on the big moments "
+            "and a progress bar. Maximum energy.",
+     "settings": _p("rainbow", layout="split_top", ratio=0.33, zoom="punch", progress=True, caption_pos="split",
+                    hook_style="red")},
+    {"letter": "L", "name": "Big words", "sites": ["all"],
+     "why": "Normal-size captions where the key words (shouts, numbers, swears, hype words) blow up big in red. "
+            "Small face, lots of gameplay.",
+     "settings": _p("big_word", layout="split_top", ratio=0.33, caption_pos="split", hook_style="box")},
 ]
 
 

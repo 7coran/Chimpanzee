@@ -12,6 +12,19 @@ class AccountsTab:
     def __init__(self, parent, app):
         self.app = app
         self.frame = ttk.Frame(parent, padding=8)
+        look = ttk.Frame(self.frame)
+        look.pack(fill="x", pady=(0, 8))
+        ttk.Label(look, text="New reels look like").pack(side="left")
+        from .. import presets
+        self.look = tk.StringVar()
+        self.look_cb = ttk.Combobox(look, textvariable=self.look, state="readonly", width=34)
+        self.look_cb.pack(side="left", padx=6)
+        self.look_cb.bind("<<ComboboxSelected>>", lambda e: self._look_changed())
+        lk = ttk.Label(look, text="Compare every look on a clip", style="Link.TLabel", cursor="hand2")
+        lk.pack(side="left", padx=(8, 0))
+        lk.bind("<Button-1>", lambda e: app.compare_looks())
+        ttk.Label(look, style="Muted.TLabel", text="· accounts with their own preset (below) use that instead"
+                  ).pack(side="left", padx=8)
         bar = ttk.Frame(self.frame)
         bar.pack(fill="x")
         ttk.Button(bar, text="Add account…", command=lambda: AddAccountDialog(app)).pack(side="left")
@@ -89,6 +102,19 @@ class AccountsTab:
                        "the browser is left open so you can finish by hand.")
         self.refresh()
 
+    def _look_changed(self):
+        from .. import presets
+        lab = self.look.get()
+        letter = next((p["letter"] for p in presets.load() if presets.label(p) == lab), "")
+        self.app.settings.set("default_preset", letter)
+
+    def _fill_looks(self):
+        from .. import presets
+        items = presets.load()
+        self.look_cb.configure(values=[presets.label(p) for p in items])
+        cur = presets.get(self.app.settings.get("default_preset") or "", items)
+        self.look.set(presets.label(cur) if cur else "")
+
     def _review_changed(self):
         v = bool(self.review.get())
         self.app.settings.set("home_review", v)
@@ -122,6 +148,7 @@ class AccountsTab:
         return "break"
 
     def refresh(self):
+        self._fill_looks()
         self.tree.delete(*self.tree.get_children())
         on = set(self.ticked_ids())
         if self.app.accounts:

@@ -78,7 +78,14 @@ under the clip - sound wave, every word (coloured by who said it), the kept part
 handles (drag them to trim), and the pauses that get cut (shaded). Play reel (Space) plays the finished
 reel with sound. Left/Right step a frame (Shift = 1 s), I/O set start/end, Ctrl+Z/Ctrl+Y undo/redo,
 double-click a word on the timeline to fix it.
-TO COMPARE PRESETS: My clips -> right-click a clip -> Compare all presets (one video, side by side).
+LOOKS (PRESETS): 12 ready-made looks, each changing the captions and the framing (face bubble, game on
+top, zoom-ins on loud moments, slow push-in, progress bar, whole game on a blurred background...).
+Pick the look new reels get on Clips -> Upload -> "New reels look like". Accounts with their own preset
+use theirs. To see them all at once: "Compare every look on a clip" (Upload), "Compare all on a clip"
+(Presets window) or My clips -> right-click -> Compare all presets. Right-click -> Use a preset's look
+changes one clip.
+PICK THE BEST ONES FOR ME (Get clips): gets only the top new clips, ranked by how fast views came in,
+total views and length. Look for clips -> "Tick the best for me" does the same by hand (Pick column).
 
 
 THE QUICK WAY: CLIPS -> GET CLIPS

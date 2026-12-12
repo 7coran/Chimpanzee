@@ -73,7 +73,7 @@ BASE_STYLE = {
     "animation": "pop", "speaker_colors": "highlight", "speaker_names": False,
     "glow": False, "tilt": 0, "letter_spacing": 0, "linger": 0.25,
     "show_sound_tags": False, "censor": False, "strip_punctuation": True,
-    "emphasis": False, "emphasis_color": "#39E75F", "soft_shadow": False, "cycle_colors": [],
+    "emphasis": False, "emphasis_color": "#39E75F", "emphasis_scale": 1.0, "soft_shadow": False, "cycle_colors": [],
 }
 
 BUILTIN = [
@@ -114,6 +114,27 @@ BUILTIN = [
          text_color="#FFFFFF", mode="highlight", highlight_color="#FF5FD2", highlight_scale=1.15,
          outline=12, outline_color="#2B0A5A", shadow=6, words_per_caption=3, max_chars=15, max_lines=1,
          animation="bounce", speaker_colors="none", soft_shadow=True),
+    # late-2026 short-form looks that differ in more than colour
+    dict(id="tiktok", name="TikTok Classic (white boxes)", font="Poppins Bold", size=72, uppercase=False,
+         mode="static", highlight_style="none", outline=0, shadow=0, box=True, box_color="#FFFFFF", box_alpha=0.0,
+         box_text_color="#111111", words_per_caption=6, max_chars=22, max_lines=2, animation="pop",
+         speaker_colors="none", linger=0.5, strip_punctuation=False, soft_shadow=False),
+    dict(id="neon", name="Neon (glowing)", font="Montserrat ExtraBold", size=110, uppercase=True,
+         text_color="#EFFFFF", mode="highlight", highlight_color="#00E5FF", highlight_scale=1.08, outline=3,
+         outline_color="#0091A8", shadow=0, glow=True, words_per_caption=3, max_chars=16, max_lines=1,
+         animation="pop", speaker_colors="none", soft_shadow=False),
+    dict(id="rainbow", name="Rainbow (a new colour every caption)", font="Poppins Black", size=124,
+         uppercase=True, mode="static", highlight_style="none", outline=10, shadow=5, words_per_caption=2,
+         max_chars=14, max_lines=1, animation="bounce", speaker_colors="none", soft_shadow=True,
+         cycle_colors=["#FF4D6D", "#FFD400", "#3DFF7A", "#3DC8FF", "#C77DFF"]),
+    dict(id="big_word", name="Big Word (key words huge)", font="Anton", size=104, uppercase=True,
+         mode="static", highlight_style="none", outline=9, shadow=3, words_per_caption=4, max_chars=22,
+         max_lines=1, animation="none", speaker_colors="none", emphasis=True, emphasis_color="#FF3B5C",
+         emphasis_scale=1.6, soft_shadow=True),
+    dict(id="spotlight", name="Spotlight (the rest fades back)", font="Montserrat Black", size=100,
+         uppercase=True, mode="dim", highlight_style="color", highlight_color="#FFFFFF", highlight_scale=1.1,
+         outline=8, words_per_caption=5, max_chars=24, max_lines=2, animation="none", speaker_colors="none",
+         soft_shadow=True),
     dict(id="duo_tags", name="Duo Chat (names + colours)", font="Montserrat ExtraBold", size=100,
          mode="highlight", highlight_color="#FFFFFF", outline=9, words_per_caption=4, max_chars=18,
          animation="pop", speaker_colors="text", speaker_names=True, max_lines=1),
@@ -257,7 +278,7 @@ HYPE = {"no", "what", "bro", "dude", "insane", "crazy", "never", "literally", "d
         "massive", "best", "worst", "actually", "seriously", "omg", "yes", "win", "won", "lost", "lose", "clutch"}
 
 
-def emphasis_words(chunk):
+def emphasis_words(chunk, always=False):
     """Indexes of words worth colouring: shouted, exclaimed, numbers, hype words and
     swears. If none, the longest real word in a 3+ word caption."""
     out = set()
@@ -270,12 +291,12 @@ def emphasis_words(chunk):
         if ("!" in w.get("punct", "") or (core.isupper() and len(core) > 1) or any(c.isdigit() for c in core)
                 or low in HYPE or low in BAD_WORDS):
             out.add(i)
-    if not out and len(chunk) >= 3:
+    if not out and (len(chunk) >= 3 or always):
         cands = [(len(re.sub(r"[^\w]", "", w["t"])), i) for i, w in enumerate(chunk)
                  if w.get("raw", "").lower().strip(".,!?") not in WEAK_END]
         if cands:
             n, i = max(cands)
-            if n >= 6:
+            if n >= (3 if always else 6):
                 out.add(i)
     return out
 
@@ -382,12 +403,14 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
         text_c = sc if (use_spk and st["speaker_colors"] == "text") else base_c
         if cyc and not (n_speakers > 1 and st["speaker_colors"] == "text"):
             text_c = cyc[ci % len(cyc)]
-        emph = emphasis_words(chunk) if st.get("emphasis") else set()
+        emph = emphasis_words(chunk, always=float(st.get("emphasis_scale", 1.0)) > 1.0) if st.get("emphasis") \
+            else set()
         emph_c = st.get("emphasis_color", "#39E75F")
         high_c = sc if (use_spk and st["speaker_colors"] == "highlight") else hl_c
         outl_c = sc if (use_spk and st["speaker_colors"] == "outline") else out_c
         if box:
             text_c = st.get("box_text_color", "#FFFFFF") if not (use_spk and st["speaker_colors"] == "text") else sc
+            outl_c = st.get("box_color", "#000000")   # a boxed caption's box is drawn in the outline colour
         nxt = chunks[ci + 1][0]["s"] if ci + 1 < len(chunks) else None
         cs = chunk[0]["s"]
         ce = chunk[-1]["e"] + float(st.get("linger", 0.25))
@@ -426,6 +449,9 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
                         tags += "\\1a&H9A&\\3a&H9A&\\4a&HD0&"
                     if wi in emph and wi != active:
                         tags += f"\\1c{ass_color(emph_c)}"
+                    if wi in emph and float(st.get("emphasis_scale", 1.0)) != 1.0:
+                        es = int(round(float(st["emphasis_scale"]) * 100))
+                        tags += f"\\fscx{es}\\fscy{es}"
                     if wi == active and not is_event and st["mode"] in ("highlight", "reveal", "dim") \
                             and st["highlight_style"] != "none":
                         hs = int(round(float(st.get("highlight_scale", 1.1)) * 100))
@@ -441,7 +467,8 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
                             tags += f"\\fscx{hs}\\fscy{hs}"
                     restore = ""
                     if tags:
-                        restore = (f"\\1c{ass_color(text_c)}\\3c{ass_color(outl_c)}\\bord{bord:g}\\shad{shad:g}"
+                        restore = (f"\\1c{ass_color(text_c)}\\3c{ass_color(outl_c)}"
+                                   f"\\bord{(max(bord, 8) if box else bord):g}\\shad{shad:g}"
                                    f"\\fscx100\\fscy100\\1a&H00&\\3a&H00&\\4a{ass_color('#000000', shadow_a)[:4]}&")
                     piece = _ass_escape(w["t"])
                     if is_event:

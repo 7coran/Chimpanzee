@@ -145,8 +145,18 @@ class HomeTab:
         self.gap, self.review = app.accounts_tab.gap, app.accounts_tab.review
 
         # ---- buttons
+        pick = ttk.Frame(f)
+        pick.pack(fill="x", pady=(10, 0))
+        self.best = tk.BooleanVar(value=bool(s.get("pick_best", True)))
+        cb = ttk.Checkbutton(pick, text="Pick the best ones for me", variable=self.best, command=self._best_changed)
+        cb.pack(side="left")
+        tip(cb, "Ranks the new clips by how fast their views came in (people sharing them), total views and "
+                "whether the length suits a short (10-45 s), and only gets the top ones - up to the number set "
+                "under More options. Works for the buttons below and for checking by itself.")
+        self.best_note = ttk.Label(pick, style="Muted.TLabel")
+        self.best_note.pack(side="left", padx=8)
         go = ttk.Frame(f)
-        go.pack(fill="x", pady=(12, 0))
+        go.pack(fill="x", pady=(8, 0))
         look = ttk.Button(go, text="Look for clips…", style="Big.TButton", command=self.look)
         look.pack(side="left")
         tip(look, "See every clip in the time range - who clipped it, views, length, how long ago - tick the ones "
@@ -196,6 +206,7 @@ class HomeTab:
         self.tree.tag_configure("ok", foreground=theme.current["ok"])
 
         self._source_changed(save=False)
+        self._best_changed()
         self.refresh()
 
     # ------------------------------------------------------------------ helpers
@@ -294,7 +305,8 @@ class HomeTab:
                 "which": "top" if "best" in self.which.get() else "ticked", "top": self._int(self.top, 5),
                 "accounts": ids, "gap": dict(GAPS)[self.gap.get()], "review": bool(self.review.get()),
                 "auto": auto, "items": items,
-                "by": (self.me.get().strip().lstrip("@").lower() if self.only_me.get() else "")}
+                "by": (self.me.get().strip().lstrip("@").lower() if self.only_me.get() else ""),
+                "best": bool(self.best.get())}
         if items:
             opts["source"] = "twitch"
         elif opts["source"] != "scanned" and not opts["channel"]:
@@ -305,6 +317,15 @@ class HomeTab:
             s.set("last_auto_check", time.time())
         self.update_next()
         self.app.start_import(opts)
+
+    def _best_changed(self):
+        on = bool(self.best.get())
+        self.app.settings.set("pick_best", on)
+        n = self._int(self.limit, 10)
+        self.go_btn.configure(text="Get the best and post" if on else "Get all new and post")
+        self.imp_btn.configure(text="Get the best only" if on else "Get all new only")
+        self.best_note.configure(text=f"the top {n} new clips each time, ranked by how fast views came in"
+                                 if on else "every new clip with at least the views set under More options")
 
     def look(self):
         self._tidy_channel()

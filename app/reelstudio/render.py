@@ -135,6 +135,22 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
     tail = "[stack]"
     post = []
     ed = edit_mod.settings_of(project)
+    segs = edit_mod.segments(project)
+    total = max(0.5, edit_mod.duration(segs))
+    zoom = ed.get("zoom") or ""
+    if zoom in ("punch", "push"):
+        # the picture zooms, the captions don't (they're added after)
+        if zoom == "push":
+            z = f"(1+0.09*min(t/{total:.3f},1))"
+        else:
+            times = [edit_mod.to_timeline(t, segs) for t in edit_mod.loud_moments(project)]
+            bumps = [f"clip((t-{t - 0.15:.2f})/0.12,0,1)*clip(({t + 1.1:.2f}-t)/0.35,0,1)"
+                     for t in times if t is not None]
+            z = f"(1+0.14*({'+'.join(bumps)}))" if bumps else "1"
+        if z != "1":
+            chains.append(f"{tail}scale=w='trunc({OUT_W}*{z}/2)*2':h='trunc({OUT_H}*{z}/2)*2':eval=frame:"
+                          f"flags=bicubic,crop={OUT_W}:{OUT_H}:(iw-{OUT_W})/2:(ih-{OUT_H})/2[zoomed]")
+            tail = "[zoomed]"
     has_words = bool((project.get("transcript") or {}).get("words"))
     hook = ({"text": ed["hook_text"], "dur": float(ed["hook_dur"]), "style": ed.get("hook_style", "box")}
             if ed.get("hook_text") else None)
@@ -156,6 +172,12 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
         post.append("ass=subs.ass:fontsdir=fonts")
     if fps:
         post.append(f"fps={fps}")
+    if ed.get("progress"):
+        # a bar across the top that fills as the reel plays (people stay when they can see the end coming)
+        chains.append(tail + ",".join(post) + "[pre_pb]")
+        chains.append(f"color=c=0xFFD400:s={OUT_W}x10:r={fps or 60}[pbar]")
+        chains.append(f"[pre_pb][pbar]overlay=x='-w+w*min(t/{total:.3f},1)':y=0:shortest=1,format=yuv420p[vout]")
+        return ";".join(chains)
     post.append("format=yuv420p")
     chains.append(tail + ",".join(post) + "[vout]")
     return ";".join(chains)
@@ -288,13 +310,18 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         shutil.rmtree(d, ignore_errors=True)
 
 
-def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None):
-    """Several renders of one clip side by side in one video (up to 4 across), each labelled, for comparing
-    presets at a glance. Sound comes from the first one."""
-
+def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None, notes=None):
+    """Several renders of one clip side by side in one video, in two rows with space between them and each
+    one's name in a banner above it, for comparing presets at a glance. Sound comes from the first one."""
     n = len(videos)
-    cols = min(4, n)
-    tw, th = 480, 854
+    rows = 1 if n <= 3 else 2
+    cols = -(-n // rows)
+    tw, th = (360, 640) if cols <= 4 else (300, 534)
+    gap, ban = 28, 74                   # space between videos, name banner height
+    cell_w, cell_h = tw, th + ban
+    W = cols * cell_w + (cols + 1) * gap
+    H = rows * cell_h + (rows + 1) * gap
+    W, H = W + W % 2, H + H % 2
     durs = [ffmpeg_tools.probe(v)["duration"] for v in videos]
     dur = max(durs)
     d = _job_dir()
@@ -302,16 +329,27 @@ def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None)
         args, parts, layout = [], [], []
         for i, (v, lab) in enumerate(zip(videos, labels)):
             args += ["-i", str(v)]
-            (d / f"label{i}.txt").write_text(lab, encoding="utf-8")
-            parts.append(f"[{i}:v]scale={tw}:{th}:flags=lanczos,setsar=1,fps=60,"
-                         f"tpad=stop_mode=clone:stop_duration={dur - durs[i] + 0.1:.3f},"
-                         f"drawtext=fontfile=fonts/Poppins-Bold.ttf:textfile=label{i}.txt:fontsize=30:"
-                         f"fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=12:y=12[t{i}]")
-            layout.append(f"{(i % cols) * tw}_{(i // cols) * th}")
-        graph = ";".join(parts) + ";" + "".join(f"[t{i}]" for i in range(n)) + \
-            f"xstack=inputs={n}:layout={'|'.join(layout)}:fill=black[vout]"
-        if n == 1:
-            graph = parts[0].replace("[t0]", "[vout]")
+            letter, _, name = lab.partition("  ")
+            (d / f"l{i}.txt").write_text(letter.strip(), encoding="utf-8")
+            (d / f"n{i}.txt").write_text(name.strip() or lab, encoding="utf-8")
+            (d / f"d{i}.txt").write_text(((notes or [""] * n)[i] or "")[:40], encoding="utf-8")
+            parts.append(
+                f"[{i}:v]scale={tw}:{th}:flags=lanczos,setsar=1,fps=60,"
+                f"tpad=stop_mode=clone:stop_duration={dur - durs[i] + 0.1:.3f},"
+                f"pad={cell_w}:{cell_h}:0:{ban}:color=0x1c1c22,"
+                f"drawbox=x=10:y=12:w=50:h=50:color=0xFFD400:t=fill,"
+                f"drawtext=fontfile=fonts/Poppins-Black.ttf:textfile=l{i}.txt:fontsize=36:fontcolor=0x111111:"
+                f"x=10+(50-tw)/2:y=12+(50-th)/2,"
+                f"drawtext=fontfile=fonts/Poppins-Bold.ttf:textfile=n{i}.txt:fontsize=23:fontcolor=white:x=70:y=12,"
+                f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=d{i}.txt:fontsize=15:fontcolor=0xB8B8C4:"
+                f"x=70:y=46[t{i}]")
+            r, c = divmod(i, cols)
+            layout.append(f"{gap + c * (cell_w + gap)}_{gap + r * (cell_h + gap)}")
+        graph = ";".join(parts) + f";color=c=0x0e0e12:s={W}x{H}:r=60:d={dur + 0.2:.2f}[bg];" + \
+            "".join(f"[t{i}]" for i in range(n)) + \
+            f"xstack=inputs={n}:layout={'|'.join(layout)}:fill=0x0e0e12[grid];" \
+            f"[bg][grid]overlay=0:0:shortest=1[vout]" if n > 1 else \
+            parts[0] + f";color=c=0x0e0e12:s={W}x{H}:r=60:d={dur + 0.2:.2f}[bg];[bg][t0]overlay={gap}:{gap}:shortest=1[vout]"
         enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
         args += ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?", "-c:a", "aac", "-b:a", "192k",
                  *ffmpeg_tools.encoder_args(enc, settings.get("quality", "high"), dur),

@@ -571,6 +571,9 @@ class App:
             p["status"]["face"] = "found" if job.result.get("faces") else "missing"
             projmod.auto_layout(p)
             projmod.refresh_boxes(p)
+            if p.get("look"):   # now the face is known, the preset's layout can be applied too
+                from .. import sticky
+                sticky.use_look(p, p["look"])
             self.project_changed(pid)
             if then_pipeline:
                 self.transcribe(pid, then_render=True)
@@ -726,6 +729,29 @@ class App:
         title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
         self.jobs.submit("render", title, work, pid, done, fail)
 
+    def compare_looks(self):
+        """Every preset side by side on the clip selected in My clips (or the newest ready one)."""
+        sel = [p for p in self.clips.selected() if (self.projects[p].get("status") or {}).get("captions") == "done"]
+        if not sel:
+            ready = [p for p in self.projects.values() if (p.get("status") or {}).get("captions") == "done"]
+            ready.sort(key=lambda p: -((p.get("origin") or {}).get("time") or 0))
+            sel = [ready[0]["id"]] if ready else []
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Get a clip first - the comparison is made from one of your clips.")
+            return
+        self.render_every_preset(sel[0])
+        self.status(f"Making every look of '{self.projects[sel[0]]['name']}' side by side - it opens when it's done")
+
+    def use_look(self, pids, letter):
+        """Right-click → Use a preset's look: apply it to the clips and make their reels again."""
+        from .. import sticky
+        for pid in pids:
+            p = self.projects.get(pid)
+            if p and sticky.use_look(p, letter):
+                self.project_changed(pid)
+                if (p.get("status") or {}).get("captions") == "done":
+                    self.render(pid)
+
     def render_every_preset(self, pid):
         """The clip in every preset, side by side in one video, so you can compare them at a glance."""
         import shutil
@@ -742,7 +768,7 @@ class App:
 
         def work(job, progress):
             tmp.mkdir(parents=True, exist_ok=True)
-            vids, labels = [], []
+            vids, labels, notes = [], [], []
             try:
                 n = len(items)
                 for k, pr in enumerate(items):
@@ -755,8 +781,10 @@ class App:
                                                              f"{pr['letter']} {pr['name']}: {m or ''}"), job.cancel)
                     vids.append(v)
                     labels.append(f"{pr['letter']}  {pr['name']}")
+                    notes.append(sticky.short_note(pr.get("settings") or {}, self.styles))
                 return render.compare_grid(vids, labels, out, self.settings,
-                                           lambda f, m: progress((n + (f or 0)) / (n + 1), m), job.cancel)
+                                           lambda f, m: progress((n + (f or 0)) / (n + 1), m), job.cancel,
+                                           notes=notes)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
@@ -892,6 +920,16 @@ class App:
                 skipped = 1 - len(items)
             elif opts.get("items"):      # picked by hand in Look for clips
                 items = list(opts["items"])
+            elif opts.get("best") and src in ("twitch", "both"):   # let it pick the most promising ones
+                every = importer.list_twitch_all(opts["channel"], opts["hours"])
+                if opts.get("by"):
+                    every = [c for c in every if (c.get("by") or "").lower() == opts["by"]]
+                every = [c for c in every if (c.get("views") or 0) >= opts["min_views"]]
+                skipped = sum(1 for c in every if c["imported"])
+                items = importer.pick_best(every, opts["limit"])
+            handled = bool(opts.get("link") or opts.get("items") or (opts.get("best") and src in ("twitch", "both")))
+            if handled:
+                pass
             elif opts.get("by") and src in ("twitch", "both"):   # only the clips this person made
                 every = importer.list_twitch_all(opts["channel"], opts["hours"])
                 mine = [c for c in every if (c.get("by") or "").lower() == opts["by"]]
@@ -984,6 +1022,9 @@ class App:
         if opts.get("accounts"):
             p["autopost"] = {"accounts": list(opts["accounts"]), "gap": int(opts.get("gap") or 0),
                              "review": bool(opts.get("review"))}
+        if self.settings.get("default_preset"):   # "New reels use" on Upload
+            from .. import sticky
+            sticky.use_look(p, self.settings.get("default_preset"))
         self.save_project(p)
         self.home.run_pids.append(p["id"])
         self.clips.refresh()

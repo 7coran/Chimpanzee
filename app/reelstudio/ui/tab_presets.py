@@ -37,6 +37,8 @@ class PresetsTab:
         b.pack(side="left", padx=(18, 0))
         tip(b, "Type in views, % who stayed, % watched, shares and so on for each post, from each site's stats.")
         ttk.Button(bar, text="Caption styles…", command=lambda: app.show_tab("styles")).pack(side="right")
+        ttk.Button(bar, text="▶ Compare all on a clip", style="Accent.TButton", command=app.compare_looks).pack(
+            side="right", padx=6)
         wrap = ttk.Frame(f)
         wrap.pack(fill="both", expand=True)
         # what the selected preset looks like and changes, so it's obvious at a glance

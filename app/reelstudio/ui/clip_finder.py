@@ -44,12 +44,14 @@ class ClipFinder:
         ttk.Button(top, text="Refresh", command=self.load).pack(side="right")
         ttk.Label(fr, style="Muted.TLabel", text="Click a clip's box (or press Space) to tick it. Double-click to watch "
                                                  "it on Twitch. Newest first.").pack(anchor="w", pady=(4, 6))
-        cols = (("tick", "", 34), ("title", "Clip", 330), ("by", "Clipped by", 130), ("game", "Game", 130),
-                ("views", "Views", 60), ("len", "Length", 60), ("made", "Made", 90), ("have", "", 110))
+        cols = (("tick", "", 34), ("pick", "Pick", 52), ("title", "Clip", 310), ("by", "Clipped by", 120),
+                ("game", "Game", 120), ("views", "Views", 60), ("len", "Length", 60), ("made", "Made", 90),
+                ("have", "", 100))
         self.tree = ttk.Treeview(fr, columns=[c[0] for c in cols], show="headings", height=14)
         for c, t, w in cols:
-            self.tree.heading(c, text=t, command=(lambda c=c: self.sort(c)) if c in ("views", "made", "len") else "")
+            self.tree.heading(c, text=t, command=(lambda c=c: self.sort(c)) if c in ("views", "made", "len", "pick") else "")
             self.tree.column(c, width=w, anchor="center" if c in ("tick", "views", "len") else "w")
+        self.tree.tag_configure("top", foreground="#FFD400")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Button-1>", self._click)
         self.tree.bind("<space>", lambda e: self._toggle(self.tree.focus()))
@@ -61,6 +63,11 @@ class ClipFinder:
         self.msg = ttk.Label(b, style="Muted.TLabel", text="Looking…")
         self.msg.pack(side="left")
         ttk.Button(b, text="Close", command=win.destroy).pack(side="right")
+        bb = ttk.Button(b, text="★ Tick the best for me", command=self.tick_best)
+        bb.pack(side="left", padx=(14, 0))
+        from .tooltip import tip
+        tip(bb, "Ticks the most promising new clips: views that came in fast, plenty of views, and a length that "
+                "suits a short. ★★★ in the Pick column = top fifth.")
         ttk.Button(b, text="Get ticked", command=lambda: self.go(False)).pack(side="right", padx=6)
         ttk.Button(b, text="Get ticked and post", style="Accent.TButton", command=lambda: self.go(True)).pack(
             side="right")
@@ -95,11 +102,14 @@ class ClipFinder:
         rows = [c for c in self.clips if not (self.hide_got.get() and c["imported"])
                 and not (self.only_mine.get() and (c.get("by") or "").lower() != self.mine)]
         key = {"views": lambda c: -(c.get("views") or 0), "len": lambda c: -(c.get("duration") or 0),
-               "made": lambda c: -(c.get("created") or 0)}[self.sort_key]
+               "made": lambda c: -(c.get("created") or 0), "pick": lambda c: -importer.score(c)}[self.sort_key]
+        stars = importer.stars([c for c in self.clips if not c["imported"]])
         for c in sorted(rows, key=key):
             d = c.get("duration") or 0
-            self.tree.insert("", "end", iid=c["key"], tags=("have",) if c["imported"] else (), values=(
-                "☑" if c["key"] in self.ticked else "☐", c["title"][:70], c.get("by") or "—", c.get("game") or "—",
+            st = stars.get(c["key"], "")
+            self.tree.insert("", "end", iid=c["key"], tags=("have",) if c["imported"] else
+                             ("top",) if st == "★★★" else (), values=(
+                "☑" if c["key"] in self.ticked else "☐", st, c["title"][:70], c.get("by") or "—", c.get("game") or "—",
                 c.get("views", ""), f"{int(d // 60)}:{int(d % 60):02d}" if d else "", importer.ago(c.get("created")),
                 "✓ already got" if c["imported"] else "new"))
         new = sum(1 for c in self.clips if not c["imported"])
@@ -109,6 +119,12 @@ class ClipFinder:
                    (f": {importer.LAST_GQL_ERROR[:90]}" if importer.LAST_GQL_ERROR else "") + ")"
         self.msg.configure(text=(f"{len(self.clips)} clips, {new} new · {len(self.ticked)} ticked" + note)
                            if self.clips else "No clips in this time range.")
+
+    def tick_best(self):
+        n = int(self.app.settings.get("import_limit") or 5)
+        self.ticked = {c["key"] for c in importer.pick_best(self.clips, n)}
+        self.sort_key = "pick"
+        self.refresh()
 
     def _click(self, e):
         if self.tree.identify_column(e.x) == "#1":

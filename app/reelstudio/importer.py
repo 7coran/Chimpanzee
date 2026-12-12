@@ -197,6 +197,38 @@ def list_twitch_all(channel, hours=24):
     return out
 
 
+def score(c, now=None):
+    """How promising a clip looks, from what Twitch tells us: views that came in fast (people shared it),
+    plenty of views overall, and a length that works as a short (10-45 s). Higher is better."""
+    import math
+    now = now or time.time()
+    views = float(c.get("views") or 0)
+    hours = max(1.0, (now - float(c.get("created") or now)) / 3600)
+    dur = float(c.get("duration") or 0)
+    s = 1.0 * math.log1p(views) + 1.6 * math.log1p(views / hours * 24)
+    if 10 <= dur <= 45:
+        s += 1.2
+    elif 45 < dur <= 60:
+        s += 0.5
+    elif 0 < dur < 6:
+        s -= 1.5
+    if c.get("by") and c.get("by", "").lower() != (c.get("channel") or "").lower():
+        s += 0.3   # a viewer thought it was worth clipping
+    return round(s, 2)
+
+
+def stars(clips):
+    """{key: '★★★' / '★★' / '★'} - thirds of the list by score."""
+    ranked = sorted(clips, key=lambda c: -score(c))
+    n = max(1, len(ranked))
+    return {c["key"]: "★★★" if i < n / 5 else "★★" if i < n / 2 else "★" for i, c in enumerate(ranked)}
+
+
+def pick_best(clips, n):
+    """The n most promising clips you don't have yet."""
+    return sorted([c for c in clips if not c.get("imported")], key=lambda c: -score(c))[:n]
+
+
 def ago(ts):
     if not ts:
         return ""

@@ -19,6 +19,10 @@ DEFAULT = {
     "tight": "clip",           # clip / on / off
     "cut_pauses": "clip",      # clip / off / 0.7 / 1.0
     "ratio": "",               # "" = clip's, else 0.33 / 0.4 / 0.5
+    "layout": "",              # "" = clip's, else split_top / split_bottom / face_bubble
+    "game_mode": "",           # "" = clip's, else crop / fit_blur
+    "zoom": "",                # "" none / punch (zoom in on the loudest moments) / push (slow push-in)
+    "progress": False,         # progress bar along the top
     "max_len": 0,              # 0 = no limit, else seconds
     "hashtags": "",            # "" = clip/default hashtags
     "trial": False,            # Instagram: post as a Trial Reel
@@ -77,6 +81,14 @@ def changes_for(account, project):
         ch["edit.pause"] = float(s["cut_pauses"])
     if s["ratio"]:
         ch["layout.ratio"] = float(s["ratio"])
+    lay = project.get("layout") or {}
+    has_face, has_game = bool(lay.get("face_box")), bool(lay.get("game_box"))
+    if s["layout"] and has_face and has_game and lay.get("type") not in ("cam_only", "gameplay_only"):
+        ch["layout.type"] = s["layout"]   # only swap between layouts that show both face and gameplay
+    if s["game_mode"] and has_game:
+        ch["layout.game_mode"] = s["game_mode"]
+    ch["edit.zoom"] = s["zoom"] or ""
+    ch["edit.progress"] = bool(s["progress"])
     if s["hashtags"]:
         ch["hashtags"] = s["hashtags"]
     if s["max_len"]:
@@ -88,8 +100,55 @@ def changes_for(account, project):
     return ch
 
 
+def use_look(project, letter):
+    """Give a clip a preset's look for good (its own render, and what the editor shows)."""
+    from . import presets
+    pr = presets.get(letter)
+    if not pr:
+        return False
+    ch = changes_for({"preset": letter, "platform": (pr.get("sites") or ["youtube"])[0]}, project)
+    for key, val in ch.items():
+        if "." in key:
+            top, sub = key.split(".", 1)
+            d = project.get(top)
+            if not isinstance(d, dict):
+                d = project[top] = {}
+            d[sub] = val
+        else:
+            project[key] = val
+    project["look"] = letter
+    return True
+
+
 def summary(account, styles=None):
     return describe(of(account), styles)
+
+
+LAYOUT_WORDS = {"split_top": "face on top", "split_bottom": "gameplay on top, face below",
+                "face_bubble": "face bubble over full gameplay"}
+ZOOM_WORDS = {"punch": "zooms in on the big moments", "push": "slow push-in"}
+
+
+def short_note(s, styles=None):
+    """A few words on what sets a preset apart (for the comparison video)."""
+    s = dict(DEFAULT, **s)
+    bits = []
+    if s["layout"] == "face_bubble":
+        bits.append("face bubble")
+    elif s["layout"] == "split_bottom":
+        bits.append("game on top")
+    elif s["ratio"]:
+        bits.append({0.33: "small face", 0.4: "face 2/5", 0.5: "half & half"}.get(float(s["ratio"]), "split"))
+    if s["game_mode"] == "fit_blur":
+        bits.append("whole game")
+    if s["zoom"]:
+        bits.append({"punch": "punch-ins", "push": "push-in"}[s["zoom"]])
+    if s["progress"]:
+        bits.append("progress bar")
+    if s["caption_pos"] and s["caption_pos"] != "split":
+        bits.append({"lower": "low captions", "center": "mid captions", "upper": "high captions"}.get(
+            s["caption_pos"], ""))
+    return " · ".join(b for b in bits if b)
 
 
 def describe(s, styles=None):
@@ -111,6 +170,14 @@ def describe(s, styles=None):
         bits.append(f"cut pauses >{s['cut_pauses']}s")
     if s["ratio"]:
         bits.append(f"face {int(float(s['ratio']) * 100)}%")
+    if s["layout"]:
+        bits.append(LAYOUT_WORDS.get(s["layout"], s["layout"]))
+    if s["game_mode"] == "fit_blur":
+        bits.append("whole gameplay")
+    if s["zoom"]:
+        bits.append(ZOOM_WORDS[s["zoom"]])
+    if s["progress"]:
+        bits.append("progress bar")
     if s["max_len"]:
         bits.append(f"≤{s['max_len']}s")
     if s["trial"]:
@@ -163,8 +230,21 @@ def describe_lines(s, styles=None):
             else "the whole clip" if s["tight"] == "off" else "as set on the clip")]
     if s["max_len"]:
         out.append(("Length", f"cut to {s['max_len']} s at most"))
+    if s["layout"]:
+        out.append(("Layout", {"split_top": "face on top, gameplay below", "split_bottom": "gameplay on top, face "
+                                                                                       "below",
+                               "face_bubble": "gameplay full screen, face in a round bubble"}.get(s["layout"],
+                                                                                                 s["layout"])))
     if s["ratio"]:
         out.append(("Face size", f"{int(float(s['ratio']) * 100)}% of the screen"))
+    if s["game_mode"]:
+        out.append(("Gameplay", "the whole picture on a blurred background" if s["game_mode"] == "fit_blur"
+                    else "zoomed to fill"))
+    if s["zoom"]:
+        out.append(("Camera", {"punch": "quick zoom-ins on the loudest moments",
+                               "push": "slowly pushes in over the clip"}[s["zoom"]]))
+    if s["progress"]:
+        out.append(("Progress bar", "fills along the top as it plays"))
     if s["trial"]:
         out.append(("Instagram", "posted as a Trial Reel (non-followers first)"))
     return out

@@ -24,6 +24,7 @@ WizardStyle=modern
 Source: "Reel Studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "uv.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "How to use.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "Quick start.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Third-party notices.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Troubleshoot (console).bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
@@ -35,6 +36,7 @@ Type: filesandordirs; Name: "{app}\app\reelstudio"
 [Icons]
 Name: "{group}\Reel Studio"; Filename: "{app}\Reel Studio.exe"
 Name: "{group}\How to use"; Filename: "{app}\How to use.txt"
+Name: "{group}\Quick start"; Filename: "{app}\Quick start.txt"
 Name: "{userdesktop}\Reel Studio"; Filename: "{app}\Reel Studio.exe"; Tasks: desktopicon
 
 [Tasks]
