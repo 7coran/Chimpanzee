@@ -9,6 +9,8 @@ from .util import load_json, save_json
 
 DEFAULTS = {
     "theme": "system",            # system / light / dark / classic / classic_dark
+    "update_check": True,         # look on GitHub for a newer version (never updates by itself)
+    "update_skip": "",            # a version you said "not this one" to
     "output_dir": "",
     "quality": "high",            # high / balanced / small
     "encoder": "auto",            # auto / nvenc / x264
@@ -26,7 +28,7 @@ DEFAULTS = {
     # speech
     "asr_engine": "cohere2",
     "asr_model": {},              # engine id -> model choice
-    "diar_engine": "sherpa",
+    "diar_engine": "none",        # who's talking: off by default (people can turn it on in Settings)
     "diar_threshold": 0.75,       # quick detector: higher = fewer, steadier people
     "separator": "none",
     "aligner": "none",

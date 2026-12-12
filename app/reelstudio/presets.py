@@ -22,9 +22,9 @@ SITE_NAMES = {"all": "Any site", "youtube": "YouTube Shorts", "tiktok": "TikTok"
 
 
 def _p(style, **kw):
-    """Every ready-made preset plays the clip as it happened with its title on screen first (no jumping to the
-    best bit, no fast cutting); they differ in the captions AND the look around them."""
-    s = {"hook": "title", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style}
+    """Every ready-made preset plays the clip as it happened (no title on screen unless you turn it on, no
+    jumping to the best bit, no fast cutting); they differ in the captions AND the look around them."""
+    s = {"hook": "off", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style}
     s.update(kw)
     return s
 
@@ -32,7 +32,7 @@ def _p(style, **kw):
 STARTERS = [
     {"letter": "A", "name": "Tall Yellow", "sites": ["all"],
      "why": "Two tall words at a time, the spoken one turns yellow. Face on top, gameplay below, white title box.",
-     "settings": _p("condensed", layout="split_top", ratio=0.4, caption_pos="split", hook_style="box")},
+     "settings": _p("condensed", layout="split_top", ratio=0.4, caption_pos="split", hook_style="box", hook="off")},
     {"letter": "B", "name": "Karaoke", "sites": ["all"],
      "why": "Yellow sweeps across each word like a sing-along; a bar along the top shows how long is left. "
             "Smaller face, more gameplay.",
@@ -44,7 +44,7 @@ STARTERS = [
     {"letter": "D", "name": "Face Bubble", "sites": ["all"],
      "why": "Gameplay fills the screen with the streamer in a round bubble; a purple box jumps to each word. "
             "Best when the game is the show.",
-     "settings": _p("highlight_box", layout="face_bubble", caption_pos="center", hook_style="red")},
+     "settings": _p("highlight_box", layout="face_bubble", caption_pos="center", hook_style="red", hook="off")},
     {"letter": "E", "name": "Who's Talking", "sites": ["all"],
      "why": "Each person's words in their own colour. Half and half split so both faces read clearly. "
             "Best for chats with guests.",
@@ -52,7 +52,7 @@ STARTERS = [
     {"letter": "F", "name": "Push-in", "sites": ["all"],
      "why": "The picture slowly pushes in over the whole clip, building tension; a full line fills in word by "
             "word. Good for stories.",
-     "settings": _p("beast", layout="split_top", ratio=0.4, zoom="push", caption_pos="split", hook_style="red")},
+     "settings": _p("beast", layout="split_top", ratio=0.4, zoom="push", caption_pos="split", hook_style="red", hook="off")},
     {"letter": "G", "name": "Punch-in", "sites": ["all"],
      "why": "Snaps in close on the loudest moments (shouts, laughs, reactions), with tilted comic lettering. "
             "Loud and fun.",
@@ -63,7 +63,7 @@ STARTERS = [
     {"letter": "I", "name": "TikTok", "sites": ["all"],
      "why": "Black text on white boxes, normal case - the look of text typed in the TikTok app. Feels native, "
             "not edited.",
-     "settings": _p("tiktok", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box")},
+     "settings": _p("tiktok", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box", hook="off")},
     {"letter": "J", "name": "Neon", "sites": ["all"],
      "why": "Glowing cyan captions, face in a bubble over the whole game picture on a blurred background, and a "
             "slow push-in.",
@@ -71,8 +71,7 @@ STARTERS = [
     {"letter": "K", "name": "Rainbow", "sites": ["all"],
      "why": "Two big words at a time in a new colour every time, bouncing in, plus zoom-ins on the big moments "
             "and a progress bar. Maximum energy.",
-     "settings": _p("rainbow", layout="split_top", ratio=0.33, zoom="punch", progress=True, caption_pos="split",
-                    hook_style="red")},
+     "settings": _p("rainbow", layout="split_top", ratio=0.33, zoom="punch", progress=True, caption_pos="split", hook_style="red", hook="off")},
     {"letter": "L", "name": "Big Words", "sites": ["all"],
      "why": "Normal-size captions where the key words (shouts, numbers, swears, hype words) blow up big in red. "
             "Small face, lots of gameplay.",
@@ -98,7 +97,7 @@ def fits(p, platform):
 RENAMED = {'Karaoke + bar': 'Karaoke', 'Calm subtitles': 'Subtitles', 'Face bubble': 'Face Bubble', "Who's talking": "Who's Talking", 'Slow push-in': 'Push-in', 'Punch-in zooms': 'Punch-in', 'Game on top': 'Game on Top', 'TikTok classic': 'TikTok', 'Neon bubble': 'Neon', 'Rainbow hype': 'Rainbow', 'Big words': 'Big Words', 'Story subtitles': 'Story'}
 
 
-STARTERS_REV = 2   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
+STARTERS_REV = 3   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
 
 
 def load():

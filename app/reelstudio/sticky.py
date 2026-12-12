@@ -83,13 +83,15 @@ def changes_for(account, project):
     elif s["cut_pauses"] not in ("clip", ""):
         ch["edit.cut_pauses"] = True
         ch["edit.pause"] = float(s["cut_pauses"])
-    if s["ratio"]:
+    locked = bool(project.get("layout_locked"))   # set by hand in the editor: a look doesn't change it
+    if s["ratio"] and not locked:
         ch["layout.ratio"] = float(s["ratio"])
     lay = project.get("layout") or {}
     has_face, has_game = bool(lay.get("face_box")), bool(lay.get("game_box"))
-    if s["layout"] and has_face and has_game and lay.get("type") not in ("cam_only", "gameplay_only"):
+    if s["layout"] and has_face and has_game and lay.get("type") not in ("cam_only", "gameplay_only") \
+            and not locked:
         ch["layout.type"] = s["layout"]   # only swap between layouts that show both face and gameplay
-    if s["game_mode"] and has_game:
+    if s["game_mode"] and has_game and not locked:
         ch["layout.game_mode"] = s["game_mode"]
     ch["edit.zoom"] = s["zoom"] or ""
     ch["edit.progress"] = bool(s["progress"])
@@ -182,11 +184,12 @@ def describe(s, styles=None):
     if s["style_id"]:
         bits.append(next((x["name"].split(" (")[0] for x in (styles or []) if x["id"] == s["style_id"]),
                          s["style_id"]))
-    bits.append({"off": "no hook title", "clip": "clip's hook title", "title": "title as hook"}[s["hook"]])
+    bits.append({"off": "no title on the video", "clip": "the clip's own title text",
+                 "title": "title over the first seconds"}[s["hook"]])
     if s["cold_open"] == "auto":
-        bits.append("cold open")
+        bits.append("best bit first")
     elif s["cold_open"] == "off":
-        bits.append("no cold open")
+        bits.append("plays in order")
     if s["tight"] == "on":
         bits.append("tight")
     if s["cut_pauses"] not in ("clip", "off", ""):
@@ -245,7 +248,7 @@ def describe_lines(s, styles=None):
     out = [("Captions", style),
            ("Opening", {"auto": "jumps to the best moment first, then plays the clip", "off": "plays from the start",
                         "clip": "as set on the clip"}[s["cold_open"]]),
-           ("Title on screen", {"off": "none", "clip": "the clip's own hook title",
+           ("Title on screen", {"off": "none", "clip": "the clip's own title text",
                                 "title": "the clip's title, for the first 2.5 s"}[s["hook"]]),
            ("Pauses", "kept" if s["cut_pauses"] in ("off",) else "as set on the clip" if s["cut_pauses"] in ("clip", "")
             else f"silences over {s['cut_pauses']} s cut out"),

@@ -182,6 +182,8 @@ class App:
         self._layout_tabs()
         self._guides()
         self.cnb.select(self.home_box)   # Look is first in the row, but Home is where you start
+        from .corner import Corner
+        self.corner = Corner(top, self)
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=4, pady=(2, 4))
         self.status_var = tk.StringVar(value="Ready")
@@ -194,6 +196,8 @@ class App:
 
     def retheme(self):
         theme.apply(self.root, self.settings.get("theme"))
+        if getattr(self, "corner", None):
+            self.corner.retheme()
         self._build_menu()
         theme.restyle_tree(self.root)
         self.edit.redraw()
@@ -413,6 +417,7 @@ class App:
         t.add_command(label="Presets", command=lambda: self.show_tab("presets"))
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
         t.add_command(label="Who's-talking test…", command=self.speaker_test)
+        t.add_command(label="Speech engine test…", command=self.speech_test)
         t.add_command(label="Past streams…", command=self.streams)
         t.add_command(label="Find moments in a stream…", command=lambda: self.show_tab("moments"))
         t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
@@ -431,6 +436,11 @@ class App:
         m.add_cascade(label="Tools", menu=t, underline=0)
         h = tk.Menu(m, tearoff=0)
         h.add_command(label="How to use", command=self._help)
+        h.add_command(label="Check for updates now", command=lambda: self.corner.check(quiet=False))
+        h.add_command(label="Reel Studio on GitHub", command=lambda: open_path("https://github.com/7coran/reel-studio"))
+        h.add_separator()
+        h.add_command(label="Back up all settings…", command=self.backup_settings)
+        h.add_command(label="Restore settings from a backup…", command=self.restore_settings)
         h.add_command(label="About Reel Studio", command=lambda: messagebox.showinfo(
             "About Reel Studio", f"Reel Studio {__import__('reelstudio').VERSION}\n\nGaming clips in, reels out."))
         m.add_cascade(label="Help", menu=h, underline=0)
@@ -481,9 +491,62 @@ class App:
         self.jobs.submit("install", "Downloading FFmpeg", work, on_done=done,
                          on_error=lambda j, e: self.error("Couldn't download FFmpeg", e))
 
-    def _on_close(self):
+    def backup_settings(self):
+        """One zip of everything you've set up: settings, looks, caption styles, accounts list, clip projects
+        and Chat TTS's voices and viewers (not videos, engines or browser sign-ins)."""
+        import time as _t
+        import zipfile
+        from tkinter import filedialog
+        out = filedialog.asksaveasfilename(title="Back up Reel Studio's settings", defaultextension=".zip",
+                                           initialfile=f"Reel Studio settings {_t.strftime('%Y-%m-%d')}.zip",
+                                           filetypes=[("Zip", "*.zip")])
+        if not out:
+            return
+        self.settings.save()
+        from .. import paths as P
+        from ..tts import chat_tts
+        n = 0
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for root, base in ((P.CONFIG_DIR, "config"), (chat_tts.DATA_DIR, "chat_tts")):
+                root = Path(root)
+                for f in root.rglob("*"):
+                    if f.is_file() and "backups" not in f.parts and f.suffix.lower() in (".json", ".jsonl",
+                                                                                        ".txt", ".ini"):
+                        if f.stat().st_size < 50_000_000:
+                            z.write(f, f"{base}/{f.relative_to(root).as_posix()}")
+                            n += 1
+        messagebox.showinfo(APP_NAME, f"Backed up {n} files to:\n{out}")
+
+    def restore_settings(self):
+        import zipfile
+        from tkinter import filedialog
+        src = filedialog.askopenfilename(title="Restore Reel Studio's settings", filetypes=[("Zip", "*.zip")])
+        if not src or not messagebox.askyesno(APP_NAME, "Replace your current settings, looks, accounts list and "
+                                                        "Chat TTS voices with the ones in this backup?\n\n"
+                                                        "Reel Studio closes afterwards - open it again."):
+            return
+        from .. import paths as P
+        from ..tts import chat_tts
+        dest = {"config": Path(P.CONFIG_DIR), "chat_tts": Path(chat_tts.DATA_DIR)}
+        with zipfile.ZipFile(src) as z:
+            for name in z.namelist():
+                base, _, rest = name.partition("/")
+                if base in dest and rest and ".." not in rest:
+                    target = dest[base] / rest
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with z.open(name) as fsrc, open(target, "wb") as fdst:
+                        fdst.write(fsrc.read())
+        self._restored = True
+        self.root.after(200, self.quit_now)
+
+    def quit_now(self):
+        """Close without asking (the update has already asked)."""
+        self._on_close(ask=False)
+
+    def _on_close(self, ask=True):
         running = [j for j in self.jobs.active() if j.status == "running"]
-        if running and not messagebox.askyesno(APP_NAME, f"{len(running)} job(s) still running. Quit anyway?"):
+        if ask and running and not messagebox.askyesno(APP_NAME, f"{len(running)} job(s) still running. "
+                                                                 "Quit anyway?"):
             return
         self.jobs.cancel_all()
         try:
@@ -492,14 +555,17 @@ class App:
             pass
         try:
             if self.tts:
+                if getattr(self, "_restored", False):
+                    self.tts.save = lambda *a, **k: None   # keep the restored Chat TTS settings
                 self.tts.close()
         except Exception:
             pass
-        try:
-            self.settings.set("zoomed", self.root.state() == "zoomed", save=False)
-            self.settings.set("geometry", self.root.geometry())
-        except Exception:
-            pass
+        if not getattr(self, "_restored", False):   # (a restore has just replaced the settings file)
+            try:
+                self.settings.set("zoomed", self.root.state() == "zoomed", save=False)
+                self.settings.set("geometry", self.root.geometry())
+            except Exception:
+                pass
         self.root.destroy()
 
     # ------------------------------------------------------------------ helpers
@@ -894,6 +960,24 @@ class App:
                 then()
 
         self.install_group("pyannote", then=done)
+
+    def install_all_engines(self):
+        """Every speech engine and who's-talking detector, one after the other (it asks first: they're big)."""
+        todo = [g for g in GROUPS if not envs.is_installed(g) and not GROUPS[g].get("tts")]
+        if not todo:
+            messagebox.showinfo(APP_NAME, "Every engine is already installed.")
+            return
+        sizes = "\n".join(f"• {GROUPS[g]['label']} ({GROUPS[g].get('size', '')})" for g in todo)
+        if not messagebox.askyesno(APP_NAME, f"⬇ Install all {len(todo)} remaining engines?\n\n{sizes}\n\n"
+                                             "Several share the same parts, so the total is less than the sum - "
+                                             "but plan for a lot of disk space and a long download."):
+            return
+        for g in todo:
+            self.install_group(g)
+
+    def speech_test(self):
+        from .asr_test import AsrTest
+        AsrTest(self)
 
     def install_group(self, group, then=None):
         def work(job, progress):

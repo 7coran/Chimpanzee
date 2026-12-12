@@ -55,6 +55,13 @@ GROUPS = {
             "soundfile"],
         "torch": True,
     },
+    "chatterbox": {   # Chat TTS's high-quality voices (not a speech-to-text engine)
+        "label": "Chatterbox high-quality voices",
+        "size": "≈4.5 GB (PyTorch with CUDA)",
+        "requirements": ["chatterbox-tts>=0.1.2", "soundfile"],
+        "torch": True,
+        "tts": True,
+    },
     "separator": {
         "label": "Voice isolation (audio-separator)",
         "size": "≈4 GB (PyTorch with CUDA)",

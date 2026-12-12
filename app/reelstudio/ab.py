@@ -31,22 +31,22 @@ PRESETS = {
     "cold_open": {
         "name": "Opening: start on the best moment",
         "why": "The first seconds decide the swipe. B opens with the loudest/funniest bit, then plays the clip.",
-        "variable": "Cold open",
+        "variable": "Best bit first",
     },
     "hook_text": {
-        "name": "Opening: hook title on screen",
+        "name": "Opening: a title over the first seconds",
         "why": "A big title for the first 2.5 s gives people a reason to stay. B adds one.",
-        "variable": "Hook title",
+        "variable": "Title on the video",
     },
     "dead_air": {
-        "name": "Pace: cut the dead air",
+        "name": "Pace: cut the silences",
         "why": "Pauses are where people swipe; a tight end also loops better. B starts on the first word "
                "and cuts silences over 0.7 s.",
-        "variable": "Dead air",
+        "variable": "Silences",
     },
     "max_retention": {
         "name": "Everything for retention",
-        "why": "B stacks the retention tricks: cold open + hook title + no dead air.",
+        "why": "B stacks the tricks that keep people watching: best bit first + a title + no silences.",
         "variable": "Retention package",
     },
     "caption_style": {
@@ -97,7 +97,7 @@ def describe(changes, styles=None):
         if k == "edit.cold_open" and v:
             bits.append(f"opens on {v[0]:.1f}–{v[1]:.1f}s")
         elif k == "edit.hook_text" and v:
-            bits.append(f"hook title “{v}”")
+            bits.append(f"title “{v}”")
         elif k == "edit.tight" and v:
             bits.append("tight start/end")
         elif k == "edit.cut_pauses" and v:

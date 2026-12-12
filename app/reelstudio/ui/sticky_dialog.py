@@ -43,10 +43,11 @@ class StickyDialog:
         self.maps = {
             "style_id": styles,
             "caption_pos": dict({"": KEEP}, **CAPTION_POSITIONS),
-            "hook": {"clip": "The clip's hook title (if it has one)", "title": "Use the clip's title as the hook",
-                     "off": "No hook title"},
+            "hook": {"clip": "Keep the clip's own title text (if it has one)",
+                     "title": "Show the clip's title over the first seconds", "off": "No title on the video"},
             "hook_style": dict({"": KEEP}, **HOOK_STYLES),
-            "cold_open": {"clip": KEEP, "auto": "Open on the best moment (cold open)", "off": "No cold open"},
+            "cold_open": {"clip": KEEP, "auto": "Play the best bit first, then the clip",
+                          "off": "Play the clip in order"},
             "tight": {"clip": KEEP, "on": "Start on the first word, end after the last", "off": "Keep the full clip"},
             "cut_pauses": {"clip": KEEP, "off": "Don't cut pauses", "0.7": "Cut pauses over 0.7 s",
                            "1.0": "Cut pauses over 1 s"},
@@ -69,7 +70,7 @@ class StickyDialog:
         }
         labels = [("style_id", "Caption style"), ("caption_pos", "Caption position"), ("layout", "Layout"),
                   ("ratio", "Face size"), ("game_mode", "Gameplay"), ("zoom", "Camera"), ("progress", "Progress bar"), ("sounds", "Sounds"), ("people", "People"), ("speed", "Speed"), ("chat", "TTS chat"),
-                  ("hook", "Hook title"), ("hook_style", "Hook look"), ("cold_open", "Cold open"),
+                  ("hook", "Title on the video"), ("hook_style", "Title look"), ("cold_open", "Opening"),
                   ("tight", "Start / end"), ("cut_pauses", "Pauses"), ("max_len", "Longest reel")]
         self.vars = {}
         for i, (key, lab) in enumerate(labels):

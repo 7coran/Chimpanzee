@@ -83,9 +83,15 @@ QUICK = [("sherpa@0.6", 0.6, "Quick · splits easily"), ("sherpa@0.75", 0.75, "Q
          ("sherpa@0.9", 0.9, "Quick · keeps together")]
 
 
-def variants():
-    """(test id, engine id, threshold or None, name) for everything the test runs."""
+def variants(people=0):
+    """(test id, engine id, threshold or None, name) for everything the test runs. With a number of people
+    given, each detector runs once, told that number (the quick one's setting doesn't matter then)."""
     out = []
+    if people:
+        for eid in detectors():
+            nm = "Quick" if eid == "sherpa" else ENGINES[eid]["name"].split(" (")[0].split(" Community")[0]
+            out.append((f"{eid}#{people}", eid, None, f"{nm} · told {people}"))
+        return out
     for eid in detectors():
         if eid == "sherpa":
             out += [(tid, "sherpa", th, name) for tid, th, name in QUICK]
@@ -108,13 +114,13 @@ def _chat_spans(proj):
     return spans
 
 
-def run(proj, settings, eid, progress=None, cancel=None, threshold=None, test_id=None):
+def run(proj, settings, eid, progress=None, cancel=None, threshold=None, test_id=None, people=0):
     from .transcribe import assign_speakers, run_worker
     words = _words(proj)
     if not words:
         raise RuntimeError("This clip has no captions yet.")
     hf = settings.api_key("huggingface")
-    opts = {"device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": 0,
+    opts = {"device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": int(people or 0),
             "language": settings.get("language", "auto")}
     if threshold is not None:
         opts["threshold"] = threshold

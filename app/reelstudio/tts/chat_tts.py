@@ -297,7 +297,9 @@ COMMON_SWAPS = [["lol", "laughing out loud"], ["lmao", "L M A O"], ["rofl", "rol
 
 WHO_OPTIONS = ["Everyone", "Subscribers, VIPs and mods", "VIPs and mods", "Mods only"]
 LANG_FILTERS = ["English voices", "Accents (other languages speaking English)", "All languages"]
-TYPE_FILTERS = ["All types"] + sv.TYPES + ["Offline (Kokoro)", "Online (Microsoft)", "Offline (Piper)", "Offline (Windows)"]
+from . import hq_voices as hq  # noqa: E402
+TYPE_FILTERS = ["All types"] + sv.TYPES + ["Offline (Kokoro)", "Online (Microsoft)", "Offline (Piper)",
+                                           "Offline (Windows)", hq.TYPE]
 # what can be added: the library's "Show" filter
 AVAIL_FILTERS = ["Every voice", "Ready to add now", "Downloads first", "Online (needs internet)", "New voices (2025-26)", "Already in my list", "Not in my list yet"]
 
@@ -542,6 +544,8 @@ def edge_short_name(voice_id):
 
 
 def voice_kind(voice_id):
+    if voice_id.startswith(hq.PREFIX):
+        return hq.TYPE
     if sv.is_ours(voice_id):
         return sv.kind_of(voice_id) or "Offline (Supertonic)"
     if voice_id.startswith(KOKORO_PREFIX):
@@ -1047,6 +1051,7 @@ class Speaker:
         self.events = events
         self.piper, self.kokoro, self.windows = engines[:3]
         self.sherpa = engines[3] if len(engines) > 3 else None
+        self.hq = hq.HQVoices(self.sherpa)
         self.gate = None          # experimental: MicGate - wait for the streamer to stop talking
         self.even_volume = True   # same loudness for every voice
         self.speedup = False      # experimental: talk faster when there's a backlog
@@ -1195,6 +1200,7 @@ class Speaker:
             pass
 
     def shutdown(self):
+        self.hq.shutdown()
         self.clear()
         self.skip_flag.set()
         self.jobs.put((-1, next(self.counter), None))
@@ -1215,7 +1221,12 @@ class Speaker:
         rate, pitch = int(entry.get("rate", 0)), int(entry.get("pitch", 0))
         n = next(self.counter)
         progress = lambda key: (lambda d, t: self.events.put(("download", (key, d, t))))
-        if sv.is_ours(voice):
+        if voice.startswith(hq.PREFIX):
+            if not self.hq.installed():
+                raise RuntimeError("the high-quality voices aren't installed (Add voices)")
+            path = os.path.join(TMP_DIR, f"clip{n}.wav")
+            self.hq.synth(voice, text, path)
+        elif sv.is_ours(voice):
             path = os.path.join(TMP_DIR, f"clip{n}.wav")
             key = sv.model_of(voice)
             if not self.sherpa.is_downloaded(key):
@@ -2236,6 +2247,8 @@ class App:
         more_menu.add_command(label="Delete selected for good…", command=self.remove_pack)
         more_menu.add_separator()
         more_menu.add_command(label="Reset to the starter voices…", command=self.reset_pack)
+        more_menu.add_separator()
+        more_menu.add_command(label="Find voices that sound the same…", command=self.open_similar)
         more["menu"] = more_menu
         more.pack(side="right")
         export = ttk.Button(btns, text="Export list…", command=self.export_list)
@@ -2275,82 +2288,116 @@ class App:
         tab = ttk.Frame(win, padding=10)
         tab.pack(fill="both", expand=True)
 
-        ttk.Label(tab, text="Find a voice, double-click to hear it, then add it to the list.",
-                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
         top = ttk.Frame(tab)
         top.pack(fill="x")
-        ttk.Label(top, text="Search").pack(side="left")
+        ttk.Label(top, text="🔍").pack(side="left")
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self.refresh_library())
-        ttk.Entry(top, textvariable=self.search_var, width=20).pack(side="left", padx=6)
+        se = ttk.Entry(top, textvariable=self.search_var, width=22)
+        se.pack(side="left", padx=(4, 8))
+        Tip(se, "Search by name, accent, gender or type")
         self.type_var = tk.StringVar(value=TYPE_FILTERS[0])
-        type_box = ttk.Combobox(top, textvariable=self.type_var, values=TYPE_FILTERS, state="readonly", width=18)
-        type_box.pack(side="left", padx=6)
+        type_box = ttk.Combobox(top, textvariable=self.type_var, values=TYPE_FILTERS, state="readonly", width=24)
+        type_box.pack(side="left", padx=(0, 6))
         type_box.bind("<<ComboboxSelected>>", lambda e: self.refresh_library())
         self.lang_var = tk.StringVar(value=LANG_FILTERS[0])
-        lang_box = ttk.Combobox(top, textvariable=self.lang_var, values=LANG_FILTERS, state="readonly", width=30)
-        lang_box.pack(side="left", padx=6)
+        lang_box = ttk.Combobox(top, textvariable=self.lang_var, values=LANG_FILTERS, state="readonly", width=22)
+        lang_box.pack(side="left", padx=(0, 6))
         lang_box.bind("<<ComboboxSelected>>", lambda e: self.refresh_library())
         Tip(lang_box, "Voices from other languages read English chat in their own accent - "
                       "e.g. a Chinese, Japanese or French voice speaking English")
         self.avail_var = tk.StringVar(value=AVAIL_FILTERS[0])
-        avail_box = ttk.Combobox(top, textvariable=self.avail_var, values=AVAIL_FILTERS, state="readonly", width=22)
-        avail_box.pack(side="left", padx=6)
+        avail_box = ttk.Combobox(top, textvariable=self.avail_var, values=AVAIL_FILTERS, state="readonly", width=20)
+        avail_box.pack(side="left")
         avail_box.bind("<<ComboboxSelected>>", lambda e: self.refresh_library())
         Tip(avail_box, "Show only voices you can add straight away, ones that download first, etc.")
         self.library_count_var = tk.StringVar(value="Loading voices…")
-        ttk.Label(top, textvariable=self.library_count_var).pack(side="right")
+        ttk.Label(top, textvariable=self.library_count_var, foreground="#8a8a8a").pack(side="right")
 
-        row = ttk.Frame(tab)
-        row.pack(fill="x", pady=8)
-        ttk.Label(row, text="Preview line").pack(side="left")
-        self.preview_text_var = tk.StringVar(value=self.s["preview_text"])
-        ttk.Entry(row, textvariable=self.preview_text_var).pack(side="left", fill="x", expand=True, padx=6)
-
-        self.lib_tree = self.make_tree(tab, [("name", "Name", 200), ("accent", "Language / accent", 240),
-                                             ("gender", "Gender", 70), ("type", "Type", 150),
-                                             ("status", "Can I add it?", 230)])
+        body = ttk.PanedWindow(tab, orient="horizontal")
+        body.pack(fill="both", expand=True, pady=(8, 0))
+        listf = ttk.Frame(body)
+        side = ttk.Frame(body, padding=(12, 0, 0, 0))
+        body.add(listf, weight=4)
+        body.add(side, weight=1)
+        try:
+            st = ttk.Style()
+            st.configure("Compact.Treeview", rowheight=22, font=("Segoe UI", 9))
+        except Exception:
+            pass
+        self.lib_tree = self.make_tree(listf, [("name", "Name", 170), ("accent", "Language / accent", 180),
+                                               ("gender", "♀♂", 44), ("type", "Type", 150),
+                                               ("status", "Can I add it?", 190)])
+        self.lib_tree.configure(style="Compact.Treeview")
         for tag, colour in (("ready", "#2e9d4f"), ("online", "#2f7fd8"), ("dl", "#c58a00"), ("inlist", "#8a8a8a"),
                             ("no", "#d0453c")):
             self.lib_tree.tag_configure(tag, foreground=colour)
         self.lib_tree.bind("<Double-1>", lambda e: self.preview_library())
-        self.lib_tree.bind("<<TreeviewSelect>>", lambda e: self.schedule_prefetch(
-            self.lib_tree, lambda iid: {"voice": iid, "rate": 0, "pitch": 0}))
+        self.lib_tree.bind("<<TreeviewSelect>>", lambda e: (self.schedule_prefetch(
+            self.lib_tree, lambda iid: {"voice": iid, "rate": 0, "pitch": 0}), self._lib_details()))
         self.lib_tree.bind("<space>", lambda e: self.preview_library())
         self.lib_tree.bind("<Return>", lambda e: self.add_from_library())
 
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=(10, 0))
-        ttk.Button(btns, text="▶  Preview", command=self.preview_library).pack(side="left")
-        ttk.Button(btns, text="＋  Add this voice", style="Accent.TButton",
-                   command=self.add_from_library).pack(side="left", padx=6)
-        bulk = ttk.Menubutton(btns, text="Add lots at once")
+        # the picked voice
+        self.lib_name = ttk.Label(side, text="Pick a voice", font=("Segoe UI", 11, "bold"), wraplength=240)
+        self.lib_name.pack(anchor="w")
+        self.lib_info = ttk.Label(side, text="", foreground="#8a8a8a", wraplength=240, justify="left")
+        self.lib_info.pack(anchor="w", pady=(2, 8))
+        ttk.Button(side, text="▶  Hear it  (Space)", command=self.preview_library).pack(fill="x")
+        ttk.Button(side, text="＋  Add to my list  (Enter)", style="Accent.TButton",
+                   command=self.add_from_library).pack(fill="x", pady=(6, 0))
+        ttk.Label(side, text="Line it says").pack(anchor="w", pady=(12, 2))
+        self.preview_text_var = tk.StringVar(value=self.s["preview_text"])
+        ttk.Entry(side, textvariable=self.preview_text_var).pack(fill="x")
+        ttk.Separator(side).pack(fill="x", pady=12)
+        bulk = ttk.Menubutton(side, text="Add lots at once ▾")
         bulk_menu = self.make_menu(bulk)
-        bulk_menu.add_command(label="Add every voice in the list above", command=self.add_all_shown)
+        bulk_menu.add_command(label="Add every voice in the list", command=self.add_all_shown)
         bulk_menu.add_command(label="Add every person in the selected Piper pack", command=self.add_every_person)
         bulk_menu.add_command(label="Add Kokoro mixes (two voices blended into a new one)…",
                               command=self.add_kokoro_mixes)
         bulk["menu"] = bulk_menu
-        bulk.pack(side="left")
-        custom_btn = ttk.Button(btns, text="＋  Custom voice…", command=self.open_custom_voices)
-        custom_btn.pack(side="left", padx=6)
+        bulk.pack(fill="x")
+        custom_btn = ttk.Button(side, text="＋  Custom voice…", command=self.open_custom_voices)
+        custom_btn.pack(fill="x", pady=(6, 0))
         Tip(custom_btn, "Make a new voice from a 5-15 second recording (a file, a clip, or your mic)")
+        same = ttk.Button(side, text="Voices that sound the same…", command=self.open_similar)
+        same.pack(fill="x", pady=(6, 0))
+        Tip(same, "Checks the voices in your list and groups the ones that sound like the same person")
         self.download_var = tk.StringVar(value="")
-        ttk.Label(btns, textvariable=self.download_var).pack(side="left", padx=12)
-        ttk.Button(btns, text="Done", command=win.withdraw).pack(side="right")
+        ttk.Label(side, textvariable=self.download_var, wraplength=240).pack(anchor="w", pady=(8, 0))
+        ttk.Button(side, text="Done", command=win.withdraw).pack(side="bottom", fill="x")
+        ttk.Label(tab, foreground="#8a8a8a", text="✓ ready   ☁ needs internet   ⬇ downloads once   "
+                                                  "● already in your list   ✗ can't run here   ★ new").pack(
+            anchor="w", pady=(6, 0))
 
-        legend = ttk.Frame(tab)
-        legend.pack(anchor="w", pady=(8, 0))
-        for text, colour in (("✓ Ready - adds straight away", "#2e9d4f"), ("☁ Ready - needs internet", "#2f7fd8"),
-                             ("⬇ Downloads once, then ready", "#c58a00"), ("● Already in your list", "#8a8a8a"),
-                             ("✗ Can't be used on this PC", "#d0453c"), ("★ = new 2025-26 voice", "#8a8a8a")):
-            ttk.Label(legend, text=text, foreground=colour).pack(side="left", padx=(0, 14))
-        ttk.Label(tab, foreground="#8a8a8a", wraplength=1060, text=(
-            "★ Supertonic: newest, natural, very fast.  Kitten: tiny and expressive.  Matcha: one very clear voice.  "
-            "Custom voices (Pocket): copy any voice from a short recording - slower.  Kokoro: great quality, one "
-            "download covers all.  Online: Microsoft's voices, short pause before each.  Piper: some packs have "
-            "hundreds of people.  Windows: built in, robotic.  Settings → Voice speed test shows what each costs "
-            "your PC.")).pack(anchor="w", pady=(4, 0))
+    TYPE_NOTES = {
+        "Offline (Supertonic)": "Newest, natural and very fast.",
+        "Offline (Kitten)": "Tiny and expressive, a bit robotic.",
+        "Offline (Matcha)": "One very clear voice, the fastest of all.",
+        "Offline (Custom voices)": "Copies any voice from a short recording - slower.",
+        "Offline (Kokoro)": "Great quality; one download covers every Kokoro voice.",
+        "Online (Microsoft)": "Microsoft's voices: natural, need the internet, a short pause before each.",
+        "Offline (Piper)": "Lots of accents; some packs have hundreds of people.",
+        "Offline (Windows)": "Built into Windows - robotic, but instant.",
+        "High quality (Chatterbox)": "The most natural, but heavy: a big AI model on your graphics card, 1-3 s "
+                                     "per message. For a few special voices.",
+    }
+
+    def _lib_details(self):
+        sel = self.lib_tree.selection()
+        v = self.library_by_id.get(sel[0]) if sel else None
+        if not v:
+            return
+        status, _ = self.library_status(v)
+        self.lib_name.configure(text=v["name"])
+        bits = [v.get("accent", ""), v.get("gender", ""), v["type"]]
+        self.lib_info.configure(text=" · ".join(b for b in bits if b) + f"\n{status}\n\n" +
+                                self.TYPE_NOTES.get(v["type"], ""))
+
+    def open_similar(self):
+        from .voice_similar import SimilarWindow
+        SimilarWindow(self)
 
     def open_library(self):
         self.library_win.deiconify()
@@ -3408,6 +3455,9 @@ class App:
                                 "Ones already downloaded still work.")
         if sv.INSTALLED:
             voices += self.sherpa.library()
+        if self.embedded:
+            voices += self.speaker.hq.library()
+            loaded.add(hq.TYPE)
             loaded.update(sv.TYPES)
         else:
             problems.append("The newer voices (Supertonic, Kitten, Matcha, custom voices) need sherpa-onnx, "
@@ -3450,6 +3500,9 @@ class App:
         kind = v["type"]
         if self.in_pack(vid):
             return "● In your list (can add again)", "inlist"
+        if vid.startswith(hq.PREFIX):
+            return ("✓ Ready (slow, graphics card)", "ready") if self.speaker.hq.installed() else \
+                ("⬇ 4.5 GB install - strong graphics card", "dl")
         if (sv.is_ours(vid) and not sv.INSTALLED) or (vid.startswith(KOKORO_PREFIX) and not KOKORO_INSTALLED) or \
                 (vid.startswith(PIPER_PREFIX) and not PIPER_INSTALLED):
             return "✗ engine not installed", "no"
@@ -3503,6 +3556,8 @@ class App:
 
     # Downloads: "kokoro" (one file set for every Kokoro voice) or a Piper voice key
     def dl_key(self, vid):
+        if vid.startswith(hq.PREFIX):
+            return "hq"
         if sv.is_ours(vid):
             return "sherpa:" + sv.model_of(vid)
         if vid.startswith(KOKORO_PREFIX):
@@ -3512,16 +3567,22 @@ class App:
         return None
 
     def dl_label(self, key):
+        if key == "hq":
+            return "the high-quality voices"
         if key.startswith("sherpa:"):
             return f"the {sv.MODELS[key[7:]]['label']} voices"
         return "the Kokoro voices" if key == "kokoro" else f"the voice '{key}'"
 
     def is_ready(self, key):
+        if key == "hq":
+            return self.speaker.hq.installed()
         if key.startswith("sherpa:"):
             return self.sherpa.is_downloaded(key[7:])
         return self.kokoro.is_downloaded() if key == "kokoro" else self.piper.is_downloaded(key)
 
     def dl_size(self, key):
+        if key == "hq":
+            return 4500
         if key.startswith("sherpa:"):
             return self.sherpa.size_mb(key[7:])
         return KOKORO_DOWNLOAD_MB if key == "kokoro" else self.piper.size_mb(key)
@@ -3540,6 +3601,13 @@ class App:
         if self.is_ready(key):
             if then:
                 then()
+            return
+        if key == "hq":   # an engine install, done by Reel Studio (shows on its progress bar)
+            if not self.embedded:
+                messagebox.showinfo(APP_NAME, "High-quality voices are installed from Reel Studio.")
+                return
+            if messagebox.askyesno(APP_NAME, hq.WARNING + "\n\nInstall them now (about 4.5 GB)?"):
+                self.host.install_group(hq.GROUP, then=lambda: (self.refresh_library(), then() if then else None))
             return
         if key in self.downloading:
             return
@@ -3566,7 +3634,7 @@ class App:
             k = self.dl_key(e["voice"])
             if k and k not in keys and not self.is_ready(k):
                 keys.append(k)
-        keys = [k for k in keys if (sv.INSTALLED if k.startswith("sherpa:") else
+        keys = [k for k in keys if k != "hq" and (sv.INSTALLED if k.startswith("sherpa:") else
                                     KOKORO_INSTALLED if k == "kokoro" else PIPER_INSTALLED)]
         if not keys:
             return
@@ -3604,6 +3672,9 @@ class App:
             return
         entry = {"voice": vid, "rate": 0, "pitch": 0}
         key = self.dl_key(vid)
+        if key == "hq" and not self.is_ready(key):
+            self.start_download("hq", then=lambda: self.preview(entry))
+            return
         if key and not self.is_ready(key):
             mb = self.dl_size(key)
             what = "All the Kokoro voices come in one" if key == "kokoro" else "This offline voice needs a"
@@ -3691,6 +3762,12 @@ class App:
         vid = self.selected_library()
         if not vid:
             return
+        if vid.startswith(hq.PREFIX):
+            if not self.speaker.hq.installed():
+                self.start_download("hq")
+                return
+            if not messagebox.askyesno(APP_NAME, hq.WARNING + "\n\nAdd it anyway?"):
+                return
         # Suggest a short command name: "Ryan" -> ryan, "Microsoft David Desktop" -> david
         name = self.unique_name(self.base_name(vid))
         dlg = VoiceDialog(self, "Add a viewer voice", vid, name)

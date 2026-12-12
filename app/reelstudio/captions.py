@@ -191,6 +191,36 @@ def save_user_styles(styles):
     save_json(paths.STYLES_FILE, [s for s in styles if not s.get("builtin")])
 
 
+def generate_style(rng=None):
+    """A new caption style made up from parts that go well together: a display font, readable colours with a
+    contrasting highlight, and one of the ways words appear."""
+    import random as _r
+    rng = rng or _r.Random()
+    loud = ["Montserrat Black", "Anton", "Bebas Neue", "Luckiest Guy", "Bangers", "Titan One", "Lilita One",
+            "Poppins Black"]
+    font = rng.choice([f for f in loud if f in FONT_FILES] or FONTS)
+    pairs = [("#FFFFFF", "#FFE600"), ("#FFFFFF", "#3DFF7A"), ("#FFFFFF", "#FF4D6D"), ("#FFFFFF", "#3DC8FF"),
+             ("#FFF4D6", "#FF9F1C"), ("#FFFFFF", "#C77DFF"), ("#FFE600", "#FFFFFF"), ("#E8FFFA", "#00E5C3")]
+    text, hl = rng.choice(pairs)
+    boxed = rng.random() < 0.25
+    mode = rng.choice(["highlight", "highlight", "reveal", "karaoke", "dim", "static"])
+    style = {
+        "font": font, "size": rng.choice([78, 84, 92, 100, 110]), "uppercase": rng.random() < 0.7,
+        "text_color": text, "highlight_color": hl, "outline_color": "#000000",
+        "outline": rng.choice([6, 8, 10, 12]), "shadow": rng.choice([0, 0, 3, 5]),
+        "box": boxed, "box_color": rng.choice(["#000000", "#FFFFFF", hl]), "box_alpha": 0.0 if boxed else 0.35,
+        "mode": mode, "highlight_style": rng.choice(["color", "color", "box"]) if mode != "static" else "none",
+        "highlight_scale": rng.choice([1.0, 1.08, 1.15]), "words_per_caption": rng.choice([1, 2, 3, 3, 4]),
+        "max_lines": rng.choice([1, 1, 2]), "animation": rng.choice(["pop", "bounce", "fade", "slide", "none"]),
+        "tilt": rng.choice([0, 0, 0, 3]), "letter_spacing": rng.choice([0, 0, 1, 2]),
+        "speaker_colors": "none",
+    }
+    if style["box"]:
+        style["box_text_color"] = "#000000" if style["box_color"] == "#FFFFFF" or style["box_color"] == hl \
+            else "#FFFFFF"
+    return style
+
+
 def get_style(styles, sid):
     sid = RETIRED.get(sid, sid)
     for s in styles:

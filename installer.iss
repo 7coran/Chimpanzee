@@ -44,3 +44,5 @@ Name: "desktopicon"; Description: "Desktop shortcut"
 
 [Run]
 Filename: "{app}\Reel Studio.exe"; Description: "Start Reel Studio"; Flags: nowait postinstall skipifsilent
+; an update from inside Reel Studio runs silently: start it again afterwards
+Filename: "{app}\Reel Studio.exe"; Flags: nowait; Check: WizardSilent

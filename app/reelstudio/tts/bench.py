@@ -28,6 +28,9 @@ def candidates(app):
         return next((dict(e) for e in pack if pred(e["voice"])), {"voice": default})
     out = [("Online (Microsoft)", first(lambda v: ct.voice_kind(v) == "Online (Microsoft)",
                                          "en-US-AvaMultilingualNeural"), None)]
+    if app.speaker.hq.installed():   # the high-quality voices: the slow, heavy one
+        out.append(("High quality (Chatterbox) - heavy", first(lambda v: v.startswith("hq:"), "hq:chatterbox"),
+                    app.speaker.hq.shutdown))
     if ct.KOKORO_INSTALLED:
         out.append(("Kokoro", first(lambda v: v.startswith(ct.KOKORO_PREFIX), "kokoro:af_heart"),
                     lambda: setattr(app.kokoro, "model", None)))

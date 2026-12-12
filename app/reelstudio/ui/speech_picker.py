@@ -25,11 +25,15 @@ WHO = [("pyannote", "pyannote — best at telling voices apart (recommended)",
         "The best open model for who's talking, even with people talking over each other. Uses your graphics "
         "card. Needs a free Hugging Face sign-in and its terms accepted once (links below)."),
        ("sherpa", "Quick (no account needed)",
-        "Fine for a streamer plus one or two friends. Runs on the processor.")]
+        "Fine for a streamer plus one or two friends. Runs on the processor."),
+       ("none", "Off - everyone in one colour",
+        "Doesn't try to tell voices apart, so it can't get it wrong. Chat read out by TTS still shows as chat.")]
 TERMS_URL = "https://huggingface.co/pyannote/speaker-diarization-community-1"
 
 
 def installed(eid):
+    if eid in ("none", ""):
+        return True
     g = group_of(eid)
     return not g or envs.is_installed(g)
 
@@ -111,7 +115,7 @@ class SpeechPicker(ttk.LabelFrame):
         self.who.set(w[1])
         self.who_desc.configure(text=w[2])
         ok = installed(w[0])
-        g = GROUPS.get(group_of(w[0]) or "", {})
+        g = GROUPS.get((group_of(w[0]) if w[0] != "none" else "") or "", {})
         self.who_state.configure(text="Installed" if ok else f"Not installed ({g.get('size', '')})",
                                  style="Ok.TLabel" if ok else "Warn.TLabel")
         if ok:
@@ -160,7 +164,7 @@ class SpeechPicker(ttk.LabelFrame):
         if w[0] == "pyannote" and not self.app.settings.api_key("huggingface"):
             HFDialog(self.app, on_done=self.refresh, need_pyannote=True)
         if not installed(w[0]):
-            g = group_of(w[0])
+            g = group_of(w[0]) if w[0] != "none" else None
             if g and messagebox.askyesno("Reel Studio", f"{w[1]} isn't installed yet ({GROUPS[g].get('size', '')})."
                                                         "\n\nInstall it now?"):
                 self.app.install_group(g, then=self.refresh)

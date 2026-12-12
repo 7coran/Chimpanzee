@@ -28,7 +28,12 @@ class EnginesTab:
         right.pack(side="left", fill="y", padx=(12, 0))
 
         # ---- speech to text list
-        ttk.Label(left, text="Speech to text", style="Title.TLabel").pack(fill="x")
+        hd = ttk.Frame(left)
+        hd.pack(fill="x")
+        ttk.Label(hd, text="Speech to text", style="Title.TLabel").pack(side="left")
+        ttk.Button(hd, text="⬇ Install all…", command=app.install_all_engines).pack(side="right")
+        ttk.Button(hd, text="▶ Try them on a clip…", style="Accent.TButton", command=app.speech_test).pack(
+            side="right", padx=6)
         tw = ttk.Frame(left)
         tw.pack(fill="both", expand=True, pady=(4, 0))
         self.tree = ttk.Treeview(tw, columns=("test", "status", "words", "spk"), show="tree headings", height=12)

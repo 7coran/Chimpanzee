@@ -126,7 +126,6 @@ def apply(root, mode="system"):
     style.configure("TLabelframe.Label", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
                     else ("TkDefaultFont", 10, "bold"), foreground=pal["fg"])
     style.configure("TLabelframe", padding=(10, 6, 10, 8))
-    style.configure("TNotebook.Tab", padding=(14, 6))
     style.configure("TButton", padding=(12, 5))
     style.configure("Accent.TButton", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
                     else ("TkDefaultFont", 10, "bold"), padding=(12, 5))
@@ -242,9 +241,14 @@ def _configure_clam(style, p):
     style.map("TCombobox", fieldbackground=[("readonly", p["field"])], foreground=[("readonly", p["fg"])],
               selectbackground=[("readonly", p["field"])], selectforeground=[("readonly", p["fg"])])
     style.configure("TSpinbox", fieldbackground=p["field"], foreground=p["fg"], arrowcolor=p["fg"])
-    style.configure("TNotebook", background=p["bg"], bordercolor=p["border"])
-    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["fg"], padding=(12, 4))
-    style.map("TNotebook.Tab", background=[("selected", p["field"])], foreground=[("selected", p["fg"])])
+    # calm tabs: no jumping out when picked, just a filled background and brighter text
+    style.configure("TNotebook", background=p["bg"], bordercolor=p["border"], tabmargins=(0, 2, 0, 0))
+    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"], padding=(14, 6),
+                    bordercolor=p["border"], lightcolor=p["bg"], darkcolor=p["bg"], borderwidth=1)
+    style.map("TNotebook.Tab", background=[("selected", p["field"]), ("active", p["field"])],
+              foreground=[("selected", p["fg"]), ("active", p["fg"])],
+              lightcolor=[("selected", p["field"])], expand=[("selected", (0, 0, 0, 0))],
+              padding=[("selected", (14, 6))])
     style.configure("Treeview", background=p["field"], fieldbackground=p["field"], foreground=p["fg"])
     style.map("Treeview", background=[("selected", p["select"])], foreground=[("selected", p["selectfg"])])
     style.configure("Treeview.Heading", background=p["bg"], foreground=p["fg"], bordercolor=p["border"])

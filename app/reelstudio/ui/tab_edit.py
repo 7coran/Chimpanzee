@@ -136,7 +136,6 @@ class EditTab:
         self._build_captions_tab()
         self._build_hook_tab()
         self._build_transcript_tab()
-        self._build_post_tab()
         self._space_plays(self.frame)
         self.timeline.configure(takefocus=1)
         self.frame.bind("<Map>", lambda e: self.timeline.focus_set(), add="+")
@@ -231,9 +230,12 @@ class EditTab:
         self.spk_frame = sp
 
     def _build_hook_tab(self):
+        """One tab for the words around the clip: an optional title over the first seconds, the timing, and
+        the text the post goes up with."""
         from ..captions import HOOK_STYLES
         f = ttk.Frame(self.tabs, padding=8)
-        self.tabs.add(f, text=" Hook & timing ")
+        self.tabs.add(f, text=" Title, timing & post text ")
+        self.hook_on = tk.BooleanVar()
         self.hook_text = tk.StringVar()
         self.hook_look = tk.StringVar()
         self.hook_secs = tk.StringVar(value="2.5")
@@ -243,42 +245,155 @@ class EditTab:
         self.cold_var = tk.BooleanVar()
         self.cold_s = tk.StringVar()
         self.cold_e = tk.StringVar()
-        ttk.Label(f, text="Hook title").grid(row=0, column=0, sticky="w")
-        e = ttk.Entry(f, textvariable=self.hook_text, width=44)
-        e.grid(row=0, column=1, columnspan=3, sticky="w", padx=6)
+        f.columnconfigure(0, weight=1)
+        f.columnconfigure(1, weight=1)
+        f.columnconfigure(2, weight=1)
+
+        # ---- on-screen title
+        a = ttk.LabelFrame(f, text=" Title on the video (optional) ")
+        a.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        ttk.Checkbutton(a, text="Show a title over the first seconds", variable=self.hook_on,
+                        command=self._hook_toggled).pack(anchor="w")
+        ttk.Label(a, style="Muted.TLabel", wraplength=300, justify="left",
+                  text="Big text at the very start, e.g. \"Nora has had enough\" - a reason not to swipe away. "
+                       "Off by default.").pack(anchor="w", pady=(2, 6))
+        self.hook_row = ttk.Frame(a)
+        self.hook_row.pack(fill="x")
+        e = ttk.Entry(self.hook_row, textvariable=self.hook_text, width=34)
+        e.pack(fill="x")
         e.bind("<FocusOut>", lambda ev: self._hook_changed())
         e.bind("<Return>", lambda ev: self._hook_changed())
-        ttk.Label(f, text="Look").grid(row=1, column=0, sticky="w", pady=(4, 0))
-        cb = ttk.Combobox(f, textvariable=self.hook_look, values=list(HOOK_STYLES.values()), state="readonly", width=24)
-        cb.grid(row=1, column=1, sticky="w", padx=6, pady=(4, 0))
+        r = ttk.Frame(self.hook_row)
+        r.pack(fill="x", pady=(6, 0))
+        cb = ttk.Combobox(r, textvariable=self.hook_look, values=list(HOOK_STYLES.values()), state="readonly",
+                          width=20)
+        cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda ev: self._hook_changed())
-        ttk.Label(f, text="Seconds").grid(row=1, column=2, sticky="e", pady=(4, 0))
-        sp = ttk.Spinbox(f, from_=1, to=6, increment=0.5, textvariable=self.hook_secs, width=5,
-                         command=self._hook_changed)
-        sp.grid(row=1, column=3, sticky="w", padx=6, pady=(4, 0))
-        ttk.Label(f, text="A short title for the first seconds gives people a reason not to swipe.",
-                  style="Muted.TLabel").grid(row=2, column=1, columnspan=3, sticky="w", padx=6)
-        ttk.Checkbutton(f, text="Start on the first word and end right after the last (loops better)",
-                        variable=self.tight_var, command=self._hook_changed).grid(row=0, column=4, columnspan=3,
-                                                                                  sticky="w", padx=(24, 0))
-        r1 = ttk.Frame(f)
-        r1.grid(row=1, column=4, columnspan=3, sticky="w", padx=(24, 0), pady=(4, 0))
-        ttk.Checkbutton(r1, text="Cut pauses longer than", variable=self.cut_var,
+        ttk.Label(r, text="for").pack(side="left", padx=(8, 4))
+        ttk.Spinbox(r, from_=1, to=6, increment=0.5, textvariable=self.hook_secs, width=4,
+                    command=self._hook_changed).pack(side="left")
+        ttk.Label(r, text="seconds").pack(side="left", padx=4)
+
+        # ---- timing
+        b = ttk.LabelFrame(f, text=" Timing ")
+        b.grid(row=0, column=1, sticky="nsew", padx=(0, 8))
+        ttk.Checkbutton(b, text="Start on the first word, end right after the last", variable=self.tight_var,
+                        command=self._hook_changed).pack(anchor="w")
+        r1 = ttk.Frame(b)
+        r1.pack(anchor="w", pady=(6, 0))
+        ttk.Checkbutton(r1, text="Cut silences longer than", variable=self.cut_var,
                         command=self._hook_changed).pack(side="left")
-        ttk.Spinbox(r1, from_=0.4, to=3, increment=0.1, textvariable=self.pause_var, width=5,
+        ttk.Spinbox(r1, from_=0.4, to=3, increment=0.1, textvariable=self.pause_var, width=4,
                     command=self._hook_changed).pack(side="left", padx=4)
-        ttk.Label(r1, text="seconds").pack(side="left")
-        r2 = ttk.Frame(f)
-        r2.grid(row=2, column=4, columnspan=3, sticky="w", padx=(24, 0), pady=(4, 0))
-        ttk.Checkbutton(r2, text="Cold open: play this bit first", variable=self.cold_var,
-                        command=self._hook_changed).pack(side="left")
-        for v in (self.cold_s, self.cold_e):
-            w = ttk.Entry(r2, textvariable=v, width=7)
-            w.pack(side="left", padx=2)
+        ttk.Label(r1, text="s").pack(side="left")
+        ttk.Checkbutton(b, text="Play the best bit first, then the clip from the start", variable=self.cold_var,
+                        command=self._hook_changed).pack(anchor="w", pady=(6, 0))
+        r2 = ttk.Frame(b)
+        r2.pack(anchor="w", pady=(2, 0), padx=(22, 0))
+        ttk.Label(r2, text="from").pack(side="left")
+        for i, v in enumerate((self.cold_s, self.cold_e)):
+            w = ttk.Entry(r2, textvariable=v, width=6)
+            w.pack(side="left", padx=3)
             w.bind("<FocusOut>", lambda ev: self._hook_changed())
-        ttk.Button(r2, text="Find the best moment", command=self._find_cold).pack(side="left", padx=4)
-        self.len_lbl = ttk.Label(f, style="Muted.TLabel")
-        self.len_lbl.grid(row=3, column=4, columnspan=3, sticky="w", padx=(24, 0), pady=(6, 0))
+            if i == 0:
+                ttk.Label(r2, text="to").pack(side="left")
+        ttk.Button(r2, text="Find it", command=self._find_cold).pack(side="left", padx=4)
+        self.len_lbl = ttk.Label(b, style="Muted.TLabel")
+        self.len_lbl.pack(anchor="w", pady=(6, 0))
+
+        # ---- post text
+        c = ttk.LabelFrame(f, text=" Text the post goes up with ")
+        c.grid(row=0, column=2, sticky="nsew")
+        self.ptitle = tk.StringVar()
+        self.ptags = tk.StringVar()
+        ttk.Label(c, text="Title").grid(row=0, column=0, sticky="w")
+        e = ttk.Entry(c, textvariable=self.ptitle, width=36)
+        e.grid(row=0, column=1, sticky="ew", padx=6)
+        e.bind("<FocusOut>", lambda ev: self._save_post_text())
+        ttk.Label(c, text="Caption").grid(row=1, column=0, sticky="nw", pady=(6, 0))
+        self.pcap = tk.Text(c, width=36, height=3, wrap="word", font=("Segoe UI", 10))
+        self.pcap.grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
+        self.pcap.bind("<FocusOut>", lambda ev: self._save_post_text())
+        ttk.Label(c, text="Hashtags").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        e = ttk.Entry(c, textvariable=self.ptags, width=36)
+        e.grid(row=2, column=1, sticky="ew", padx=6, pady=(6, 0))
+        e.bind("<FocusOut>", lambda ev: self._save_post_text())
+        c.columnconfigure(1, weight=1)
+        rb = ttk.Frame(c)
+        rb.grid(row=3, column=1, sticky="w", padx=6, pady=(8, 0))
+        self.ai_btn = ttk.Button(rb, text="✨ Write them for me", command=self._write_text)
+        self.ai_btn.pack(side="left")
+        self.ai_note = ttk.Label(rb, style="Muted.TLabel")
+        self.ai_note.pack(side="left", padx=8)
+        from .tooltip import tip
+        tip(self.ai_btn, "With a free Gemini key (Settings → General) Google's Gemini writes them from what's "
+                         "said in the clip. Without one, a simple suggestion is made from the clip.")
+        ttk.Label(c, style="Muted.TLabel", wraplength=330, justify="left",
+                  text="Empty caption or hashtags use the defaults from Upload. YouTube uses the title; the others "
+                       "use the caption.").grid(row=4, column=1, sticky="w", padx=6, pady=(6, 0))
+
+    def _hook_toggled(self):
+        if self._loading or not self.proj:
+            return
+        ed = self.proj.setdefault("edit", {})
+        if self.hook_on.get():
+            if not self.hook_text.get().strip():
+                self.hook_text.set(ed.get("hook_text_off") or (self.proj.get("title") or self.proj["name"])[:60])
+        else:
+            ed["hook_text_off"] = self.hook_text.get().strip()
+            self.hook_text.set("")
+        self._hook_widgets()
+        self._hook_changed()
+
+    def _hook_widgets(self):
+        """The title's text and look only show while it's switched on."""
+        if self.hook_on.get():
+            if not self.hook_row.winfo_ismapped():
+                self.hook_row.pack(fill="x")
+        else:
+            self.hook_row.pack_forget()
+
+    def _write_text(self):
+        from .. import ai_text
+        p = self.proj
+        if not p:
+            return
+        key = self.app.settings.api_key("gemini")
+        if not key:
+            out = ai_text.suggest_local(p)
+            self._put_text(out)
+            self.ai_note.configure(text="A simple suggestion. Add a free Gemini key in Settings for better ones.")
+            return
+        self.ai_btn.state(["disabled"])
+        self.ai_note.configure(text="Asking Gemini…")
+        pid = p["id"]
+
+        def work():
+            try:
+                res = ai_text.generate(p, key)
+                err = None
+            except Exception as e:
+                res, err = None, str(e)
+            self.app.jobs.call(lambda: self._ai_done(pid, res, err))
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ai_done(self, pid, res, err):
+        self.ai_btn.state(["!disabled"])
+        if err:
+            self.ai_note.configure(text=err[:90])
+            return
+        if self.proj and self.proj["id"] == pid:
+            self._put_text(res)
+            self.ai_note.configure(text="Written by Gemini - change anything you like.")
+
+    def _put_text(self, out):
+        self.ptitle.set(out.get("title", ""))
+        self.pcap.delete("1.0", "end")
+        self.pcap.insert("1.0", out.get("caption", ""))
+        self.ptags.set(out.get("hashtags", ""))
+        self._save_post_text()
 
     def _hook_changed(self):
         if self._loading or not self.proj:
@@ -345,27 +460,6 @@ class EditTab:
         ttk.Button(b, text="Change speaker…", command=self._change_speaker).pack(fill="x", pady=4)
         ttk.Button(b, text="Delete line", command=self._delete_line).pack(fill="x")
         ttk.Label(b, text="Click a line to jump\nthere in the preview.", style="Muted.TLabel").pack(pady=(10, 0))
-
-    def _build_post_tab(self):
-        f = ttk.Frame(self.tabs, padding=8)
-        self.tabs.add(f, text=" Post text ")
-        self.ptitle = tk.StringVar()
-        self.ptags = tk.StringVar()
-        ttk.Label(f, text="Title").grid(row=0, column=0, sticky="w")
-        e = ttk.Entry(f, textvariable=self.ptitle, width=70)
-        e.grid(row=0, column=1, sticky="w", padx=6)
-        e.bind("<FocusOut>", lambda ev: self._save_post_text())
-        ttk.Label(f, text="Caption").grid(row=1, column=0, sticky="nw", pady=(6, 0))
-        self.pcap = tk.Text(f, width=70, height=3, wrap="word", font=("Segoe UI", 9))
-        self.pcap.grid(row=1, column=1, sticky="w", padx=6, pady=(6, 0))
-        self.pcap.bind("<FocusOut>", lambda ev: self._save_post_text())
-        ttk.Label(f, text="Hashtags").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        e = ttk.Entry(f, textvariable=self.ptags, width=70)
-        e.grid(row=2, column=1, sticky="w", padx=6, pady=(6, 0))
-        e.bind("<FocusOut>", lambda ev: self._save_post_text())
-        ttk.Label(f, text="Leave the caption or hashtags empty to use the defaults from Clips → Upload. "
-                          "YouTube uses the title; TikTok/Instagram/Facebook use the caption (or the title if empty).",
-                  style="Muted.TLabel", wraplength=700).grid(row=3, column=1, sticky="w", padx=6, pady=(6, 0))
 
     # ------------------------------------------------------------------ loading
     def load(self, pid):
@@ -743,6 +837,8 @@ class EditTab:
         from ..captions import HOOK_STYLES
         ed = edit_mod.settings_of(p)
         self.hook_text.set(ed.get("hook_text", ""))
+        self.hook_on.set(bool(ed.get("hook_text")))
+        self._hook_widgets()
         self.hook_look.set(HOOK_STYLES.get(ed.get("hook_style", "box")))
         self.hook_secs.set(str(ed.get("hook_dur", 2.5)))
         self.tight_var.set(bool(ed.get("tight")))
@@ -1120,6 +1216,8 @@ class EditTab:
         if self._loading or not self.proj:
             return
         lay = self.proj["layout"]
+        lay["auto"] = False                     # set by hand: keep it (finding the face again or a look won't
+        self.proj["layout_locked"] = True       # change it back)
         new_type = self._rev(LAYOUTS, self.layout_var.get()) or lay["type"]
         was_only = lay["type"] == "gameplay_only"
         lay["type"] = new_type

@@ -433,7 +433,7 @@ class NewTestDialog:
             messagebox.showerror("Reel Studio", str(e), parent=self.win)
             return
         if not (p.get("transcript") or {}).get("words") and self.preset.get() in ("dead_air", "max_retention"):
-            messagebox.showwarning("Reel Studio", "This clip has no captions yet, so dead air can't be found. "
+            messagebox.showwarning("Reel Studio", "This clip has no captions yet, so the silences can't be found. "
                                                   "Make captions first for the best result.", parent=self.win)
         self.tab.tests.append(t)
         self.tab.save()

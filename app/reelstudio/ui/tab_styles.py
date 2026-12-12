@@ -64,6 +64,11 @@ class StylesTab:
         b.pack(fill="x")
         ttk.Button(b, text="Duplicate", command=self._dup).pack(side="left")
         ttk.Button(b, text="Delete", command=self._delete).pack(side="left", padx=4)
+        b2 = ttk.Frame(left)
+        b2.pack(fill="x", pady=(4, 0))
+        ttk.Button(b2, text="🎲 Make me one", command=self._generate).pack(side="left")
+        ttk.Button(b2, text="Import…", command=self._import).pack(side="left", padx=4)
+        ttk.Button(b2, text="Export…", command=self._export).pack(side="left")
         ttk.Button(left, text="Use for new clips", command=self._default).pack(fill="x", pady=(6, 0))
         ttk.Button(left, text="Use for all clips in the list", command=self._apply_all).pack(fill="x", pady=(4, 0))
         ttk.Button(left, text="▶ Compare all on a clip", style="Accent.TButton",
@@ -209,6 +214,72 @@ class StylesTab:
         self.app.styles.append(new)
         save_user_styles(self.app.styles)
         self.refresh_list(new["id"])
+
+    def _generate(self):
+        from ..captions import generate_style, make_style
+        st = make_style(**generate_style())
+        st["id"] = "u" + uuid.uuid4().hex[:8]
+        n = sum(1 for x in self.app.styles if str(x.get("name", "")).startswith("Made for me")) + 1
+        st["name"] = f"Made for me {n}"
+        st["builtin"] = False
+        self.app.styles.append(st)
+        save_user_styles(self.app.styles)
+        self.refresh_list(st["id"])
+
+    def _export(self):
+        """Save the picked style (or all your own ones) to a file to share or keep."""
+        import json
+        from tkinter import filedialog
+        mine = [x for x in self.app.styles if not x.get("builtin")]
+        which = [self.cur] if self.cur else mine
+        if self.cur and mine and messagebox.askyesno("Reel Studio", f"Export all {len(mine)} of your own styles?"
+                                                                    f"\n\nNo = just '{self.cur['name']}'."):
+            which = mine
+        if not which:
+            return
+        out = filedialog.asksaveasfilename(title="Export caption styles", defaultextension=".json",
+                                           initialfile=(which[0]["name"] if len(which) == 1 else
+                                                        "Reel Studio caption styles") + ".json",
+                                           filetypes=[("Caption styles", "*.json")])
+        if not out:
+            return
+        clean = [{k: v for k, v in x.items() if k not in ("builtin",)} for x in which]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"reel_studio_caption_styles": 1, "styles": clean}, f, indent=1)
+        messagebox.showinfo("Reel Studio", f"Exported {len(clean)} style(s).")
+
+    def _import(self):
+        import json
+        from tkinter import filedialog
+        from ..captions import make_style
+        src = filedialog.askopenfilename(title="Import caption styles", filetypes=[("Caption styles", "*.json")])
+        if not src:
+            return
+        try:
+            with open(src, encoding="utf-8") as f:
+                d = json.load(f)
+            items = d.get("styles") if isinstance(d, dict) else d
+            items = [items] if isinstance(items, dict) else list(items or [])
+            names = {x["name"] for x in self.app.styles}
+            got = []
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                st = make_style(**{k: v for k, v in it.items() if k != "builtin"})
+                st["id"] = "u" + uuid.uuid4().hex[:8]
+                st["name"] = str(it.get("name") or "Imported")[:40]
+                while st["name"] in names:
+                    st["name"] += " (imported)"
+                names.add(st["name"])
+                st["builtin"] = False
+                self.app.styles.append(st)
+                got.append(st)
+        except Exception as e:
+            messagebox.showerror("Reel Studio", f"That file isn't a caption style: {e}")
+            return
+        save_user_styles(self.app.styles)
+        self.refresh_list(got[0]["id"] if got else None)
+        messagebox.showinfo("Reel Studio", f"Imported {len(got)} style(s).")
 
     def _delete(self):
         if not self.cur or self.cur.get("builtin"):
