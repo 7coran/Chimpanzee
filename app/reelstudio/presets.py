@@ -27,7 +27,9 @@ def _p(style, **kw):
     """Every ready-made preset plays the clip as it happened (no title on screen unless you turn it on, no
     jumping to the best bit, no fast cutting); they differ in the captions AND the look around them."""
     s = {"hook": "off", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style,
-         "stream_chat": "on", "chat_theme": "classic"}
+         "stream_chat": "on", "chat_theme": "classic",
+         "people": "off"}   # one colour for everyone: who's talking makes mistakes (the Who's Talking look's
+    #                         own caption style still colours each person)
     s.update(kw)
     return s
 
@@ -117,7 +119,8 @@ def fits(p, platform):
 RENAMED = {'Karaoke + bar': 'Karaoke', 'Calm subtitles': 'Subtitles', 'Face bubble': 'Face Bubble', "Who's talking": "Who's Talking", 'Slow push-in': 'Push-in', 'Punch-in zooms': 'Punch-in', 'Game on top': 'Game on Top', 'TikTok classic': 'TikTok', 'Neon bubble': 'Neon', 'Rainbow hype': 'Rainbow', 'Big words': 'Big Words', 'Story subtitles': 'Story'}
 
 
-STARTERS_REV = 4   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
+STARTERS_REV = 5   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
+# 5: People talking = Same colour
 TITLE_OFF_REV = 4  # from this one on, no ready-made look puts a title over the first seconds (even one you changed)
 
 
@@ -151,7 +154,8 @@ def load():
         for p in data:
             st = by_name.get(p.get("name"))
             if st and p.get("rev", 1) < STARTERS_REV and not p.get("edited"):
-                p["settings"] = dict(st["settings"])
+                kept = {k: v for k, v in (p.get("settings") or {}).items() if k in ("stream_chat", "chat_theme")}
+                p["settings"] = dict(st["settings"], **kept)     # (stream chat came from the old Settings switch)
                 p["why"] = st["why"]
             elif st and p.get("rev", 1) < TITLE_OFF_REV:
                 p["settings"] = dict(p.get("settings") or {}, hook="off")
@@ -190,11 +194,15 @@ def _fill_new_keys(data):
     """Looks saved before 'Stream chat' was a look setting get it. It used to be one switch for every reel
     (Settings → Videos → Show stream chat in reels): someone who'd turned that off gets it off in every look."""
     todo = [p for p in data if "stream_chat" not in (p.get("settings") or {})]
-    if not todo:
+    # a My Style made before People talking defaulted to Same colour, never set by hand (saving sets it)
+    mine = [p for p in data if p.get("name") == MY_STYLE and "people" not in (p.get("settings") or {})]
+    if not todo and not mine:
         return
-    off = load_json(paths.SETTINGS_FILE, {}).get("show_chat") is False
+    off = load_json(paths.SETTINGS_FILE, {}).get("show_chat") is False if todo else False
     for p in todo:
         p["settings"] = dict(p.get("settings") or {}, stream_chat="off" if off else "on")
+    for p in mine:
+        p["settings"] = dict(p.get("settings") or {}, people="off")
     save(data)
 
 

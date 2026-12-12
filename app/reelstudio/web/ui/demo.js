@@ -152,6 +152,18 @@ const GAME_SVG = `<svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice
 <circle cx="596" cy="44" r="30" fill="#000" opacity=".4" stroke="#fff" stroke-opacity=".6"/><circle cx="596" cy="44" r="4" fill="#ffd400"/>
 <text x="530" y="330" font-family="sans-serif" font-weight="700" font-size="22" fill="#fff" opacity=".9">30 / 90</text></svg>`;
 
+/** a short crossfade from what's on screen now to what's drawn next: a copy of the picture fades out on top */
+export function crossfade(reel, ms = 180) {
+  if (!reel.root.isConnected || !reel.frame.offsetWidth) return;
+  const old = reel.stage.cloneNode(true);
+  const src = reel.stage.querySelectorAll("canvas"), dst = old.querySelectorAll("canvas");
+  src.forEach((c, i) => { try { dst[i].getContext("2d").drawImage(c, 0, 0); } catch (e) { /* empty canvas */ } });
+  old.classList.add("demo-xfade"); old.style.pointerEvents = "none";
+  reel.frame.querySelectorAll(".demo-xfade").forEach((x) => x.remove());
+  reel.stage.after(old);
+  old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: "ease-out" }).onfinish = () => old.remove();
+}
+
 export class DemoReel {
   constructor(host, opts = {}) {
     this.opts = opts;
@@ -308,6 +320,18 @@ export class DemoReel {
     if (ci !== this.curChunk) { this.curChunk = ci; this.buildCaption(c, ci); }
     this.paintWords(c, active, t);
   }
+  /** jump to a moment that shows the setting just changed (another person talking, a sound, the chat...) */
+  showKey(key) {
+    const cs = this.chunks || [], at = (f) => { const c = cs.find(f); return c ? c.s + 0.02 : null; };
+    let t = null;
+    if (key === "people") t = at((c) => c.words[0].spk !== (this.people || ["S1"])[0] && !c.words[0].ev);
+    else if (key === "sounds") { const w = this.words.find((x) => x.ev); t = w ? w.s + 0.02 : null; }
+    else if (key === "chat" || key === "chat_theme") t = 6.6;
+    else if (key === "hook" || key === "hook_style") t = 0.3;
+    if (t == null && !cs.some((c) => this.t >= c.s && this.t < c.e)) t = at((c) => c.s >= this.t) ?? at(() => true);   // a caption on screen
+    if (t != null) this.t = t;
+    this.curChunk = -1; this.draw();
+  }
   drawChat(t) {
     if (!this.chat) return;
     if (!this.chatPlaced) this.chatPlaced = placeTts(this.chat, this.schatRect, this.look, +(this.style || {}).size || 100);
@@ -324,10 +348,12 @@ export class DemoReel {
     if (cyc.length && mode !== "text") text = cyc[ci % cyc.length];
     let high = mode === "highlight" ? sc : st.highlight_color, outl = mode === "outline" ? sc : st.outline_color;
     if (box) outl = st.box_color || "#000000";
+    // each person their own colour (captions.build_ass): the one who talks most keeps the style's, the others get tints
     const tint = (L.people === undefined ? st.speaker_tint !== false : L.people === "on") && !c.words[0].ev;
-    if (tint && spk === "S2") {
-      const pal = TINTS.filter((x) => far(x, box ? st.box_text_color || "#FFFFFF" : st.text_color) && far(x, st.highlight_color));
-      text = pal[0] || text; high = st.highlight_color; outl = box ? st.box_color || "#000000" : st.outline_color;
+    const order = this.people || ["S1", "S2"], k = order.indexOf(spk);
+    if (tint && order.length > 1 && k > 0) {
+      const pal = TINTS.filter((x) => far(x, box ? st.box_text_color || "#FFFFFF" : st.text_color) && far(x, st.highlight_color) && (!box || far(x, st.box_color || "#000000")));
+      text = pal[(k - 1) % Math.max(1, pal.length)] || text; high = st.highlight_color; outl = box ? st.box_color || "#000000" : st.outline_color;
     }
     return { text, high, outl, sc };
   }
@@ -445,6 +471,9 @@ export class ClipReel extends DemoReel {
     // chat read out by TTS isn't captions: it goes in the TTS chat window (like captions.build_ass)
     const chatIds = new Set((E.speakers || []).filter((s) => s.chat).map((s) => s.id));
     this.words = E.captions_on ? out.filter((w) => !chatIds.has(w.spk)) : [];
+    const talk = {};
+    for (const w of this.words) if (!w.ev) talk[w.spk] = (talk[w.spk] || 0) + 1;
+    this.people = Object.keys(talk).sort((a, b) => talk[b] - talk[a]);     // the one who talks most first
     this.spkColor = Object.fromEntries((E.speakers || []).map((s) => [s.id, s.color]));
     const names = Object.fromEntries((E.speakers || []).map((s) => [s.id, s.name]));
     this.chatMsgs = [];
