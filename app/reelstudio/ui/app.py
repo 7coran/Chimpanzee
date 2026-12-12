@@ -396,7 +396,10 @@ class App:
                 self.analyse(pid, then_pipeline=True)
         self._resume = []
         self.home.refresh()
-        if not ffmpeg_tools.have_ffmpeg():
+        from ..web import onboard_web
+        first_steps = getattr(self, "web", None) is not None and \
+            int(self.settings.get("onboarding") or 0) < onboard_web.LATEST
+        if not ffmpeg_tools.have_ffmpeg() and not first_steps:     # the window's first-start steps offer it there
             if messagebox.askyesno(APP_NAME, "Chimpanzee needs FFmpeg to read and make videos (about 150 MB, "
                                              "downloaded once).\n\nDownload it now?"):
                 self.download_ffmpeg()

@@ -1554,6 +1554,9 @@ def do_action(app, name, a, s_bridge=None):
     if name.startswith("up."):
         from . import settings_web
         return settings_web.upkeep_action(app, name, a)
+    if name.startswith("onboard."):
+        from . import onboard_web
+        return onboard_web.action(app, name, a)
     if name.split(".")[0] in ("ttsset", "lib", "pack", "ttstool", "custom"):
         from . import tts_web
         return tts_web.action(app, name, a)
@@ -1900,6 +1903,8 @@ class Handler(BaseHTTPRequestHandler):
             ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
             if f.suffix == ".js":
                 ctype = "text/javascript; charset=utf-8"
+            elif f.suffix == ".webp":          # not in every Windows mimetypes table
+                ctype = "image/webp"
             return self._send(200, f.read_bytes(), ctype)
         if not self._ok_token(q):
             return self._send(403, {"error": "no token"})
