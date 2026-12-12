@@ -1,6 +1,6 @@
 // Chimpanzee's new window. Data and actions come from the engine (Python) through /api; nothing here edits files.
 import { Player, fmt, store } from "./player.js";
-import { ClipReel, DemoReel, loadFonts } from "./demo.js";
+import { ClipReel, DemoReel, crossfade, loadFonts } from "./demo.js";
 
 // every caption style in full (for the moving examples), fetched once and refreshed after a style changes
 let STYLEBOOK = null;
@@ -2279,7 +2279,7 @@ function lookEditor(el, goCompare) {
   const optsCard = h("div", { class: "card opts" });
   const prevCard = h("div", { class: "card preview" });
   wrap.append(listCard, optsCard, prevCard);
-  let L = null, cur = null, vals = {}, dirty = false;
+  let L = null, cur = null, vals = {}, dirty = false, changedKey = null;
   async function load(pickLetter) {
     L = await get("/api/looks");
     cur = L.looks.find((x) => x.letter === (pickLetter || (cur && cur.letter))) || L.looks.find((x) => x.letter === L.default) || L.looks[0];
@@ -2290,7 +2290,7 @@ function lookEditor(el, goCompare) {
     fill(listCard, h("h3", {}, "Looks", h("span", { class: "grow" }), h("button", { class: "btn small primary", onclick: newLook }, "+ New")),
       h("div", { class: "looklist cards" }, [...L.looks].sort((a, b) => (b.letter === L.default) - (a.letter === L.default)).map((x) => h("button", {
         class: "lookitem" + (cur && x.letter === cur.letter ? " on" : "") + (x.letter === L.default ? " pinned" : ""), title: x.why,
-        onclick: async () => { if (dirty && !(await ask("Leave without saving?", `Your changes to "${cur.name}" aren't saved.`, "Leave them"))) return; cur = x; vals = { ...x.settings }; dirty = false; draw(); still(); },
+        onclick: async () => { if (dirty && !(await ask("Leave without saving?", `Your changes to "${cur.name}" aren't saved.`, "Leave them"))) return; cur = x; vals = { ...x.settings }; dirty = false; draw(); },
       }, h("span", { class: "badge" }, x.letter), h("span", { class: "li-main" }, h("span", { class: "li-n" }, x.name, x.letter === L.default ? h("span", { class: "star", title: "Default: used for new accounts and clips" }, " ★") : null),
         h("span", { class: "li-w" }, x.why || ""))))),
       h("div", { class: "row looktools" },
@@ -2299,11 +2299,15 @@ function lookEditor(el, goCompare) {
         h("button", { class: "ghost small", disabled: !cur || L.looks.length < 2, onclick: removeLook }, "Remove")));
     // options
     fill(optsCard, h("h3", {}, h("span", { class: "badge" }, cur ? cur.letter : ""), cur ? cur.name : "", dirty ? h("span", { class: "dirty small" }, "● not saved") : null, h("span", { class: "grow" }),
-      h("button", { class: "btn", disabled: !dirty, onclick: () => { vals = { ...cur.settings }; dirty = false; draw(); still(); } }, "Undo"),
+      h("button", { class: "btn", disabled: !dirty, onclick: () => { vals = { ...cur.settings }; dirty = false; draw(); } }, "Undo"),
       h("button", { class: "btn primary", disabled: !dirty, onclick: save }, "Save")));
     if (cur && cur.why) optsCard.append(h("div", { class: "muted small", style: { marginTop: "-4px", marginBottom: "4px" } }, cur.why));
     const fields = Object.fromEntries(L.fields.map((f) => [f.key, f]));
-    const setv = (k, v) => { vals[k] = v; dirty = true; draw(); still(); };
+    const setv = async (k, v) => {
+      if (k === "people" && v === "on" && vals.people !== "on" && !(await ask("Own colours for each person?",
+        "Each person's words get their own colour. Working out who's talking makes mistakes, so the colours need checking by hand in Edit - that's why this is off by default.", "OK", "Cancel"))) return;
+      vals[k] = v; dirty = true; changedKey = k; draw();      // (draw shows it in the preview too)
+    };
     const grid = h("div", { class: "lookgroups" });
     for (const g of L.groups) {
       const box = h("section", { class: "esec" }, h("div", { class: "esec-h" }, h("span", {}, g.name)));
@@ -2361,7 +2365,7 @@ function lookEditor(el, goCompare) {
     for (const b of prevCard.querySelectorAll(".seg button")) b.classList.toggle("on", b.dataset.m === m);
     fill(shot);
     pick.classList.toggle("hidden", m !== "clip");
-    if (m === "demo") { video.pause(); shot.append(demo.root); demo.fit(); still(); return; }
+    if (m === "demo") { video.pause(); shot.append(demo.root); demo.fit(); if (!first) still(); return; }
     shot.append(reel.root, video);
     const list = clips();
     if (!list.length) { fill(shot, h("div", { class: "empty-note" }, "Needs a clip with captions")); note.textContent = ""; return; }
@@ -2377,9 +2381,12 @@ function lookEditor(el, goCompare) {
   }
   // the look on the clip: its settings tried on a copy of the clip (no render), then drawn from the video
   async function still() {
+    const key = changedKey; changedKey = null;       // the setting just changed: the preview shows a moment with it
     if (mode === "demo") {
       const B = await stylebook(); if (!B) return;
+      if (demo.style) crossfade(demo);
       demo.set(B.styles[vals.style_id] || Object.values(B.styles)[0], lookOf(vals));
+      if (key) demo.showKey(key);
       note.textContent = "An example reel in this look (made-up streamer and game). \"My clip\" shows it on one of yours.";
       return;
     }
@@ -2389,13 +2396,23 @@ function lookEditor(el, goCompare) {
     const r = await get(`/api/lookclip?pid=${id}&look=${encodeURIComponent(JSON.stringify(vals))}`).catch(() => null);
     if (n !== seq || id !== cpid || mode !== "clip") return;
     if (!r || r.none) { note.textContent = "Couldn't show this clip."; return; }
+    if (r.chat && r.chat.scanning) setTimeout(() => { if (n === seq) still(); }, 1500);    // looking for its chat: show it once found
     const first = !CE; CE = r;
+    if (!first) crossfade(reel);
     reel.setClip(r);
     reel.E = r; reel.face = r.layout.face_box; reel.faceTrack = false;
     video.playbackRate = +((r.edit || {}).speed) || 1;
     if (first) { const go = () => { video.currentTime = reel.segs[0][0]; video.play().catch(() => { }); }; video.readyState >= 1 ? go() : video.addEventListener("loadedmetadata", go, { once: true }); }
+    let alone = false;
+    if (key === "people") {             // on to someone other than the main person talking, so the change shows
+      const others = new Set(reel.people.slice(1)), segs = reel.segs, now = video.currentTime;
+      const ws = r.words.filter((w) => others.has(w.spk) && w.type !== "event" && segs.some(([a, b]) => w.s >= a && w.s < b));
+      const w = ws.find((x) => x.s >= now) || ws[0];
+      if (w) video.currentTime = w.s + 0.02; else alone = true;
+    }
     reel.render(video.readyState >= 2 ? video.currentTime : reel.segs[0][0]);
-    note.textContent = (r.chat.found && !r.chat.auto ? `This clip has its own stream chat choice (${r.chat.on ? "on" : "off"}, set in Edit or Review), so Stream chat here doesn't change it. ` : "") +
+    note.textContent = (alone ? "Only one person talks in this clip, so People talking looks the same here. " : "") +
+      (r.chat.found && !r.chat.auto ? `This clip has its own stream chat choice (${r.chat.on ? "on" : "off"}, set in Edit or Review), so Stream chat here doesn't change it. ` : "") +
       "Your clip in this look, live (no sound). For the real reel with sound, use ";
     note.append(h("a", { onclick: () => goCompare && goCompare(cpid) }, "⚖ Compare on a clip"), ".");
   }

@@ -177,8 +177,10 @@ def swap(p):
             else:
                 lay[k] = v
         lay.pop("swap_back", None)
-        if (p.get("status") or {}).get("render") in ("queued", "running"):
-            p["reel_stale"] = time.time()      # it's being made with the swapped boxes: needs making once more
+        remade = p.get("output") and back.get("made", -1) != _made(p)     # (-1: swapped before this was kept)
+        if (p.get("status") or {}).get("render") in ("queued", "running") or remade:
+            # it's being made (or was already made again) with the swapped boxes: needs making once more
+            p["reel_stale"] = time.time()
             return True
         if back.get("stale"):
             p["reel_stale"] = back["stale"]
@@ -200,7 +202,7 @@ def swap(p):
     gb = fit_aspect(list(face_src), ga, sw, sh, mode="shrink") if lay.get("game_mode") != "fit_blur" else \
         clamp_box(list(face_src), sw, sh)
     lay["game_box"], lay["game_manual"], lay["game_region"] = gb, True, None
-    lay["swap_back"] = {"before": before, "after": _sig(lay), "stale": p.get("reel_stale")}
+    lay["swap_back"] = {"before": before, "after": _sig(lay), "stale": p.get("reel_stale"), "made": _made(p)}
     return True
 
 
