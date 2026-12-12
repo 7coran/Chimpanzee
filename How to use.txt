@@ -65,17 +65,18 @@ THE LAYOUT
 ----------
 Three tabs: Chat TTS | Clips | Settings. Streamers use both; clippers (people who clip
 a streamer) just use Clips.
-  Clips    Get clips, Recent, My clips, Accounts, Presets, Find moments in VODs, A/B tests,
-           Caption styles (Edit opens when you edit a clip).
+  Clips    In the order you use them: Post to, Presets, Caption styles, Get clips, Recent,
+           My clips, A/B tests, Find moments in VODs (Edit opens when you edit a clip).
+           Each tab's bottom line says what it's for, with a "Next" link.
   Settings General (appearance, videos, quality) and Speech engines.
 
 
 THE QUICK WAY: CLIPS -> GET CLIPS
 ---------------------------------
-1. Accounts: press "Add account...", pick the site and sign in normally in the
-   window that opens. Each new account gets the next free preset, so two YouTube
-   accounts start on preset A and preset B. Change it with "Change preset..." or by
-   double-clicking the account's preset.
+1. Post to: press "Add account...", pick the site and sign in normally in the
+   window that opens. Tick the accounts new reels should go to. Each account has a
+   preset; double-click it to change. Spacing between posts and "Let me check each
+   post first" are here too.
 2. Type the Twitch channel (or paste its link) and pick how far back. Then where from:
      Clips people made      the channel's Twitch clips, most viewed first (you can set
                             the fewest views a clip needs).
@@ -274,7 +275,7 @@ opens the list; "Gather them when my stream ends" turns the automatic check off.
 
 ACCOUNTS AND POSTING
 --------------------
-Clips -> Accounts -> Add account -> pick the platform, give it a name -> Open sign-in.
+Clips -> Post to -> Add account -> pick the platform, give it a name -> Open sign-in.
 A browser window opens: log in the normal way (2-step codes and passkeys work).
 Add as many accounts per platform as you like; each one has its own private browser
 profile and stays signed in.

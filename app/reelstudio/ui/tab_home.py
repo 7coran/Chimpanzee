@@ -44,7 +44,7 @@ class HomeTab:
         self.bar.pack(fill="x", pady=(6, 10))
 
         # ---- 1. where clips come from
-        src = ttk.LabelFrame(f, text=" 1. Get clips from ", padding=10)
+        src = ttk.LabelFrame(f, text=" Get clips from ", padding=10)
         src.pack(fill="x")
         r0 = ttk.Frame(src)
         r0.pack(fill="x")
@@ -141,48 +141,8 @@ class HomeTab:
         self.vs_state = ttk.Label(src, style="Muted.TLabel")
         self.vs_state.pack(anchor="w", pady=(6, 0))
 
-        # ---- 2. accounts
-        acc = ttk.LabelFrame(f, text=" 2. Post to ", padding=10)
-        acc.pack(fill="x", pady=(10, 0))
-        self.acc_tree = ttk.Treeview(acc, columns=("site", "preset", "signed"), show="tree headings", height=4,
-                                     selectmode="browse")
-        self.acc_tree.heading("#0", text="Account")
-        self.acc_tree.column("#0", width=230)
-        for c, t, w in (("site", "Site", 110), ("preset", "Preset", 330), ("signed", "", 120)):
-            self.acc_tree.heading(c, text=t)
-            self.acc_tree.column(c, width=w)
-        self.acc_tree.pack(fill="x")
-        self.acc_tree.bind("<Button-1>", self._acc_click)
-        self.acc_tree.bind("<Double-1>", self._acc_double)
-        self.acc_tree.bind("<space>", lambda e: self._toggle(self.acc_tree.focus()))
-        self.acc_tree.bind("<Button-3>", self._acc_menu)
-        self.acc_empty = ttk.Label(acc, style="Muted.TLabel",
-                                   text="No accounts yet. Add your YouTube, TikTok, Instagram or Facebook account "
-                                        "and sign in normally.")
-        ab = ttk.Frame(acc)
-        ab.pack(fill="x", pady=(8, 0))
-        b = ttk.Button(ab, text="Add account…", command=self._add_account)
-        b.pack(side="left")
-        tip(b, "Opens the site in its own browser window so you can sign in normally. Each account gets the next "
-               "free preset, so two YouTube accounts start on A and B.")
-        b = ttk.Button(ab, text="Change preset…", command=lambda: self._preset_menu(None))
-        b.pack(side="left", padx=6)
-        tip(b, "Pick which preset (A to L) the selected account uses. Double-click an account's preset to change it.")
-        b = ttk.Button(ab, text="Edit presets", command=lambda: app.show_tab("presets"))
-        b.pack(side="left")
-        tip(b, "What each preset changes: caption style, hook title, cold open, pauses, length, hashtags.")
-        ttk.Label(ab, text="Post").pack(side="left", padx=(24, 6))
-        self.gap = tk.StringVar(value=next((n for n, g in GAPS if g == int(s.get("home_gap") or 0)), GAPS[0][0]))
-        cb = ttk.Combobox(ab, textvariable=self.gap, state="readonly", width=20, values=[n for n, _ in GAPS])
-        cb.pack(side="left")
-        cb.bind("<<ComboboxSelected>>", lambda e: s.set("home_gap", dict(GAPS)[self.gap.get()]))
-        tip(cb, "Straight away posts every clip as soon as it's ready. Spacing them out stops a pile of reels "
-                "landing on one account at once, which can hold back how far each one is pushed.")
-        self.review = tk.BooleanVar(value=bool(s.get("home_review")))
-        c = ttk.Checkbutton(ab, text="Let me check each post first", variable=self.review,
-                            command=lambda: s.set("home_review", bool(self.review.get())))
-        c.pack(side="left", padx=(12, 0))
-        tip(c, "Off: posts go up by themselves. On: everything is filled in and you click Post in the browser.")
+        # where to post lives on the Post to tab; these follow it
+        self.gap, self.review = app.accounts_tab.gap, app.accounts_tab.review
 
         # ---- buttons
         go = ttk.Frame(f)
@@ -216,9 +176,6 @@ class HomeTab:
         self.recent_frame = ttk.Frame(parent, padding=8)
         act = ttk.Frame(self.recent_frame)
         act.pack(fill="both", expand=True)
-        ttk.Label(act, style="Muted.TLabel", text="Clips you've got, newest first. Double-click to edit; right-click "
-                                                  "to play, open the posts, or retry a failed post.").pack(
-            anchor="w", pady=(0, 6))
         wrap = ttk.Frame(act)
         wrap.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(wrap, columns=("by", "views", "len", "made", "status", "posted"),
@@ -238,9 +195,7 @@ class HomeTab:
         self.tree.tag_configure("bad", foreground=theme.current["bad"])
         self.tree.tag_configure("ok", foreground=theme.current["ok"])
 
-        self.ticked = s.get("home_accounts")
         self._source_changed(save=False)
-        self.refresh_accounts()
         self.refresh()
 
     # ------------------------------------------------------------------ helpers
@@ -314,72 +269,10 @@ class HomeTab:
 
     # ------------------------------------------------------------------ accounts
     def ticked_ids(self):
-        ids = [a["id"] for a in self.app.accounts]
-        if self.ticked is None:
-            return ids
-        return [i for i in ids if i in self.ticked]
+        return self.app.accounts_tab.ticked_ids()
 
     def refresh_accounts(self):
-        t = self.acc_tree
-        t.delete(*t.get_children())
-        items = presets.load()
-        on = set(self.ticked_ids())
-        for a in self.app.accounts:
-            p = presets.get(a.get("preset"), items)
-            t.insert("", "end", iid=a["id"], text=f"{TICK if a['id'] in on else UNTICK}  {a['label']}",
-                     values=(ub.PLATFORMS[a["platform"]]["name"], presets.label(p) if p else "No preset",
-                             "Signed in" if a.get("signed_in") else "Needs sign-in"))
-        t.configure(height=max(2, min(6, len(self.app.accounts))))
-        if self.app.accounts:
-            self.acc_empty.pack_forget()
-        elif not self.acc_empty.winfo_ismapped():
-            self.acc_empty.pack(anchor="w", before=t)
-
-    def _toggle(self, iid):
-        if not iid:
-            return
-        cur = set(self.ticked_ids())
-        cur.symmetric_difference_update({iid})
-        self.ticked = [a["id"] for a in self.app.accounts if a["id"] in cur]
-        self.app.settings.set("home_accounts", self.ticked)
-        self.refresh_accounts()
-        self.acc_tree.selection_set(iid)
-
-    def _acc_click(self, e):
-        row = self.acc_tree.identify_row(e.y)
-        if row and self.acc_tree.identify_column(e.x) == "#0" and e.x < 40:
-            self._toggle(row)
-            return "break"
-
-    def _acc_double(self, e):
-        row = self.acc_tree.identify_row(e.y)
-        if not row:
-            return
-        if self.acc_tree.identify_column(e.x) == "#2":
-            self._preset_menu(e, row)
-        else:
-            self._toggle(row)
-        return "break"
-
-    def _preset_menu(self, e, row=None):
-        row = row or (self.acc_tree.selection() or [None])[0]
-        a = next((x for x in self.app.accounts if x["id"] == row), None)
-        if not a:
-            from tkinter import messagebox
-            messagebox.showinfo("Reel Studio", "Select an account first.")
-            return
-        self.app.accounts_tab.pick_preset(a, e)
-
-    def _acc_menu(self, e):
-        row = self.acc_tree.identify_row(e.y)
-        if not row:
-            return
-        self.acc_tree.selection_set(row)
-        self._preset_menu(e, row)
-
-    def _add_account(self):
-        from .dialogs import AddAccountDialog
-        AddAccountDialog(self.app)
+        self.app.accounts_tab.refresh()
 
     # ------------------------------------------------------------------ running
     def start(self, post, auto=False, items=None):

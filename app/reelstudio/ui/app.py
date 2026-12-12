@@ -107,21 +107,24 @@ class App:
             self.stream_watch.watch(self.settings.get("twitch_channel"))   # the channel on Get clips (clippers too)
         # key: (frame, label, notebook it sits in). "edit" and "styles" appear when they're needed
         # (or always, with View > Show all tabs).
-        self.tabs = {"home": (self.home.frame, "Get clips", self.cnb),
+        # Clips sub-tabs, in the order you'd use them: set up once, then get clips and watch them go
+        self.tabs = {"accounts": (self.accounts_tab.frame, "Post to", self.cnb),
+                     "presets": (self.presets_tab.frame, "Presets", self.cnb),
+                     "styles": (self.style_tab.frame, "Caption styles", self.cnb),
+                     "home": (self.home.frame, "Get clips", self.cnb),
                      "recent": (self.home.recent_frame, "Recent", self.cnb),
                      "clips": (self.clips.frame, "My clips", self.cnb),
                      "edit": (self.edit.frame, "Edit", self.cnb),
-                     "accounts": (self.accounts_tab.frame, "Accounts", self.cnb),
-                     "presets": (self.presets_tab.frame, "Presets", self.cnb),
-                     "moments": (self.moments.frame, "Find moments in VODs", self.cnb),
                      "ab": (self.ab_tab.frame, "A/B tests", self.cnb),
-                     "styles": (self.style_tab.frame, "Caption styles", self.cnb),
+                     "moments": (self.moments.frame, "Find moments in VODs", self.cnb),
                      "settings": (self.settings_tab.frame, "General", self.snb),
                      "engines": (self.engines.frame, "Speech engines", self.snb)}
         self.mains = {"tts": (self.tts_frame, "Chat TTS"), "clipsbox": (self.clips_box, "Clips"),
                       "settingsbox": (self.settings_box, "Settings")}
         self.advanced = ("edit",)
         self._layout_tabs()
+        self._guides()
+        self.cnb.select(self.home.frame if self.accounts else self.accounts_tab.frame)
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=4, pady=(2, 4))
         self.status_var = tk.StringVar(value="Ready")
@@ -171,6 +174,34 @@ class App:
                 nb.select(sel)
         if cur and cur in self.nb.tabs():
             self.nb.select(cur)
+
+    # a quiet line under each Clips tab: what this step is for, and a link to the next one
+    GUIDE = {"accounts": ("Step 1 · Tick where new reels get posted. Each account cuts them with its own preset.",
+                          "presets"),
+             "presets": ("Step 2 · How reels are cut for each site. Click one to see it on a real clip.", "styles"),
+             "styles": ("Step 3 · How captions look. Presets pick from these.", "home"),
+             "home": ("Step 4 · Pull clips from Twitch. Each becomes a reel and goes to the ticked accounts.",
+                      "recent"),
+             "recent": ("Step 5 · What's being made and posted. Double-click to edit, right-click for more.", "clips"),
+             "clips": ("Every reel you've made. Double-click one to edit it.", "ab"),
+             "ab": ("Post one clip two ways and see which does better.", None),
+             "moments": ("Extra · Find clip-worthy moments in a whole stream; they land in My clips.", "clips")}
+
+    def _guides(self):
+        for key, (text, nxt) in self.GUIDE.items():
+            frame = self.tabs[key][0]
+            bar = ttk.Frame(frame)
+            ttk.Label(bar, text=text, style="Muted.TLabel").pack(side="left")
+            if nxt:
+                lnk = ttk.Label(bar, text=f"Next: {self.tabs[nxt][1]} →", style="Link.TLabel", cursor="hand2")
+                lnk.pack(side="right")
+                lnk.bind("<Button-1>", lambda e, k=nxt: self.show_tab(k))
+            packed = frame.pack_slaves()
+            if packed:
+                bar.pack(side="bottom", fill="x", pady=(6, 0), before=packed[0])
+            else:
+                cols, rows = frame.grid_size()
+                bar.grid(row=max(rows, 1) + 50, column=0, columnspan=max(cols, 1), sticky="ew", pady=(6, 0))
 
     def show_tab(self, key):
         if key == "tts":

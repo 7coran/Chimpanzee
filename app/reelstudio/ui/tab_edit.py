@@ -305,7 +305,7 @@ class EditTab:
         e = ttk.Entry(f, textvariable=self.ptags, width=70)
         e.grid(row=2, column=1, sticky="w", padx=6, pady=(6, 0))
         e.bind("<FocusOut>", lambda ev: self._save_post_text())
-        ttk.Label(f, text="Leave the caption or hashtags empty to use the defaults from the Accounts tab. "
+        ttk.Label(f, text="Leave the caption or hashtags empty to use the defaults from the Post to tab. "
                           "YouTube uses the title; TikTok/Instagram/Facebook use the caption (or the title if empty).",
                   style="Muted.TLabel", wraplength=700).grid(row=3, column=1, sticky="w", padx=6, pady=(6, 0))
 

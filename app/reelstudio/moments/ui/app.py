@@ -325,7 +325,7 @@ class App:
             "export_mode", "exact" if self.mode_var.get() == "Exact cut" else "fast"))
         ttk.Button(ex, text="Copy timestamps", command=self.copy_timestamps).pack(side="left")
         self.post_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(ex, text="…and post them to the accounts ticked on Home", variable=self.post_var).pack(
+        ttk.Checkbutton(ex, text="…and post them to the accounts ticked on Post to", variable=self.post_var).pack(
             side="left", padx=(14, 0))
         ttk.Button(ex, text="Open folder", style="Tool.TButton", command=self.open_out).pack(side="right")
         self.out_lbl = ttk.Label(ex, text=str(self._outdir()), style="Muted.TLabel")

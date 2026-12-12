@@ -202,7 +202,7 @@ class StreamReview:
                 row=i // 3, column=i % 3, sticky="w", padx=(0, 18))
             self.acc[a["id"]] = v
         if not app.accounts:
-            ttk.Label(row, text="No accounts yet - add them on the Accounts tab.").pack(anchor="w")
+            ttk.Label(row, text="No accounts yet - add them on the Post to tab.").pack(anchor="w")
         b2 = ttk.Frame(f)
         b2.pack(fill="x", pady=(10, 0))
         self.msg = ttk.Label(b2, style="Muted.TLabel")

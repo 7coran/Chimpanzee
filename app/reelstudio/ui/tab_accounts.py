@@ -25,23 +25,34 @@ class AccountsTab:
         wrap.pack(fill="both", expand=True, pady=8)
         self.tree = ttk.Treeview(wrap, columns=("platform", "status", "last", "preset", "sticky"),
                                  show="tree headings", height=8)
-        self.tree.heading("#0", text="Account")
-        self.tree.column("#0", width=200)
+        self.tree.heading("#0", text="Post here · Account")
+        self.tree.column("#0", width=230)
         for c, t, w in (("platform", "Platform", 120), ("status", "Status", 100), ("last", "Last posted", 120),
                         ("preset", "Preset", 190), ("sticky", "What it does", 380)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w)
         self.tree.pack(fill="both", expand=True)
-        self.tree.bind("<Double-1>", lambda e: self.pick_preset())
+        self.tree.bind("<Double-1>", self._double)
+        self.tree.bind("<Button-1>", self._click)
+        self.tree.bind("<space>", lambda e: self._toggle(self.tree.focus()))
         self.tree.bind("<Button-3>", self._menu)
+        self.empty = ttk.Label(wrap, style="Muted.TLabel",
+                               text="No accounts yet. Click Add account… and sign in to YouTube, TikTok, Instagram "
+                                    "or Facebook normally.")
+        self.ticked = app.settings.get("home_accounts")   # None = every account
 
         opts = ttk.LabelFrame(self.frame, text=" Posting ", padding=8)
         opts.pack(fill="x")
         s = app.settings
-        self.review = tk.BooleanVar(value=bool(s.get("review_before_post", True)))
-        ttk.Checkbutton(opts, text="Let me check each post before it goes live (fill everything in, I click Post)",
-                        variable=self.review, command=lambda: s.set("review_before_post", self.review.get())
-                        ).grid(row=0, column=0, columnspan=3, sticky="w")
+        from .tab_home import GAPS
+        ttk.Label(opts, text="New reels go up").grid(row=0, column=0, sticky="w")
+        self.gap = tk.StringVar(value=next((n for n, g in GAPS if g == int(s.get("home_gap") or 0)), GAPS[0][0]))
+        cb = ttk.Combobox(opts, textvariable=self.gap, state="readonly", width=20, values=[n for n, _ in GAPS])
+        cb.grid(row=0, column=1, sticky="w", padx=6)
+        cb.bind("<<ComboboxSelected>>", lambda e: s.set("home_gap", dict(GAPS)[self.gap.get()]))
+        self.review = tk.BooleanVar(value=bool(s.get("home_review") or s.get("review_before_post")))
+        ttk.Checkbutton(opts, text="Let me check each post first (everything's filled in, I click Post)",
+                        variable=self.review, command=self._review_changed).grid(row=0, column=2, sticky="w", padx=(12, 0))
         ttk.Label(opts, text="YouTube visibility").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.vis = tk.StringVar(value=s.get("yt_visibility", "public").title())
         cb = ttk.Combobox(opts, textvariable=self.vis, values=["Public", "Unlisted", "Private"], state="readonly",
@@ -74,12 +85,49 @@ class AccountsTab:
                   ).pack(anchor="w", pady=(8, 0))
         self.refresh()
 
+    def _review_changed(self):
+        v = bool(self.review.get())
+        self.app.settings.set("home_review", v)
+        self.app.settings.set("review_before_post", v)
+
+    def ticked_ids(self):
+        ids = [a["id"] for a in self.app.accounts]
+        return ids if self.ticked is None else [i for i in ids if i in self.ticked]
+
+    def _toggle(self, iid):
+        if not iid:
+            return
+        cur = set(self.ticked_ids()) ^ {iid}
+        self.ticked = [a["id"] for a in self.app.accounts if a["id"] in cur]
+        self.app.settings.set("home_accounts", self.ticked)
+        self.refresh()
+        self.tree.selection_set(iid)
+
+    def _click(self, e):
+        row = self.tree.identify_row(e.y)
+        if row and self.tree.identify_column(e.x) == "#0" and e.x < 44:
+            self._toggle(row)
+            return "break"
+
+    def _double(self, e):
+        row = self.tree.identify_row(e.y)
+        if row and self.tree.identify_column(e.x) == "#0":
+            self._toggle(row)
+        elif row:
+            self.pick_preset(event=e)
+        return "break"
+
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
+        on = set(self.ticked_ids())
+        if self.app.accounts:
+            self.empty.pack_forget()
+        elif not self.empty.winfo_ismapped():
+            self.empty.pack(anchor="w", before=self.tree, pady=(0, 6))
         for a in self.app.accounts:
             st = "Signed in" if a.get("signed_in") else "Needs sign-in"
             from .. import presets, sticky
-            self.tree.insert("", "end", iid=a["id"], text=a["label"],
+            self.tree.insert("", "end", iid=a["id"], text=f"{'☑' if a['id'] in on else '☐'}  {a['label']}",
                              values=(ub.PLATFORMS[a["platform"]]["name"], st, a.get("last_post") or "—",
                                      presets.label(presets.get(a.get("preset"))) if a.get("preset") else "None",
                                      sticky.summary(a, self.app.styles)))
