@@ -586,6 +586,8 @@ def edit_set(app, pid, ch):
             w = p["transcript"]["words"][int(v["i"])]
             if v.get("w", "").strip():
                 w["w"] = v["w"].strip()
+        elif k == "words_edit":
+            _edit_words(p, v)
         elif k in ("zoom", "progress"):
             ed[k] = (v if v in ("", "punch", "push") else "") if k == "zoom" else bool(v)
         elif k in ("split", "delete_piece", "piece_edge", "restore_cuts", "done"):
@@ -596,6 +598,93 @@ def edit_set(app, pid, ch):
     if analyse:
         app.analyse(pid)
     return edit_state(app, pid)
+
+
+def _spread(text, s, e, like):
+    """One word's text, maybe with spaces in it, as words spread over s..e by their length (like edit_line)."""
+    toks = text.split()
+    if len(toks) <= 1:
+        return [dict(like, w=toks[0] if toks else "", s=round(s, 3), e=round(e, 3))]
+    total = sum(len(t) + 1 for t in toks)
+    out, t = [], s
+    for tok in toks:
+        d = (e - s) * (len(tok) + 1) / total
+        out.append(dict(like, w=tok, s=round(t, 3), e=round(t + d * 0.92, 3)))
+        t += d
+    out[-1]["e"] = round(e, 3)
+    return out
+
+
+def _edit_words(p, v):
+    """Caption words fixed on the Edit timeline: {"op": "text" | "time" | "delete" | "join" | "add", ...}.
+    Every op but "add" names the word by its place (i) and the start the page saw (s0), so a stale page can't
+    change the wrong word. Words never overlap the words next to them."""
+    from .. import project as projmod
+    tr = p.setdefault("transcript", {})
+    words = tr.setdefault("words", [])
+    spk_map = tr.setdefault("speakers", {})
+    dur = float(p["info"]["duration"])
+    op = v.get("op")
+    MIN = 0.05
+    is_word = lambda w: w.get("type", "word") == "word"      # noqa: E731
+
+    def nb(i, d):
+        j = i + d
+        while 0 <= j < len(words) and not is_word(words[j]):
+            j += d
+        return j if 0 <= j < len(words) else None
+
+    def bounds(i):
+        a, b = nb(i, -1), nb(i, 1)
+        return (float(words[a]["e"]) if a is not None else 0.0), (float(words[b]["s"]) if b is not None else dur)
+
+    if op == "add":
+        s, e = float(v["s"]), float(v["e"])
+        at = next((k for k, w in enumerate(words) if float(w["s"]) > s), len(words))
+        lo = max((float(w["e"]) for w in words[:at] if is_word(w)), default=0.0)
+        hi = min((float(w["s"]) for w in words[at:] if is_word(w)), default=dur)
+        s, e = max(s, lo), min(e, hi)
+        if e - s < MIN:
+            raise ValueError("There's no room for a word there - pick a gap between words.")
+        spk = v.get("spk")
+        if not spk or spk not in spk_map:
+            near = words[at - 1] if at else (words[0] if words else {})
+            spk = near.get("spk") or next(iter(spk_map), "S1")
+        if spk not in spk_map:
+            spk_map[spk] = {"name": f"Speaker {len(spk_map) + 1}",
+                            "color": projmod.SPEAKER_COLORS[len(spk_map) % len(projmod.SPEAKER_COLORS)]}
+        text = str(v.get("w") or "").strip()
+        if not text:
+            raise ValueError("Type the word first.")
+        words[at:at] = _spread(text, s, e, {"spk": spk, "type": "word"})
+        return
+    i = int(v["i"])
+    if not 0 <= i < len(words) or not is_word(words[i]) or ("s0" in v and abs(float(words[i]["s"]) - float(v["s0"])) > 0.002):
+        raise ValueError("The captions changed meanwhile - try again.")
+    w = words[i]
+    if op == "text":
+        text = str(v.get("w") or "").strip()
+        if not text:
+            del words[i]
+        else:
+            words[i:i + 1] = _spread(text, float(w["s"]), float(w["e"]), w)
+    elif op == "delete":
+        del words[i]
+    elif op == "time":
+        lo, hi = bounds(i)
+        s, e = max(lo, float(v["s"])), min(hi, float(v["e"]))
+        if e - s < MIN:
+            raise ValueError("That's too short for a word.")
+        w["s"], w["e"] = round(s, 3), round(e, 3)
+    elif op == "join":
+        j = nb(i, 1)
+        if j is None:
+            raise ValueError("There's no word after this one.")
+        w["w"] = (str(w.get("w", "")).strip() + str(words[j].get("w", "")).strip())
+        w["e"] = words[j]["e"]
+        del words[j]
+    else:
+        raise ValueError(f"can't do {op} to a word")
 
 
 def _edit_timeline(p, ed, k, v):
@@ -1226,6 +1315,16 @@ def do_action(app, name, a, s_bridge=None):
     if name == "clip.folder" and p:
         from ..util import show_in_folder
         show_in_folder(p.get("output") or p.get("source"))
+        return True
+    if name == "clip.open_source" and p:
+        from ..util import open_path
+        if not Path(str(p.get("source") or "")).is_file():
+            raise ValueError("The clip's video file isn't there any more")
+        open_path(p["source"])
+        return True
+    if name == "clip.source_folder" and p:
+        from ..util import show_in_folder
+        show_in_folder(p.get("source"))
         return True
     if name == "clip.post" and p:
         app.clips.tree.selection_set(pid)
@@ -1941,9 +2040,17 @@ class Handler(BaseHTTPRequestHandler):
                 s.bridge.bump()
                 return self._send(200, {"ok": True, "result": res})
             if u.path == "/api/do":
-                res = s.bridge.call(lambda: do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge))
+                def run():
+                    if not body.get("opener"):
+                        return do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge), []
+                    # the window can open web links itself (and bring the browser to the front): hand them back
+                    from ..util import links_to_window
+                    with links_to_window() as links:
+                        r = do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge)
+                    return r, list(links)
+                res, links = s.bridge.call(run)
                 s.bridge.bump()
-                return self._send(200, {"ok": True, "result": res})
+                return self._send(200, {"ok": True, "result": res, **({"open": links} if links else {})})
             if u.path == "/api/quit":
                 s.bridge.call(lambda: s.app.root.after(100, s.app.quit_now))
                 return self._send(200, {"ok": True})

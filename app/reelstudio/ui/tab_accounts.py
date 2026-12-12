@@ -101,7 +101,7 @@ class AccountsTab:
         cb.bind("<<ComboboxSelected>>", lambda e: s.set("browser", {"Microsoft Edge": "edge", "Google Chrome": "chrome"}
                                                          .get(self.br.get(), "auto")))
         from .tooltip import tip
-        tip(e, "Used when a clip's own post text is empty (Edit → Post text).")
+        tip(e, "Used when a clip's own post text is empty (Editor → Post text).")
         tip(self.tree, "Each account has its own private browser profile, so you can add several per site and stay "
                        "signed in to all of them. Posting goes through the normal upload pages. If a step fails, "
                        "the browser is left open so you can finish by hand.")

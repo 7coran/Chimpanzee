@@ -217,7 +217,7 @@ def make(p, progress=None, cancel=None):
     """Key the camera part of the clip and make the keyed copy."""
     if not installed():
         raise RuntimeError("CorridorKey isn't downloaded yet (Settings → Speech engines → Extras, or the "
-                           "Download button in Edit).")
+                           "Download button in the Editor).")
     say = progress or (lambda f, s="": None)
     out = keyed_path(p)
     out.parent.mkdir(parents=True, exist_ok=True)

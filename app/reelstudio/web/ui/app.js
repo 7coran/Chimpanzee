@@ -20,10 +20,10 @@ const h = (tag, attrs = {}, ...kids) => {
     else if (k === "style" && typeof v === "object") Object.assign(e.style, v);
     else e.setAttribute(k, v === true ? "" : v);
   }
-  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 };
-const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ------------------------------------------------------------------------------------------- talking to the engine
@@ -35,11 +35,15 @@ async function get(path) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
+// Chimpanzee's window (when it sets __RS_OPENER) opens web links itself, so the browser comes to the front (Windows only lets the program
+// in front do that - the engine runs behind). Older windows don't: then the engine opens them, as before.
+const OPENER = !!window.__RS_OPENER;
 async function act(action, args = {}) {
   try {
-    const r = await fetch(withT("/api/do"), { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify({ action, args }) });
+    const r = await fetch(withT("/api/do"), { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify({ action, args, opener: OPENER || undefined }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.statusText);
+    for (const u of j.open || []) window.open(u, "_blank");
     return j.result;
   } catch (e) { toast(String(e.message || e)); throw e; }
 }
@@ -111,7 +115,7 @@ function applyTheme(pal, name) {
 
 // ------------------------------------------------------------------------------------------- tabs
 const MAIN = [["tts", "Chat TTS"], ["clips", "Clips"], ["tests", "Engines"], ["settings", "Settings"]];
-const SUBS = { clips: [["look", "Look"], ["home", "Home"], ["review", "Review"], ["edit", "Edit"], ["upload", "Upload"]], settings: [["general", "General"], ["engines", "Speech engines"], ["upkeep", "Folders & tools"]] };
+const SUBS = { clips: [["look", "Look"], ["home", "Home"], ["review", "Review"], ["edit", "Editor"], ["upload", "Upload"]], settings: [["general", "General"], ["engines", "Speech engines"], ["upkeep", "Folders & tools"]] };
 
 function drawTabs() {
   const m = $("#mainTabs"); fill(m);
@@ -121,7 +125,7 @@ function drawTabs() {
   s.classList.toggle("hidden", !subs);
   if (subs) {
     const cur = S.page === "clips" ? S.sub : S.ssub;
-    for (const [k, label] of subs) s.append(h("button", { class: "tab" + (cur === k ? " on" : ""), onclick: () => go(S.page, k) }, label));
+    for (const [k, label] of subs) s.append(h("button", { class: "tab" + (cur === k ? " on" : ""), "data-k": S.page + "." + k, onclick: () => go(S.page, k) }, label));
   }
 }
 
@@ -138,25 +142,7 @@ function render() {
   const el = $("#page"); fill(el);
   const key = S.page === "clips" ? S.sub : S.page === "settings" ? "settings." + S.ssub : S.page;
   const fn = PAGES[key] || ((e) => { e.append(h("div", { class: "empty-note" }, "This page isn't here any more.")); });
-  if (key.startsWith("settings.")) { pageCleanup = sectioned(el, fn); return; }
   pageCleanup = fn(el) || null;
-}
-
-// Settings pages: a list of their sections down the side; click one to jump to it
-function sectioned(el, fn) {
-  const nav = h("nav", { class: "secnav" }), body = h("div", { class: "secbody" });
-  el.append(h("div", { class: "secpage" }, nav, body));
-  const clean = fn(body);
-  let last = "";
-  const build = () => {
-    const cards = [...body.querySelectorAll(".card")].filter((c) => c.querySelector(":scope > h3"));
-    const names = cards.map((c) => c.querySelector(":scope > h3").childNodes[0].textContent.trim() || c.querySelector(":scope > h3").textContent.trim().slice(0, 30));
-    const sig = names.join("|"); if (sig === last) return; last = sig;
-    fill(nav, cards.map((c, i) => h("a", { class: "secitem", onclick: () => { c.scrollIntoView({ behavior: "smooth", block: "start" }); c.classList.add("flash"); setTimeout(() => c.classList.remove("flash"), 900); } }, names[i])));
-  };
-  const mo = new MutationObserver(() => build()); mo.observe(body, { childList: true, subtree: true });
-  build();
-  return () => { mo.disconnect(); if (clean) clean(); };
 }
 
 // ------------------------------------------------------------------------------------------- activity strip
@@ -239,7 +225,7 @@ function reelMap(p) {
   return { map, unmap };
 }
 
-// open a clip in Edit, at the moment the player was showing (mapped back to the original clip's time)
+// open a clip in the Editor, at the moment the player was showing (mapped back to the original clip's time)
 function editAt(pid, player) {
   const t = player && player.item ? player.sourceTime() : null;
   store.set("editPid", pid); store.set("editAt", t != null && isFinite(t) ? { pid, t } : null);
@@ -518,10 +504,12 @@ PAGES.edit = (el) => {
   video.addEventListener("loadeddata", () => prep.classList.add("hidden"));
   video.addEventListener("error", () => { prep.textContent = "Couldn't load the clip."; });
   const tl = h("canvas", { class: "timeline" });
+  const capInput = h("input", { type: "text", class: "capedit hidden", spellcheck: "true", "aria-label": "Caption word" });
+  const tlWrap = h("div", { class: "tlwrap" }, tl, capInput);
+  const capHint = h("div", { class: "muted small caphint" }, "Captions: click a word to fix it · drag its edges to retime, its middle to move · N adds a word · right-drag ↕ zooms");
   const tlBarSlot = h("div", {});
   const transport = h("div", { class: "row transport" });
-  const keysHelp = "Keys: Space or K play / pause · ← → 1 s (Shift 10 s) · J / L 10 s · , . one frame · I / O set start / end · S split · Delete cut the picked piece · Esc unpick · + / - zoom the timeline (0 fits) · [ / ] or Page Up / Down previous / next clip · Ctrl+Enter mark done and go to the next clip · Ctrl+Z / Ctrl+Y undo / redo. Click the picture to play / pause.\nTimeline: drag the yellow handles to trim; drag a piece's edge next to a cut to cut more or bring it back (it snaps - hold Alt not to); drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
-  fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay, the green box over the chat · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tlBarSlot, tl, transport);
+  fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay, the green box over the chat · drag a corner to resize (Shift keeps the shape)"), h("span", { class: "grow" }), h("button", { class: "pill keysbtn", title: "Every key and mouse move in the Editor (?)", onclick: () => editorKeys() }, "⌨ keys")), box, tlBarSlot, tlWrap, capHint, transport);
   new ResizeObserver(() => fit()).observe(box);
   function fit() {
     if (!E) return;
@@ -611,7 +599,7 @@ PAGES.edit = (el) => {
       h("button", { class: "btn", disabled: !E, onclick: () => postModal([E.id]) }, "Post…"),
       h("button", { class: "btn primary", disabled: !E, onclick: () => { act("clip.render", { pid: E.id }); toast("Making the reel - it shows in the activity bar"); } }, "🎬 Make the reel")));
   }
-  async function undo(a) { const r = await act(a, { pid: E.id }); if (r) { E = r; drawAll(); } }
+  async function undo(a) { if (capEdit) closeCap(); const r = await act(a, { pid: E.id }); if (r) { E = r; drawAll(); } }
 
   // ---- boxes over the source
   function faceNow() {
@@ -734,8 +722,9 @@ PAGES.edit = (el) => {
   frame.addEventListener("mouseleave", () => { hover = false; drawBoxes(); });
 
   // ---- timeline: lanes for the clip's pieces (with the sound) and the captions.
-  // Zoom with Ctrl+wheel or + / -, drag things around (they snap to words, cuts and the playhead; hold Alt to stop snapping).
-  const PAD = 10, TLH = 98, RUL = 16, VY = 19, VH = 44, CY = 67, CH = 24;
+  // Zoom by holding the right mouse button and moving up / down (a quick right-click fits the whole clip); drag things around (they snap to words, cuts and the playhead; hold Alt to stop snapping).
+  const PAD = 10, RUL = 16, VY = 19, CH = 30;
+  let TLH = 140, VH = 80, CY = 104;      // worked out from the canvas's height in drawTimeline
   let TLW = 600, zoom = 1, view0 = 0, snapLine = null;   // sel: {type: "piece", s, e}
   const span = () => E.dur / zoom;
   const tx = (s) => PAD + ((s - view0) / span()) * (TLW - 2 * PAD);
@@ -757,7 +746,7 @@ PAGES.edit = (el) => {
   const inPiece = (s) => E.pieces.find((p) => !p.cold && p.s <= s && s < p.e);
   function drawTimeline() {
     const W = tl.clientWidth || 600, dpr = window.devicePixelRatio || 1;
-    TLW = W;
+    TLW = W; TLH = tl.clientHeight || 140; CY = TLH - CH - 5; VH = CY - 4 - VY;
     if (tl.width !== Math.round(W * dpr) || tl.height !== Math.round(TLH * dpr)) { tl.width = Math.round(W * dpr); tl.height = Math.round(TLH * dpr); }
     const c = tl.getContext("2d"), H = TLH;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -794,11 +783,11 @@ PAGES.edit = (el) => {
       if (pcs.length > 1 && x1 - x0 > 18) { c.fillStyle = "rgba(255,255,255,.55)"; c.font = "bold 9px " + font; c.fillText(String(i + 1 + (E.edit.cold_open ? 1 : 0)), x0 + 4, VY + 8); }
     });
     // sound: bright inside the pieces, dim where it's cut
-    const mid = VY + VH / 2 + 2, pw = Math.max(1, (W - 2 * PAD) / Math.max(1, peaks.length) * zoom);
+    const mid = VY + VH / 2 + 4, pw = Math.max(1, (W - 2 * PAD) / Math.max(1, peaks.length) * zoom);
     if (peaks.length) for (let i = 0; i < peaks.length; i++) {
       const s = i / peaks.length * E.dur;
       if (s < view0 - 1 || s > view0 + span() + 1) continue;
-      const x = tx(s), a = peaks[i] * 17;
+      const x = tx(s), a = peaks[i] * Math.max(17, VH / 2 - 6);
       c.fillStyle = inPiece(s) ? "#8fa3bd" : "#3c4250";
       c.fillRect(x, mid - a, pw, a * 2 || 1);
     }
@@ -813,14 +802,23 @@ PAGES.edit = (el) => {
     // captions
     const col = Object.fromEntries(E.speakers.map((s) => [s.id, s.color]));
     c.font = "600 11px " + font; c.textBaseline = "alphabetic";
-    E.words.forEach((w) => {
+    const rr = (x, y, w, hh) => { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, hh, 3) : c.rect(x, y, w, hh); };
+    E.words.forEach((w, i) => {
       if (w.type !== "word") return;
       const x0 = tx(w.s), x1 = Math.max(x0 + 2, tx(w.e));
       if (x1 < 0 || x0 > W) return;
+      const picked = sel && sel.type === "word" && sel.i === i;
       c.fillStyle = col[w.spk] || "#ddd"; c.globalAlpha = inPiece(w.s) || inPiece(w.e - 0.01) ? .9 : .28;
-      c.beginPath(); c.roundRect ? c.roundRect(x0, CY + 2, x1 - x0, CH - 4, 3) : c.rect(x0, CY + 2, x1 - x0, CH - 4); c.fill(); c.globalAlpha = 1;
-      if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, CY, x1 - x0, CH); c.clip(); c.fillText(w.w, x0 + 3, CY + 16); c.restore(); }
+      rr(x0, CY + 2, x1 - x0, CH - 4); c.fill(); c.globalAlpha = 1;
+      if (picked) {
+        c.strokeStyle = "#fff"; c.lineWidth = 2; rr(x0 - 1, CY + 1, x1 - x0 + 2, CH - 2); c.stroke();
+        c.fillStyle = "#fff"; c.fillRect(x0 - 1, CY + 7, 3, CH - 14); c.fillRect(x1 - 2, CY + 7, 3, CH - 14);
+      }
+      if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, CY, x1 - x0, CH); c.clip(); c.fillText(w.w, x0 + 4, CY + CH / 2 + 4); c.restore(); }
     });
+    if (capEdit && capEdit.isNew) {
+      c.setLineDash([4, 3]); c.strokeStyle = "#fff"; c.lineWidth = 1.5; rr(tx(capEdit.s), CY + 2, Math.max(3, tx(capEdit.e) - tx(capEdit.s)), CH - 4); c.stroke(); c.setLineDash([]);
+    }
     // lane names
     c.font = "bold 9px " + font; c.fillStyle = "rgba(255,255,255,.22)"; c.textBaseline = "middle";
     c.textAlign = "right";
@@ -833,14 +831,15 @@ PAGES.edit = (el) => {
     if (snapLine != null) { c.fillStyle = "#7CFFB2"; c.fillRect(tx(snapLine) - 0.5, RUL, 1, H - RUL); }
     // playhead
     c.fillStyle = "#ff4d4d"; c.fillRect(tx(t) - 1, 0, 2, H); c.beginPath(); c.moveTo(tx(t) - 6, 0); c.lineTo(tx(t) + 6, 0); c.lineTo(tx(t), 8); c.fill();
+    placeCap();
   }
   // snapping: to the playhead, the trim, pieces and words
-  function snapT(s, e) {
+  function snapT(s, e, skip = -1) {
     snapLine = null;
     if (e && e.altKey) return s;
     const pts = [t, E.trim[0], E.trim[1] || E.dur];
     for (const p of E.pieces) pts.push(p.s, p.e);
-    for (const w of E.words) if (w.type === "word") pts.push(w.s, w.e);
+    E.words.forEach((w, i) => { if (w.type === "word" && i !== skip) pts.push(w.s, w.e); });
     let best = s, bd = 7 / (TLW - 2 * PAD) * span();
     for (const p of pts) { const d = Math.abs(p - s); if (d < bd) { bd = d; best = p; } }
     if (best !== s) snapLine = best;
@@ -851,6 +850,12 @@ PAGES.edit = (el) => {
     const near = (s) => Math.abs(tx(s) - x) < 7;
     const co = E.edit.cold_open;
     if (y >= RUL && (near(E.trim[0]) || near(E.trim[1] || E.dur))) return { what: near(E.trim[0]) ? "start" : "end" };
+    if (y >= CY && y < CY + CH) {
+      const i = wordAt(x);
+      if (i < 0) return { what: "cap" };
+      const w = E.words[i], x0 = tx(w.s), x1 = tx(w.e), grip = Math.min(6, Math.max(2, (x1 - x0) / 3));
+      return { what: x - x0 < grip ? "w_s" : x1 - x < grip ? "w_e" : "w_move", i };
+    }
     if (y >= VY && y < VY + VH) {
       if (co && y < VY + 14) {
         if (near(co[0])) return { what: "co_s" };
@@ -868,12 +873,25 @@ PAGES.edit = (el) => {
     return { what: "seek" };
   }
   let tlDrag = null, tlDrag0 = null;
+  // right button held: up zooms in, down zooms out, around the point where it was pressed
+  let zoomDrag = null;
+  tl.addEventListener("contextmenu", (e) => e.preventDefault());
   tl.addEventListener("pointerdown", (e) => {
     if (!E) return;
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (e.button === 2) {
+      e.preventDefault();
+      zoomDrag = { y0: e.clientY, z0: zoom, at: ts(x), moved: false };
+      tl.setPointerCapture(e.pointerId); tl.style.cursor = "ns-resize";
+      return;
+    }
+    if (e.button !== 0) return;
     const hh = hit(x, y);
+    if (capEdit && !(hh.i != null && hh.i === capEdit.i)) commitCap(0);
     tlDrag = hh.what; tlDrag0 = { x, s: ts(x), moved: false, hit: hh };
-    if (hh.what === "piece") { sel = { type: "piece", s: hh.p.s, e: hh.p.e }; tlDrag = "seek"; seek(ts(x)); }
+    if (hh.i != null) { const w = E.words[hh.i]; tlDrag0.w0 = { s: w.s, e: w.e }; sel = { type: "word", i: hh.i }; }
+    else if (hh.what === "cap") { sel = null; tlDrag = "seek"; seek(ts(x)); }
+    else if (hh.what === "piece") { sel = { type: "piece", s: hh.p.s, e: hh.p.e }; tlDrag = "seek"; seek(ts(x)); }
     else if (hh.what === "seek") { sel = null; tlDrag = "seek"; seek(ts(x)); }
     else if (hh.what === "co_move") tlDrag0.co = [...E.edit.cold_open];
     else if (hh.what === "pedge") tlDrag0.p0 = { s: hh.p.s, e: hh.p.e };
@@ -882,11 +900,19 @@ PAGES.edit = (el) => {
   });
   tl.addEventListener("pointermove", (e) => {
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (zoomDrag) {
+      const dy = zoomDrag.y0 - e.clientY;
+      if (Math.abs(dy) > 3) zoomDrag.moved = true;
+      if (zoomDrag.moved) setZoom(zoomDrag.z0 * Math.exp(dy / 60), zoomDrag.at);
+      return;
+    }
     if (E && !tlDrag) {
       const hh = hit(x, y);
-      tl.style.cursor = ["start", "end", "co_s", "co_e", "pedge"].includes(hh.what) ? "ew-resize"
-        : hh.what === "co_move" ? "grab" : "pointer";
-      tl.title = hh.what === "pedge" ? "Drag to cut more, or to bring back what was cut" : hh.what === "piece" ? "Click to pick this piece (Delete cuts it out) · S splits at the playhead" : "";
+      tl.style.cursor = ["start", "end", "co_s", "co_e", "pedge", "w_s", "w_e"].includes(hh.what) ? "ew-resize"
+        : hh.what === "co_move" || hh.what === "w_move" ? "grab" : "pointer";
+      tl.title = hh.what === "pedge" ? "Drag to cut more, or to bring back what was cut" : hh.what === "piece" ? "Click to pick this piece (Delete cuts it out) · S splits at the playhead"
+        : hh.what === "w_move" ? "Click to fix this word · drag to move it" : hh.what === "w_s" || hh.what === "w_e" ? "Drag to change when this word shows"
+        : hh.what === "cap" ? "Double-click to add a word here" : "";
     }
     if (!tlDrag || !E) return;
     if (Math.abs(x - tlDrag0.x) > 3) tlDrag0.moved = true;
@@ -898,32 +924,155 @@ PAGES.edit = (el) => {
     else if (tlDrag === "start") { E.trim[0] = Math.min(snapT(s, e), (E.trim[1] || E.dur) - 0.5); drawTimeline(); }
     else if (tlDrag === "end") { E.trim[1] = Math.max(snapT(s, e), E.trim[0] + 0.5); drawTimeline(); }
     else if (tlDrag === "pedge") { tlDrag0.to = snapT(s, e); const p = tlDrag0.hit.p; if (tlDrag0.hit.side === "s") p.s = Math.min(tlDrag0.to, p.e - 0.2); else p.e = Math.max(tlDrag0.to, p.s + 0.2); drawTimeline(); }
+    else if (tlDrag.startsWith("w_") && tlDrag0.moved) { dragWord(tlDrag, tlDrag0, s, e); drawTimeline(); previewSoon(); }
   });
-  tl.addEventListener("pointerup", () => {
+  tl.addEventListener("pointerup", (e) => {
+    if (zoomDrag) {
+      if (e.button !== 2) return;
+      const z = zoomDrag; zoomDrag = null; tl.style.cursor = "";
+      if (!z.moved) setZoom(1);
+      return;
+    }
     const d = tlDrag, d0 = tlDrag0; tlDrag = null; snapLine = null;
     if (!E || !d) return;
     if (d === "start" || d === "end") change({ trim: E.trim });
     else if (d.startsWith("co_")) change({ cold_open: E.edit.cold_open.map((v) => Math.round(v * 100) / 100) });
     else if (d === "pedge" && d0.moved && d0.to != null) change({ piece_edge: { s: d0.p0.s, e: d0.p0.e, side: d0.hit.side, to: d0.to } });
+    else if (d.startsWith("w_")) {
+      const i = d0.hit.i, w = E.words[i];
+      if (d0.moved && (Math.abs(w.s - d0.w0.s) > 1e-4 || Math.abs(w.e - d0.w0.e) > 1e-4))
+        wordEdit({ op: "time", i, s0: d0.w0.s, s: Math.round(w.s * 1000) / 1000, e: Math.round(w.e * 1000) / 1000 });
+      else { if (!d0.moved) { seek(w.s + 0.01); openCap(i); } drawTimeline(); drawTlBar(); }
+    }
     else drawTimeline();
   });
   tl.addEventListener("wheel", (e) => {
     if (!E) return;
-    const r = tl.getBoundingClientRect();
-    if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.25 : 0.8), ts(e.clientX - r.left)); }
-    else if (zoom > 1) {      // zoomed in: the wheel scrolls along the timeline
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); return; }      // zoom is right-drag only (and this stops the page zooming)
+    if (zoom > 1) {      // zoomed in: the wheel scrolls along the timeline
       e.preventDefault(); view0 += ((e.deltaX || e.deltaY) / (TLW - 2 * PAD)) * span() * 0.6; clampView(); drawTimeline();
     }
   }, { passive: false });
-  tl.addEventListener("dblclick", async (e) => {
+  tl.addEventListener("dblclick", (e) => {
     if (!E) return;
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     if (y < CY || y >= CY + CH) return;
-    const s0 = ts(x), i = E.words.findIndex((w) => w.type === "word" && w.s <= s0 && s0 <= w.e);
-    if (i < 0) return;
-    const nw = await promptText("Fix a word", "What was said:", E.words[i].w);
-    if (nw && nw !== E.words[i].w) change({ word: { i, w: nw } });
+    const i = wordAt(x);
+    if (i >= 0) openCap(i); else { seek(ts(x)); newCap(); }
   });
+
+  // ---- captions on the timeline: click a word to fix it, drag to retime / move, N to add, Delete to remove.
+  // Every change goes to the engine as one edit (so undo / redo cover it); the reel preview shows it straight away.
+  let capEdit = null;           // the word being typed: {i, s, e, w0} or {isNew, s, e, spk}
+  const isW = (w) => w && w.type === "word";
+  function wordAt(x) {
+    let best = -1, bd = 1e9;
+    E.words.forEach((w, i) => {
+      if (!isW(w)) return;
+      const x0 = tx(w.s), x1 = Math.max(x0 + 4, tx(w.e));
+      const d = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+      if (d < 3 && d < bd) { bd = d; best = i; }
+    });
+    return best;
+  }
+  const nbW = (i, d) => { for (let j = i + d; j >= 0 && j < E.words.length; j += d) if (isW(E.words[j])) return j; return -1; };
+  const MINW = 0.05;
+  function dragWord(kind, d0, s, e) {
+    const i = d0.hit.i, w = E.words[i], a = nbW(i, -1), b = nbW(i, 1);
+    const lo = a >= 0 ? E.words[a].e : 0, hi = b >= 0 ? E.words[b].s : E.dur;
+    if (kind === "w_s") w.s = Math.max(lo, Math.min(snapT(s, e, i), w.e - MINW));
+    else if (kind === "w_e") w.e = Math.min(hi, Math.max(snapT(s, e, i), w.s + MINW));
+    else {
+      const len = d0.w0.e - d0.w0.s;
+      let ns = d0.w0.s + (s - d0.s);
+      const sn = snapT(ns, e, i);
+      if (sn !== ns) ns = sn; else { const en = snapT(ns + len, e, i); if (en !== ns + len) ns = en - len; }
+      ns = Math.max(lo, Math.min(hi - len, ns));
+      if (hi - lo >= len) { w.s = ns; w.e = ns + len; }
+    }
+  }
+  let prevT = 0;
+  const previewSoon = () => { if (!prevT) prevT = requestAnimationFrame(() => { prevT = 0; setReel(); }); };
+  async function wordEdit(op) {
+    const r = await act("edit.set", { pid: E.id, changes: { words_edit: op } }).catch(() => null);
+    if (r) E = r;
+    drawAll();
+    return !!r;
+  }
+  function placeCap() {
+    if (!capEdit || !E) { capInput.classList.add("hidden"); return; }
+    const x0 = tx(capEdit.s), x1 = tx(capEdit.e), w = Math.max(120, x1 - x0 + 16);
+    Object.assign(capInput.style, { left: Math.max(0, Math.min(TLW - w, x0 - 8)) + "px", top: CY - 3 + "px", width: w + "px", height: CH + 6 + "px" });
+    capInput.classList.remove("hidden");
+  }
+  function openCap(i) {
+    const w = E.words[i]; if (!isW(w)) return;
+    if (capEdit && capEdit.i === i) { capInput.focus(); return; }
+    sel = { type: "word", i };
+    capEdit = { i, s: w.s, e: w.e, w0: w.w };
+    capInput.value = w.w; capInput.placeholder = "";
+    placeCap(); drawTimeline(); drawTlBar();
+    capInput.focus(); capInput.select();
+  }
+  function newCap() {
+    if (!E) return;
+    if (capEdit) commitCap(0);
+    // the gap around the playhead (or just after the word it's on)
+    let s = t;
+    const on = E.words.find((w) => isW(w) && w.s <= s && s < w.e);
+    if (on) s = on.e;
+    const before = E.words.filter((w) => isW(w) && w.e <= s + 1e-6), after = E.words.filter((w) => isW(w) && w.s >= s - 1e-6 && w !== on);
+    const nx = after.length ? Math.min(...after.map((w) => w.s)) : E.dur;
+    const e = Math.min(s + 0.45, nx);
+    if (e - s < MINW) return toast("No room for a word there - move the playhead to a gap");
+    const near = before.length ? before[before.length - 1] : after[0];
+    sel = null;
+    capEdit = { isNew: true, s, e, spk: near ? near.spk : null };
+    capInput.value = ""; capInput.placeholder = "new word";
+    placeCap(); drawTimeline(); drawTlBar();
+    capInput.focus();
+  }
+  function closeCap() { capEdit = null; capInput.classList.add("hidden"); if (document.activeElement === capInput) capInput.blur(); }
+  function cancelCap() {
+    const ce = capEdit; closeCap();
+    if (ce && !ce.isNew && E.words[ce.i] && E.words[ce.i].w !== ce.w0) { E.words[ce.i].w = ce.w0; setReel(); }
+    drawTimeline();
+  }
+  async function commitCap(move) {
+    const ce = capEdit; if (!ce) return;
+    const text = capInput.value.trim().replace(/\s+/g, " ");
+    closeCap();
+    let ok = true;
+    if (ce.isNew) { if (text) ok = await wordEdit({ op: "add", s: Math.round(ce.s * 1000) / 1000, e: Math.round(ce.e * 1000) / 1000, w: text, spk: ce.spk }); }
+    else if (text !== ce.w0) {
+      if (E.words[ce.i]) { E.words[ce.i].w = text; setReel(); }      // the preview shows it at once
+      ok = await wordEdit(text ? { op: "text", i: ce.i, s0: ce.s, w: text } : { op: "delete", i: ce.i, s0: ce.s });
+    }
+    if (!ok) return drawTimeline();
+    if (!move) { drawTimeline(); return; }
+    // Tab / Shift+Tab: on to the next / previous word (found by time, so a split or deleted word doesn't matter)
+    const idx = E.words.map((w, i) => [w, i]).filter(([w]) => isW(w));
+    const nx = move > 0 ? idx.find(([w]) => w.s >= ce.e - 1e-3) : [...idx].reverse().find(([w]) => w.e <= ce.s + 1e-3);
+    if (nx) { seek(nx[0].s + 0.01); openCap(nx[1]); } else { sel = null; drawTimeline(); drawTlBar(); }
+  }
+  capInput.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); commitCap(0); }
+    else if (e.key === "Escape") { e.preventDefault(); cancelCap(); }
+    else if (e.key === "Tab") { e.preventDefault(); commitCap(e.shiftKey ? -1 : 1); }
+  });
+  capInput.addEventListener("input", () => {
+    if (!capEdit || capEdit.isNew || !E.words[capEdit.i]) return;
+    E.words[capEdit.i].w = capInput.value; previewSoon(); drawTimeline();
+  });
+  capInput.addEventListener("blur", () => { if (capEdit) commitCap(0); });
+  function joinNext() {
+    if (!E || !sel || sel.type !== "word") return;
+    const i = sel.i, w = E.words[i];
+    if (nbW(i, 1) < 0) return toast("There's no word after this one");
+    if (capEdit) closeCap();
+    wordEdit({ op: "join", i, s0: w.s });
+  }
   // timeline buttons: split, delete, zoom
   const tlBar = h("div", { class: "row tlbar" });
   tlBarSlot.append(tlBar);
@@ -932,13 +1081,15 @@ PAGES.edit = (el) => {
     const cutN = (E.removed || []).length;
     fill(tlBar,
       h("button", { class: "ghost small", title: "Split the piece at the playhead (S)", onclick: () => splitHere() }, "✂ Split"),
-      h("button", { class: "ghost small", title: "Cut the picked piece out (Delete)", disabled: !sel, onclick: () => deleteSel() }, "🗑 Delete"),
+      h("button", { class: "ghost small", title: sel && sel.type === "word" ? "Delete the picked word (Delete)" : "Cut the picked piece out (Delete)", disabled: !sel, onclick: () => deleteSel() }, sel && sel.type === "word" ? "🗑 Delete word" : "🗑 Delete"),
       cutN ? h("button", { class: "ghost small", title: "Put back every part you cut out", onclick: () => change({ restore_cuts: true }) }, `↺ Put back ${cutN} cut${cutN > 1 ? "s" : ""}`) : null,
       h("span", { class: "sep" }),
-      h("button", { class: "ghost small", title: "Zoom out (-)", disabled: zoom <= 1, onclick: () => setZoom(zoom / 1.6) }, "−"),
-      h("span", { class: "muted small", style: { minWidth: "34px", textAlign: "center" } }, zoom <= 1 ? "all" : `${zoom.toFixed(zoom < 10 ? 1 : 0)}×`),
-      h("button", { class: "ghost small", title: "Zoom in (+, or Ctrl+wheel)", disabled: zoom >= 60, onclick: () => setZoom(zoom * 1.6) }, "+"),
-      zoom > 1 ? h("button", { class: "ghost small", title: "Show the whole clip (0)", onclick: () => setZoom(1) }, "Fit") : null);
+      h("button", { class: "ghost small", title: "Add a caption word at the playhead (N)", onclick: () => newCap() }, "＋ Word"),
+      sel && sel.type === "word" ? h("button", { class: "ghost small", title: "Fix the picked word (Enter)", onclick: () => openCap(sel.i) }, "✏ Fix") : null,
+      sel && sel.type === "word" ? h("button", { class: "ghost small", title: "Put the picked word together with the next one, e.g. 'basket' + 'ball'", onclick: () => joinNext() }, "⇥ Join") : null,
+      h("span", { class: "grow" }),
+      h("span", { class: "muted small zoomnote", title: "Hold the right mouse button on the timeline and move up to zoom in, down to zoom out. A quick right-click shows the whole clip." },
+        zoom > 1.01 ? `🔍 ${zoom.toFixed(zoom < 10 ? 1 : 0)}× · right-click to fit` : "🖱 right-drag ↕ to zoom"));
   }
   function splitHere() {
     if (!E) return;
@@ -948,7 +1099,9 @@ PAGES.edit = (el) => {
   }
   function deleteSel() {
     if (!E || !sel) return;
-    const s = sel; sel = null; change({ delete_piece: [s.s, s.e] });
+    const s = sel; sel = null;
+    if (s.type === "word") { const w = E.words[s.i]; if (capEdit) closeCap(); if (isW(w)) wordEdit({ op: "delete", i: s.i, s0: w.s }); return; }
+    change({ delete_piece: [s.s, s.e] });
   }
 
   // ---- handles over the live reel
@@ -1251,6 +1404,8 @@ PAGES.edit = (el) => {
   }
   function drawAll() {
     if (E && sel && sel.type === "piece" && !E.pieces.some((p) => Math.abs(p.s - sel.s) < 1e-3 && Math.abs(p.e - sel.e) < 1e-3)) sel = null;
+    if (E && sel && sel.type === "word" && !(E.words[sel.i] && E.words[sel.i].type === "word")) sel = null;
+    if (E && capEdit && !capEdit.isNew && !(E.words[capEdit.i] && Math.abs(E.words[capEdit.i].s - capEdit.s) < 2e-3)) closeCap();
     drawHead(); drawTransport(); drawBoxes(); drawTimeline(); drawTlBar(); drawTabs(); setReel();
   }
 
@@ -1272,8 +1427,10 @@ PAGES.edit = (el) => {
       Home: () => seek(E.trim[0]), End: () => seek((E.trim[1] || E.dur) - 0.05),
       i: () => change({ trim: [t, E.trim[1]] }), I: () => change({ trim: [t, E.trim[1]] }), o: () => change({ trim: [E.trim[0], t] }), O: () => change({ trim: [E.trim[0], t] }),
       s: splitHere, S: splitHere, Delete: deleteSel, Backspace: deleteSel, Escape: () => { sel = null; drawTimeline(); drawTlBar(); drawTabs(); drawOverlay(); },
-      "=": () => setZoom(zoom * 1.6), "+": () => setZoom(zoom * 1.6), "-": () => setZoom(zoom / 1.6), "_": () => setZoom(zoom / 1.6), 0: () => setZoom(1),
-      "[": () => stepClip(-1), "]": () => stepClip(1), PageUp: () => stepClip(-1), PageDown: () => stepClip(1) }[k];
+      n: newCap, N: newCap,
+      Enter: sel && sel.type === "word" ? () => openCap(sel.i) : null, F2: sel && sel.type === "word" ? () => openCap(sel.i) : null,
+      Tab: sel && sel.type === "word" ? () => { const j = nbW(sel.i, e.shiftKey ? -1 : 1); if (j >= 0) { seek(E.words[j].s + 0.01); openCap(j); } } : null,
+      "[": () => stepClip(-1), "]": () => stepClip(1), PageUp: () => stepClip(-1), PageDown: () => stepClip(1), "?": editorKeys }[k];
     if (fn) { e.preventDefault(); fn(); }
   };
   document.addEventListener("keydown", keys);
@@ -1488,7 +1645,7 @@ PAGES.tests = (el) => {
   async function tact(a, args = {}) { const r = await act(a, { which, pid, people, same, ...args }); if (r) { D = r[which] || D; draw(); } return r; }
   function drawNav() {
     fill(nav, h("div", { class: "muted small", style: { margin: "2px 4px 8px" } }, "Engines and tests"), TESTS.map(([k, icon, name, desc]) =>
-      h("div", { class: "tcard" + (k === which ? " on" : ""), onclick: () => { which = k; store.set("testsWhich", k); D = null; drawNav(); fill(main, h("div", { class: "empty-note" }, "Loading…")); load(); } },
+      h("div", { class: "tcard" + (k === which ? " on" : ""), onclick: () => { which = k; store.set("testsWhich", k); D = null; if (watch) { watch.player.clear(); watch = null; } drawNav(); fill(main, h("div", { class: "empty-note" }, "Loading…")); load(); } },
         h("div", { class: "ticon" }, icon), h("div", {}, h("div", { class: "t" }, name), h("div", { class: "m" }, desc),
           SUM[k] ? h("div", { class: "s" }, SUM[k]) : null))));
   }
@@ -1606,13 +1763,41 @@ PAGES.tests = (el) => {
   // ---- who's talking
   function whoOptions(P) {
     return h("div", { class: "tsec" }, h("h4", {}, "Your options"),
-      h("div", { class: "advice warnbox" }, h("span", { class: "ai" }, "⚠"), h("div", {}, "Every detector makes mistakes, so its colours need checking by hand in Edit - that's why this is off by default. Use the test below to see which suits your clips before turning one on.")),
+      h("div", { class: "advice warnbox" }, h("span", { class: "ai" }, "⚠"), h("div", {}, "Every detector makes mistakes, so its colours need checking by hand in the Editor - that's why this is off by default. Use the test below to see which suits your clips before turning one on.")),
       h("div", { class: "brows" }, (P.who || []).map((w) => h("div", { class: "brow" + (w.on ? " inuse" : "") },
         h("div", { class: "bhead" }, h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "t" }, w.name), h("div", { class: "adv" }, w.desc),
             null),
           w.on ? h("span", { class: "pill ok" }, "✓ in use")
             : w.installed || w.key === "none" ? h("button", { class: "btn small primary", onclick: () => tact("tests.eng.who", { key: w.key }).then(() => toast("Used for new clips")) }, "Use this")
             : h("button", { class: "btn small", onclick: async () => { if (await ask(`Download ${w.name.split(" —")[0]}?`, `About ${w.size || "a few hundred MB"}.${w.key === "pyannote" && !P.hf ? "\n\nIt also needs a free Hugging Face sign-in (Settings → Speech engines)." : ""}`, "Download")) { tact("tests.eng.install", { id: w.key }); toast("Downloading - it shows in the activity bar"); } } }, `⬇ Download${w.size ? " (" + w.size.replace(/ \(.*/, "") + ")" : ""}`))))));
+  }
+  // the clip itself, played right in the test panel: made once and kept across redraws so it doesn't stop
+  let watch = null;
+  function watchBox(open) {
+    if (watch && watch.pid !== pid) { watch.player.clear(); watch = null; }
+    if (!watch && !open) return null;
+    if (!watch) {
+      const box = h("div", { class: "spkwatch" });
+      const player = new Player(box, { pageKeys: true, emptyText: "" });
+      const clip = (P0) => (P0.clips || []).find((c) => c.id === pid);
+      watch = { pid, box, player, rows: [] };
+      player.load({ src: withT("/proxy.mp4?pid=" + pid), title: (clip(D) || {}).name || "", sub: "The clip as it came" }, false);
+      player.va.addEventListener("timeupdate", () => markNow());
+    }
+    return watch;
+  }
+  function markNow() {
+    if (!watch) return;
+    const t = watch.player.now();
+    let cur = null;
+    for (const r of watch.rows) if (r.t <= t + 0.05) cur = r;
+    for (const r of watch.rows) r.tr.classList.toggle("now", r === cur);
+  }
+  function watchAt(t) {
+    const w = watchBox(true); draw();
+    const v = w.player.va;
+    const go = () => { w.player.seekTo(Math.max(0, t - 0.15)); w.player.play(); };
+    if (v.readyState >= 1) go(); else v.addEventListener("loadedmetadata", go, { once: true });
   }
   function drawSpk() {
     const P = D;
@@ -1621,8 +1806,12 @@ PAGES.tests = (el) => {
     const head = (P.cols || []).map((c) => h("th", {}, h("div", {}, c.name, c.in_use ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "✓") : null),
       h("div", { class: "m" }, c.note),
       c.key !== "clip" ? h("button", { class: "ghost small", style: { marginTop: "4px" }, disabled: c.in_use, onclick: () => useIt(c) }, c.in_use ? "In use" : "Use this one") : null));
-    const body = (P.lines || []).map((ln) => h("tr", {}, h("td", { class: "muted" }, fmt(ln.t).replace(/\.\d$/, "")), h("td", { class: "said", title: ln.text }, ln.text),
-      ln.cells.map((c) => c ? h("td", { style: { color: C[c.n % C.length], fontWeight: 700 } }, c.label + (c.others.length ? ` (+${c.others.map((o) => o + 1).join(", ")})` : "")) : h("td", {}, "-"))));
+    const w = watchBox(false);
+    const rows = (P.lines || []).map((ln) => ({ t: ln.t, tr: h("tr", { class: "seekrow", title: "Click to watch this line", onclick: () => watchAt(ln.t) },
+      h("td", { class: "muted" }, h("span", { class: "tplay" }, "▶"), fmt(ln.t).replace(/\.\d$/, "")), h("td", { class: "said", title: ln.text }, ln.text),
+      ln.cells.map((c) => c ? h("td", { style: { color: C[c.n % C.length], fontWeight: 700 } }, c.label + (c.others.length ? ` (+${c.others.map((o) => o + 1).join(", ")})` : "")) : h("td", {}, "-"))) }));
+    if (w) { w.rows = rows; setTimeout(markNow); }
+    const body = rows.map((r) => r.tr);
     fill(main,
       h("div", { class: "thead" }, h("div", {}, h("h2", {}, "👥 Who's talking"), h("div", { class: "muted" }, "Gives each person their own caption colour."))),
       whoOptions(P),
@@ -1632,7 +1821,14 @@ PAGES.tests = (el) => {
           P.running ? h("button", { class: "btn", onclick: () => act("jobs.cancel_lane", { lane: "speech" }) }, "■ Stop") : null,
           h("button", { class: "btn primary runbtn", disabled: P.running, onclick: () => tact("tests.spk.run", { pid, people: 0 }) }, P.running ? "Testing…" : "▶ Run the test")),
         clipSel(P.clips, (c) => `${c.name}  (${c.people} people${c.tested ? " ✓ tested" : ""})`),
-        h("div", { class: "row" }, h("button", { class: "ghost small", onclick: () => { store.set("editPid", pid); store.set("editTab", "transcript"); go("clips", "edit"); } }, "Open the clip in Edit")),
+        h("div", { class: "row spkclip" },
+          w ? h("button", { class: "btn", onclick: () => { watch.player.clear(); watch = null; draw(); } }, "✕ Hide the clip")
+            : h("button", { class: "btn primary", onclick: () => watchAt(0) }, "▶ Watch the clip"),
+          h("button", { class: "ghost small", title: "Open the video file in your usual video player", onclick: () => act("clip.open_source", { pid }) }, "Open file"),
+          h("button", { class: "ghost small", title: "Show the video file in its folder", onclick: () => act("clip.source_folder", { pid }) }, "📁 Show in folder"),
+          h("button", { class: "ghost small", onclick: () => { store.set("editPid", pid); store.set("editTab", "transcript"); go("clips", "edit"); } }, "Open the clip in the Editor"),
+          h("span", { class: "muted small" }, "Click a line to watch it.")),
+        w ? w.box : null,
         h("div", { class: "table-wrap", style: { maxHeight: "460px" } }, h("table", { class: "spk" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "What was said"), head)), h("tbody", {}, body)))));
   }
   async function useIt(c) {
@@ -1669,7 +1865,7 @@ PAGES.tests = (el) => {
   const off = onSnap(() => load());
   (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1200)); if (D && D.running) load(); } })();
   load();
-  return () => { alive = false; off(); };
+  return () => { alive = false; off(); if (watch) watch.player.clear(); };
 };
 function srtTime(t) {
   const ms = Math.max(0, Math.round(t * 1000)), hh = Math.floor(ms / 3600000), mm = Math.floor(ms / 60000) % 60, ss = Math.floor(ms / 1000) % 60;
@@ -2111,7 +2307,7 @@ PAGES.upload = (el) => {
       h("div", { class: "row" }, h("label", { class: "lbl" }, "Default look"), lookSel(U.default, (v) => upd("upload.default", { letter: v }), "-"), h("span", { class: "muted small" }, "for new accounts and clips")),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "YouTube"), segs("yt_visibility", U.visibility, [["public", "Public"], ["unlisted", "Unlisted"], ["private", "Private"]])),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "Browser"), segs("browser", U.browser, [["auto", "Edge (or Chrome)"], ["edge", "Edge"], ["chrome", "Chrome"]])),
-      h("div", { class: "muted small explain", style: { marginTop: "12px" } }, "Text for clips that don't have their own (Edit → Post):"),
+      h("div", { class: "muted small explain", style: { marginTop: "12px" } }, "Text for clips that don't have their own (Editor → Post):"),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "Caption"), text("default_caption", U.caption, "e.g. Clip from last night's stream")),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "Hashtags"), text("default_hashtags", U.hashtags, "#gaming #twitch")));
     // ---- A/B tests
@@ -2468,6 +2664,75 @@ function showNotices(list) {
     if (n.kind === "text") { promptText(title, msg, n.default || "").then((v) => act("notice.answer", { id: n.id, value: v === "" ? "\x00cancel" : v })); continue; }
     ask(title, msg, n.yes || "Yes", n.no || "No").then((v) => act("notice.answer", { id: n.id, value: v ? "yes" : "no" }));
   }
+}
+
+// ---- the Editor's cheat sheet: every key and mouse move, grouped (read-only - the Editor's keys are fixed)
+// a token is a key name, "+" / "/" between keys, or a mouse move: {m: "L" | "R" | "W", a: "click" | "drag" | "2×" | "↕" | ...}
+const EDITOR_KEYS = [
+  ["🎬", "Playback", "#5aa9ff", [
+    [["Space", "/", "K"], "Play / pause"],
+    [[{ m: "L", a: "click" }], "Click the picture to play / pause"],
+    [["←", "/", "→"], "Back / on 1 second"],
+    [["Shift", "+", "←", "/", "→"], "Back / on 10 seconds"],
+    [["J", "/", "L"], "Back / on 10 seconds"],
+    [[",", "/", "."], "One frame back / on"],
+    [["Home", "/", "End"], "Jump to the start / end"]]],
+  ["✂️", "Timeline", "#ffb020", [
+    [[{ m: "R", a: "↕" }], "Hold right-click and move up / down to zoom in / out"],
+    [[{ m: "R", a: "click" }], "Quick right-click: fit the whole clip"],
+    [[{ m: "W", a: "scroll" }], "Scroll along when zoomed in"],
+    [["I", "/", "O"], "Start / end the reel at the playhead"],
+    [[{ m: "L", a: "drag" }], "Drag the yellow handles to trim"],
+    [["S"], "Split the piece at the playhead"],
+    [[{ m: "L", a: "click" }, "+", "Delete"], "Pick a piece, then cut it out"],
+    [[{ m: "L", a: "drag" }], "Drag an edge by a cut: cut more or bring it back"],
+    [["Alt", "+", { m: "L", a: "drag" }], "Drag without snapping"],
+    [["Esc"], "Unpick"]]],
+  ["💬", "Captions", "#2fd47a", [
+    [[{ m: "L", a: "click" }], "Click a word to fix it"],
+    [["Enter"], "Save the word"],
+    [["Esc"], "Leave it as it was"],
+    [["Tab", "/", "Shift", "+", "Tab"], "Save and go to the next / previous word"],
+    [[{ m: "L", a: "drag" }], "Drag a word's edges to retime it, its middle to move it"],
+    [["N"], "Add a word at the playhead"],
+    [[{ m: "L", a: "2×" }], "Double-click a gap to add a word there"],
+    [["Delete"], "Remove the picked word"],
+    [["Space"], "Typed inside a word: splits it in two"]]],
+  ["🟨", "Boxes", "#ff6b9a", [
+    [[{ m: "L", a: "drag" }], "Drag a box to move it, an edge or corner to resize"],
+    [["Shift", "+", { m: "L", a: "drag" }], "Resize and keep the shape"],
+    [[{ m: "L", a: "2×" }], "Double-click a window in the clip to show just it"],
+    [[{ m: "L", a: "drag" }], "Reel preview: drag the chat, or its corner to resize"]]],
+  ["🎞️", "Clips", "#b38cff", [
+    [["[", "/", "]"], "Previous / next clip"],
+    [["PgUp", "/", "PgDn"], "Previous / next clip"],
+    [["Ctrl", "+", "Enter"], "Mark done and go to the next clip"],
+    [["Ctrl", "+", "Z"], "Undo"],
+    [["Ctrl", "+", "Y"], "Redo"],
+    [["?"], "Show this card"]]],
+];
+function mouseCap(m, a) {
+  const L = m === "L", R = m === "R", W = m === "W";
+  const svg = `<svg viewBox="0 0 16 22" width="13" height="18" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="7" fill="none" stroke="currentColor" stroke-width="1.6"/>` +
+    `<path d="M8 1v8" stroke="currentColor" stroke-width="1.4"/>` +
+    (L ? `<path d="M8 1.8A6.2 6.2 0 0 0 1.8 8V9H8Z" fill="var(--kc-hi)"/>` : "") + (R ? `<path d="M8 1.8A6.2 6.2 0 0 1 14.2 8V9H8Z" fill="var(--kc-hi)"/>` : "") +
+    (W ? `<rect x="6.6" y="3.5" width="2.8" height="5" rx="1.4" fill="var(--kc-hi)"/>` : "") + `</svg>`;
+  return h("span", { class: "kc mouse", title: (L ? "Left" : R ? "Right" : "Wheel") + " mouse button" }, h("span", { class: "mi", html: svg }), a ? h("span", { class: "ma" }, a) : null);
+}
+function editorKeys() {
+  if (document.querySelector(".kmodal")) return;
+  const m = modal(h("span", { class: "khead" }, h("span", { class: "kbig" }, "🐒"), h("span", {}, "Editor cheat sheet", h("span", { class: "muted small ksub" }, "every key and mouse move · press ? or Esc to close"))), "kmodal");
+  const caps = (toks) => h("span", { class: "kcaps" }, toks.map((t) => typeof t === "object" ? mouseCap(t.m, t.a)
+    : t === "+" || t === "/" ? h("span", { class: "kj" }, t) : h("kbd", { class: "kc" }, t)));
+  fill(m.body, h("div", { class: "kgroups" }, EDITOR_KEYS.map(([icon, name, col, rows]) =>
+    h("section", { class: "kgroup", style: `--g: ${col}` }, h("h4", {}, h("span", { class: "kgi" }, icon), name),
+      h("div", { class: "krows" }, rows.map(([toks, text]) => [caps(toks), h("span", { class: "kt" }, text)]))))));
+  m.foot.remove();
+  const back = m.box.parentElement;
+  back.addEventListener("pointerdown", (e) => { if (e.target === back) m.close(); });
+  const q = (e) => { if (e.key === "?") { e.preventDefault(); m.close(); } };
+  document.addEventListener("keydown", q);
+  m.onClose = () => document.removeEventListener("keydown", q);
 }
 
 function promptText(title, text, value = "") {
@@ -2974,7 +3239,7 @@ async function postModal(pids) {
     h("div", { class: "accgrid" }, I.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = picked.has(a.id); c.onchange = () => c.checked ? picked.add(a.id) : picked.delete(a.id);
       return h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}${a.signed_in ? "" : " (not signed in)"}`); })),
     I.title != null ? [h("h4", {}, "Title (YouTube)"), title, h("h4", {}, "Caption with hashtags (TikTok, Instagram, Facebook)"), cap]
-      : h("div", { class: "muted small", style: { marginTop: "10px" } }, "Each clip uses its own title and caption (Edit → Post text)."),
+      : h("div", { class: "muted small", style: { marginTop: "10px" } }, "Each clip uses its own title and caption (Editor → Post text)."),
     h("div", { class: "row", style: { marginTop: "12px" } }, h("label", { class: "toggle" }, rv, h("span", { class: "sw" }), "Let me check each post before it goes live (I click Post myself)")));
   fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
     h("button", { class: "btn primary", onclick: async () => {
@@ -3066,7 +3331,7 @@ PAGES["settings.engines"] = (el) => {
           h("div", { class: "lbl" }, "Names and game words"), (() => { const i = h("input", { type: "text", value: E.vocabulary, placeholder: "e.g. Clive, Valorant, Jett, clutch, ace - comma separated", style: { width: "100%" } }); i.onchange = () => eact("eng.opt", { key: "vocabulary", value: i.value }); return i; })(),
           h("div", { class: "lbl" }, "Run on"), h("div", { class: "seg" }, [["auto", "Graphics card if possible"], ["cuda", "Graphics card"], ["cpu", "Processor (slow)"]].map(([v, l]) => h("button", { class: E.device === v ? "on" : "", onclick: () => eact("eng.opt", { key: "device", value: v }) }, l)))),
         h("div", { class: "muted small" }, E.gpu == null ? h("a", { onclick: () => act("eng.gpu") }, "Check my graphics card") : E.gpu ? `GPU: ${E.gpu}` : "No NVIDIA GPU detected - engines will use the processor.")),
-      E.key && !E.key.error ? h("div", { class: "card" }, h("h3", {}, "🟩 Green screen remover", h("span", { class: "muted small" }, "CorridorKey 2.0 - used in Edit → Layout")),
+      E.key && !E.key.error ? h("div", { class: "card" }, h("h3", {}, "🟩 Green screen remover", h("span", { class: "muted small" }, "CorridorKey 2.0 - used in Editor → Layout")),
         h("div", { class: "row", style: { margin: 0 } }, h("div", { style: { flex: 1 } }, h("div", {}, "Cuts you out of a green-screen facecam and puts you on a new background."),
             h("div", { class: "muted small" }, `${E.key.size} · ${E.key.gpu}`)),
           E.key.installed ? [h("span", { class: "pill ok" }, "Installed"), h("button", { class: "ghost small", onclick: async () => { if (await ask("Remove CorridorKey?", "Deletes its download. Clips already done keep their result.", "Remove")) { await act("key.remove"); load(); } } }, "Remove")]

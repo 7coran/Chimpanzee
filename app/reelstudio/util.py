@@ -1,4 +1,5 @@
 """Small shared helpers: JSON files, subprocesses, colours, logging."""
+import contextlib
 import json
 import logging
 import os
@@ -117,8 +118,28 @@ def run(args, timeout=None, **kw):
                           encoding="utf-8", errors="replace", timeout=timeout, **kw)
 
 
+_HAND_BACK = threading.local()
+
+
+@contextlib.contextmanager
+def links_to_window():
+    """While an action from the new window runs (on this thread), web links aren't opened here but handed back, so
+    the window opens them: on Windows only the program in front can bring a browser to the front, and that's the
+    window, not this engine. Yields the list the links go in."""
+    old = getattr(_HAND_BACK, "links", None)
+    _HAND_BACK.links = []
+    try:
+        yield _HAND_BACK.links
+    finally:
+        _HAND_BACK.links = old
+
+
 def open_path(path):
     path = str(path)
+    links = getattr(_HAND_BACK, "links", None)
+    if links is not None and path.startswith(("https://", "http://")):
+        links.append(path)
+        return
     if paths.IS_WINDOWS:
         os.startfile(path)  # noqa
     elif sys.platform == "darwin":
