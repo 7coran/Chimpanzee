@@ -1955,7 +1955,7 @@ PAGES.review = (el) => {
     function chatGroup() {
       const C = B.chat;
       if (!C || !C.scanned) return null;
-      if (!C.rect) return h("div", { class: "bgroup nochat", title: "No stream chat found on screen in this clip (draw one in Edit if there is)" }, h("span", { class: "blbl chat" }, "Chat"), h("span", { class: "muted small" }, "no chat"));
+      if (!C.rect) return h("div", { class: "bgroup nochat", title: "No stream chat found on screen in this clip (draw one in Editor if there is)" }, h("span", { class: "blbl chat" }, "Chat"), h("span", { class: "muted small" }, "no chat"));
       const tip = (C.on ? "In the reel" : "Left out") + (C.auto ? " - as the look says" : " - your choice for this clip (the look says " + (C.look ? "on" : "off") + ")") + " (C)";
       const sw = h("input", { type: "checkbox" }); sw.checked = !!C.on;
       sw.onchange = () => boxAct("chat", sw.checked);
@@ -2501,7 +2501,7 @@ function lookEditor(el, goCompare) {
     const fields = Object.fromEntries(L.fields.map((f) => [f.key, f]));
     const setv = async (k, v) => {
       if (k === "people" && v === "on" && vals.people !== "on" && !(await ask("Own colours for each person?",
-        "Each person's words get their own colour. Working out who's talking makes mistakes, so the colours need checking by hand in Edit - that's why this is off by default.", "OK", "Cancel"))) return;
+        "Each person's words get their own colour. Working out who's talking makes mistakes, so the colours need checking by hand in Editor - that's why this is off by default.", "OK", "Cancel"))) return;
       vals[k] = v; dirty = true; changedKey = k; draw();      // (draw shows it in the preview too)
     };
     const grid = h("div", { class: "lookgroups" });
@@ -2608,7 +2608,7 @@ function lookEditor(el, goCompare) {
     }
     reel.render(video.readyState >= 2 ? video.currentTime : reel.segs[0][0]);
     note.textContent = (alone ? "Only one person talks in this clip, so People talking looks the same here. " : "") +
-      (r.chat.found && !r.chat.auto ? `This clip has its own stream chat choice (${r.chat.on ? "on" : "off"}, set in Edit or Review), so Stream chat here doesn't change it. ` : "") +
+      (r.chat.found && !r.chat.auto ? `This clip has its own stream chat choice (${r.chat.on ? "on" : "off"}, set in Editor or Review), so Stream chat here doesn't change it. ` : "") +
       "Your clip in this look, live (no sound). For the real reel with sound, use ";
     note.append(h("a", { onclick: () => goCompare && goCompare(cpid) }, "⚖ Compare on a clip"), ".");
   }
@@ -2785,7 +2785,7 @@ PAGES["settings.general"] = (el) => {
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("loudnorm", "Even out the volume")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("save_srt", "Save a subtitle file too")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("auto_pipeline", "Make reels automatically", "New clips get captions and a reel straight away")),
-        h("div", { class: "row" }, h("label", { class: "lbl" }, "Stream chat"), h("span", { class: "muted small", style: { flex: 1 } }, "Shown or left out is set in each look now (Clips → Look → Stream chat). Each clip can still choose in Edit or Review."),
+        h("div", { class: "row" }, h("label", { class: "lbl" }, "Stream chat"), h("span", { class: "muted small", style: { flex: 1 } }, "Shown or left out is set in each look now (Clips → Look → Stream chat). Each clip can still choose in Editor or Review."),
           h("button", { class: "ghost", onclick: () => go("clips", "look") }, "Open Look")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Saved in"), h("span", { class: "muted small", style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis" } }, ST.output_dir || ""),
           h("button", { class: "ghost", onclick: () => act("app.folder", { which: "output_dir" }) }, "Open"))),
