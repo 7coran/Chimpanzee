@@ -8,7 +8,4 @@
 
 **New in this version**
 
-- New logo (yellow on black), in the window corner, taskbar and installer
-- Tabs switch instantly, and switching between light and dark doesn't move anything
-- "Write them for me" works with no key or sign-up (a free AI); Gemini is optional
-- Clips from your stream show who clipped each one (older ones are filled in from Twitch)
+- Four new themes (Settings → Look): Neon, Purple, Paper and Terminal - each with its own colours, typeface and spacing

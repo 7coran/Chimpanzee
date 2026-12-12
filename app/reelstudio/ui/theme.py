@@ -24,7 +24,28 @@ CLASSIC_DARK = {"bg": "#3c3c3c", "fg": "#eaeaea", "field": "#1e1e1e", "muted": "
 
 current = dict(LIGHT)
 
+# four very different looks: colour, type and spacing all change
+NEON = {"bg": "#0b0b14", "fg": "#e8f7ff", "field": "#15152b", "muted": "#8289bd", "canvas": "#05050a",
+        "select": "#ff2a6d", "selectfg": "#ffffff", "border": "#2e2e5c", "accent": "#05d9e8",
+        "ok": "#39ff88", "warn": "#ffe600", "bad": "#ff3860", "trough": "#1b1b36",
+        "dark": True, "font": ("Bahnschrift", "DejaVu Sans"), "size": 10, "row": 30, "pad": (14, 6)}
+PURPLE = {"bg": "#1c0f30", "fg": "#f3eaff", "field": "#2b1a47", "muted": "#b9a3d9", "canvas": "#120a1f",
+          "select": "#9146ff", "selectfg": "#ffffff", "border": "#4b2f78", "accent": "#c9a6ff",
+          "ok": "#7ef0b0", "warn": "#ffd36b", "bad": "#ff7a9a", "trough": "#2b1a47",
+          "dark": True, "font": ("Segoe UI Semibold", "DejaVu Sans"), "size": 10, "row": 30, "pad": (14, 6)}
+PAPER = {"bg": "#f3ead6", "fg": "#2b2118", "field": "#fbf6ea", "muted": "#7a6a55", "canvas": "#2b2118",
+         "select": "#b8322a", "selectfg": "#fff8ec", "border": "#c9b994", "accent": "#b8322a",
+         "ok": "#2e7d32", "warn": "#a86200", "bad": "#b71c1c", "trough": "#e6d9bb",
+         "dark": False, "font": ("Georgia", "DejaVu Serif"), "size": 10, "row": 30, "pad": (14, 6)}
+TERMINAL = {"bg": "#000000", "fg": "#39ff6a", "field": "#071208", "muted": "#1fa045", "canvas": "#000000",
+            "select": "#39ff6a", "selectfg": "#000000", "border": "#1c5a2b", "accent": "#a8ffbf",
+            "ok": "#39ff6a", "warn": "#ffd400", "bad": "#ff4d4d", "trough": "#0b1f0f",
+            "dark": True, "font": ("Consolas", "DejaVu Sans Mono"), "size": 10, "row": 26, "pad": (8, 4)}
+EXTRA = {"neon": NEON, "purple": PURPLE, "paper": PAPER, "terminal": TERMINAL}
+
 NAMES = {"system": "System (follow Windows)", "light": "Light", "dark": "Dark",
+         "neon": "Neon (cyberpunk)", "purple": "Purple (stream night)", "paper": "Paper (warm, serif)",
+         "terminal": "Terminal (green on black)",
          "classic": "Windows 98", "classic_dark": "Windows 98 dark"}
 
 
@@ -71,17 +92,31 @@ def _dark_titlebar(root, on):
 
 
 def is_dark(mode):
-    return resolve(mode) in ("dark", "classic_dark")
+    m = resolve(mode)
+    return m in ("dark", "classic_dark") or bool(EXTRA.get(m, {}).get("dark"))
 
 
-def _readable_fonts(root):
-    """One clear font a size up from Tk's default, used everywhere (lists, boxes, menus)."""
+def _family(pal):
+    fams = pal.get("font") or ("Segoe UI", None)
+    return fams[0] if sys.platform == "win32" else fams[1]
+
+
+def F(size, bold=False, pal=None):
+    """A font in the theme's typeface."""
+    fam = _family(pal or current) or "TkDefaultFont"
+    return (fam, size, "bold") if bold else (fam, size)
+
+
+def _readable_fonts(root, pal=None):
+    """One clear typeface a size up from Tk's default, used everywhere (lists, boxes, menus)."""
+    pal = pal or current
     try:
         import tkinter.font as tkfont
-        fam = "Segoe UI" if sys.platform == "win32" else None
-        for name, size, weight in (("TkDefaultFont", 10, "normal"), ("TkTextFont", 10, "normal"),
-                                   ("TkMenuFont", 10, "normal"), ("TkHeadingFont", 10, "bold"),
-                                   ("TkTooltipFont", 9, "normal")):
+        fam = _family(pal)
+        base = int(pal.get("size", 10))
+        for name, size, weight in (("TkDefaultFont", base, "normal"), ("TkTextFont", base, "normal"),
+                                   ("TkMenuFont", base, "normal"), ("TkHeadingFont", base, "bold"),
+                                   ("TkTooltipFont", base - 1, "normal")):
             f = tkfont.nametofont(name, root=root)
             f.configure(size=size, weight=weight, **({"family": fam} if fam else {}))
     except Exception:
@@ -93,11 +128,14 @@ def apply(root, mode="system"):
     style = ttk.Style(root)
     if mode in ("classic", "classic_dark"):
         return _apply_classic(root, style, CLASSIC if mode == "classic" else CLASSIC_DARK, mode == "classic_dark")
-    pal = DARK if mode == "dark" else LIGHT
+    pal = EXTRA.get(mode) or (DARK if mode == "dark" else LIGHT)
     current.clear()
     current.update(pal)
     root.option_add("*Font", "TkDefaultFont")
-    _readable_fonts(root)
+    _readable_fonts(root, pal)
+    sz = int(pal.get("size", 10))
+    row = int(pal.get("row", 28))
+    pad = tuple(pal.get("pad", (12, 5)))
     style.configure("Status.TLabel", padding=(4, 1))
     # light and dark are the same theme with different colours, so switching never moves anything
     if style.theme_use() != "clam":
@@ -106,26 +144,22 @@ def apply(root, mode="system"):
     style.configure("Muted.TLabel", foreground=pal["muted"])
     _links(style, pal)
     style.configure("Empty.TLabel", foreground=pal["muted"], background=pal["field"])
-    style.configure("Bold.TLabel", font=("Segoe UI", 10, "bold") if sys.platform == "win32" else ("TkDefaultFont", 10, "bold"))
-    style.configure("Head.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32" else ("TkDefaultFont", 12, "bold"))
-    style.configure("Title.TLabel", font=("Segoe UI", 13, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 13, "bold"), padding=(0, 2))
-    style.configure("Big.TButton", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 11, "bold"), padding=(16, 6))
+    style.configure("Bold.TLabel", font=F(sz, True, pal))
+    style.configure("Head.TLabel", font=F(sz + 1, True, pal))
+    style.configure("Title.TLabel", font=F(sz + 3, True, pal), padding=(0, 2))
+    style.configure("Big.TButton", font=F(sz, True, pal), padding=(pad[0] + 4, pad[1] + 1))
     style.configure("Ok.TLabel", foreground=pal["ok"])
     style.configure("Warn.TLabel", foreground=pal["warn"])
     style.configure("Bad.TLabel", foreground=pal["bad"])
-    style.configure("Treeview", rowheight=28)
-    style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 10, "bold"), padding=(6, 5))
-    style.configure("TLabelframe.Label", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 10, "bold"), foreground=pal["fg"])
+    style.configure("Treeview", rowheight=row)
+    style.configure("Treeview.Heading", font=F(sz, True, pal), padding=(6, 5))
+    style.configure("TLabelframe.Label", font=F(sz, True, pal),
+                    foreground=pal["accent"] if mode in EXTRA else pal["fg"])
     style.configure("TLabelframe", padding=(10, 6, 10, 8))
-    style.configure("TButton", padding=(12, 5))
-    style.configure("Accent.TButton", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 10, "bold"), padding=(12, 5))
+    style.configure("TButton", padding=pad)
+    style.configure("Accent.TButton", font=F(sz, True, pal), padding=pad)
     if style.theme_use() == "clam":   # the main button on each screen stands out
-        style.configure("Accent.TButton", background=pal["select"], foreground="#ffffff")
+        style.configure("Accent.TButton", background=pal["select"], foreground=pal["selectfg"])
         style.map("Accent.TButton", background=[("active", pal["accent"]), ("disabled", pal["bg"])],
                   foreground=[("disabled", pal["muted"])])
     style.configure("Tool.TButton", padding=(6, 2))
@@ -135,7 +169,7 @@ def apply(root, mode="system"):
     root.option_add("*TCombobox*Listbox.selectBackground", pal["select"])
     root.option_add("*Menu.background", pal["field"])
     root.option_add("*Menu.foreground", pal["fg"])
-    _dark_titlebar(root, mode == "dark")
+    _dark_titlebar(root, mode == "dark" or bool(pal.get("dark")))
     return pal
 
 

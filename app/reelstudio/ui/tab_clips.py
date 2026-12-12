@@ -39,11 +39,9 @@ class ClipsTab:
         mb.pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="Remove", command=self.remove_selected).pack(side="right")
         self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_pipeline")))
-        cb = ttk.Checkbutton(bar, text="Make reels automatically", variable=self.auto_var,
+        more.add_separator()
+        more.add_checkbutton(label="Make reels automatically when clips are added", variable=self.auto_var,
                              command=lambda: app.settings.set("auto_pipeline", self.auto_var.get()))
-        cb.pack(side="right", padx=12)
-        from .tooltip import tip
-        tip(cb, "When you add a clip: find the facecam, make captions and render the reel, all by itself.")
 
         cols = ("by", "views", "len", "made", "state", "posted")
         wrap = ttk.Frame(self.frame)
