@@ -285,6 +285,16 @@ DEFAULT_SETTINGS = {
     "x_log": True,           # remember what was read (Reel Studio captions it in clips)
     "even_volume": True,     # same loudness for every voice, and no dead air before/after
     "hotkeys": {"skip": ["Ctrl", "Alt", "S"], "pause": ["Ctrl", "Alt", "P"], "clear": []},
+    # Subs, bits and donations read out (off until switched on)
+    "ev_subs": False, "ev_gifts": False, "ev_bits": False, "ev_bits_min": 100, "ev_dono": False,
+    "ev_voice": "",               # "" = the default voice
+    "ev_tpl_sub": "{name} just subscribed! {message}",
+    "ev_tpl_resub": "{name} resubscribed for {months} months! {message}",
+    "ev_tpl_gift": "{name} gifted {count} subs!",
+    "ev_tpl_bits": "{name} cheered {bits} bits! {message}",
+    "ev_tpl_dono": "{name} donated {amount}! {message}",
+    "streamlabs_socket_token": "",   # Streamlabs → Settings → API settings → Socket API token (never exported)
+    "show_badges": True,
 }
 
 # "Add common chat slang" in the word swaps window
@@ -325,9 +335,11 @@ def load_data():
             data["pack"] = saved["pack"]
         if isinstance(saved.get("users"), dict):
             data["users"] = saved["users"]
-        for key in ("locked", "muted", "spotlight"):
+        for key in ("locked", "muted", "spotlight", "trusted"):
             if isinstance(saved.get(key), list):
                 data[key] = saved[key]
+        if isinstance(saved.get("viewer_info"), dict):
+            data["viewer_info"] = saved["viewer_info"]
         if saved.get("pack_version", 1) < PACK_VERSION and set(data["pack"]) <= OLD_STARTER_NAMES:
             # untouched first-version list -> upgrade to the new starter voices
             data["pack"] = json.loads(json.dumps(STARTER_PACK))
@@ -352,8 +364,10 @@ def load_data():
             pass
         write_error_log("Couldn't read saved data, started fresh")
     data["pack_version"] = PACK_VERSION
-    for key in ("locked", "muted", "spotlight"):
+    for key in ("locked", "muted", "spotlight", "trusted"):
         data[key] = sorted(set(data[key])) if isinstance(data.get(key), list) else []
+    if not isinstance(data.get("viewer_info"), dict):
+        data["viewer_info"] = {}   # per viewer: volume, muted until, voice history, badges, last seen
     if data["settings"].get("who_can_use") not in WHO_OPTIONS:
         data["settings"]["who_can_use"] = "Everyone"
     return data
@@ -587,6 +601,129 @@ def parse_irc_line(line):
     return tags, prefix, cmd, params[1:]
 
 
+def badge_list(tags):
+    """The viewer's chat badges we care about, e.g. ['broadcaster', 'mod', 'sub']."""
+    badges = tags.get("badges", "") or ""
+    out = []
+    for key, name in (("broadcaster/", "broadcaster"), ("moderator/", "mod"), ("vip/", "vip"),
+                      ("subscriber/", "sub"), ("founder/", "sub")):
+        if key in badges and name not in out:
+            out.append(name)
+    if tags.get("mod") == "1" and "mod" not in out:
+        out.append("mod")
+    if tags.get("subscriber") == "1" and "sub" not in out:
+        out.append("sub")
+    return out
+
+
+SUB_EVENTS = {"sub": "sub", "resub": "resub", "subgift": "gift", "anonsubgift": "gift",
+              "submysterygift": "giftbomb", "anonsubmysterygift": "giftbomb"}
+
+
+def parse_usernotice(tags, params):
+    """A sub / resub / gifted subs message from Twitch's chat, as a small dict (or None for other notices)."""
+    kind = SUB_EVENTS.get(tags.get("msg-id", ""))
+    if not kind:
+        return None
+    login = (tags.get("login") or "").lower()
+    name = tags.get("display-name") or login or "Someone"
+    if tags.get("msg-id", "").startswith("anon"):
+        name = "Someone"
+    months = tags.get("msg-param-cumulative-months") or tags.get("msg-param-months") or ""
+    count = tags.get("msg-param-mass-gift-count") or ("1" if kind == "gift" else "")
+    return {"kind": kind, "login": login, "name": name, "months": months, "count": count,
+            "recipient": tags.get("msg-param-recipient-display-name") or "",
+            "tier": {"2000": "tier 2", "3000": "tier 3", "Prime": "Prime"}.get(tags.get("msg-param-sub-plan", ""), ""),
+            "message": params[1] if len(params) >= 2 else ""}
+
+
+def parse_streamlabs(frame):
+    """Donations from one Socket.IO text frame from Streamlabs ('42["event",{...}]'), as alert dicts."""
+    if not frame.startswith("42"):
+        return []
+    try:
+        name, data = json.loads(frame[2:])[:2]
+    except (ValueError, TypeError):
+        return []
+    if name != "event" or not isinstance(data, dict) or data.get("type") != "donation":
+        return []
+    out = []
+    for d in data.get("message") or []:
+        if not isinstance(d, dict):
+            continue
+        amount = d.get("formatted_amount") or ""
+        if not amount and d.get("amount") is not None:
+            try:
+                amount = f"{float(d['amount']):.2f} {d.get('currency') or ''}".strip()
+            except (TypeError, ValueError):
+                amount = str(d["amount"])
+        out.append({"kind": "dono", "name": d.get("name") or d.get("from") or "Someone", "amount": amount,
+                    "message": d.get("message") or ""})
+    return out
+
+
+class StreamlabsSocket(threading.Thread):
+    """Streamlabs' Socket API (donations). Socket.IO (Engine.IO 3) over a websocket, using aiohttp, which
+    Chat TTS already has for the online voices."""
+    URL = "wss://sockets.streamlabs.com/socket.io/?token={token}&EIO=3&transport=websocket"
+
+    def __init__(self, token, events):
+        super().__init__(daemon=True)
+        self.token, self.events = token, events
+        self.stop_flag = threading.Event()
+
+    def stop(self):
+        self.stop_flag.set()
+
+    def run(self):
+        import asyncio
+        delay = 3
+        while not self.stop_flag.is_set():
+            try:
+                asyncio.run(self.session())
+                delay = 3
+            except Exception as e:
+                if self.stop_flag.is_set():
+                    break
+                self.events.put(("log", f"Streamlabs: lost connection ({str(e)[:80] or e.__class__.__name__}) - "
+                                        f"retrying in {delay}s"))
+            if self.stop_flag.wait(delay):
+                break
+            delay = min(delay * 2, 120)
+
+    async def session(self):
+        import aiohttp
+        async with aiohttp.ClientSession() as http:
+            async with http.ws_connect(self.URL.format(token=self.token), heartbeat=None, timeout=20) as ws:
+                ping_every, last_ping = 25.0, time.time()
+                announced = False
+                while not self.stop_flag.is_set():
+                    try:
+                        msg = await ws.receive(timeout=1.0)
+                    except Exception:      # nothing arrived this second
+                        msg = None
+                    if msg is not None:
+                        if msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                            raise ConnectionError("closed")
+                        if msg.type == aiohttp.WSMsgType.TEXT:
+                            data = msg.data
+                            if data.startswith("0{"):
+                                try:
+                                    ping_every = json.loads(data[1:]).get("pingInterval", 25000) / 1000
+                                except ValueError:
+                                    pass
+                            elif data.startswith("40") and not announced:
+                                announced = True
+                                self.events.put(("log", "Streamlabs connected - donations will be read out"))
+                            elif data.startswith("44"):
+                                raise ConnectionError("Streamlabs didn't accept the Socket API token")
+                            for ev in parse_streamlabs(data):
+                                self.events.put(("event", ev))
+                    if time.time() - last_ping >= ping_every:
+                        await ws.send_str("2")
+                        last_ping = time.time()
+
+
 class TwitchChat(threading.Thread):
     HOST, PORT = "irc.chat.twitch.tv", 6697
 
@@ -673,14 +810,25 @@ class TwitchChat(threading.Thread):
             is_mod = tags.get("mod") == "1" or "broadcaster/" in badges or "moderator/" in badges
             is_vip = is_mod or "vip/" in badges or tags.get("vip") == "1"
             is_sub = is_vip or tags.get("subscriber") == "1" or "subscriber/" in badges or "founder/" in badges
-            self.events.put(("chat", {
+            m = {
                 "login": login,
                 "display": tags.get("display-name") or login,
                 "text": text,
                 "emotes": tags.get("emotes", ""),
                 "color": tags.get("color", ""),
                 "is_mod": is_mod, "is_vip": is_vip, "is_sub": is_sub,
-            }))
+                "badges": badge_list(tags),
+                "bits": int(tags.get("bits") or 0) if str(tags.get("bits") or "").isdigit() else 0,
+            }
+            if tags.get("bits", "").isdigit():      # a cheer: read as a bits alert when that's switched on
+                self.events.put(("event", {"kind": "bits", "login": login, "name": m["display"],
+                                           "bits": int(tags["bits"]),
+                                           "message": re.sub(r"\b[A-Za-z]+\d+\b", "", text).strip()}))
+            self.events.put(("chat", m))
+        elif cmd == "USERNOTICE":
+            ev = parse_usernotice(tags, params)
+            if ev:
+                self.events.put(("event", ev))
         elif cmd == "JOIN" and prefix.lower().startswith("justinfan"):
             self.status(f"Connected - listening to #{self.channel}")
         elif cmd == "NOTICE" and params:
@@ -1111,7 +1259,7 @@ class Speaker:
                 self.previewing = True
                 self.events.put(("now", label))
                 try:
-                    self.play(path, stop=self.preview_stop)
+                    self.play(path, stop=self.preview_stop, gain=int(entry.get("gain", 100) or 100))
                 finally:
                     self.previewing = False
                     if gen == self.preview_gen:
@@ -1168,11 +1316,14 @@ class Speaker:
                 self.cache.popitem(last=False)
         return path
 
-    def say(self, text, entry, priority=1, fallback=None, cache=False, play=True, label=None, chat=False):
+    def say(self, text, entry, priority=1, fallback=None, cache=False, play=True, label=None, chat=False, gain=None):
         # priority 0 = previews (jump the queue), 1 = chat, 5 = warm-up
+        # gain: % of the main volume for this message (the voice's own volume x the viewer's volume)
+        if gain is None:
+            gain = int(entry.get("gain", 100) or 100)
         self.jobs.put((priority, next(self.counter), {
             "text": text, "entry": dict(entry), "fallback": dict(fallback) if fallback else None,
-            "cache": cache, "play": play, "label": label, "chat": chat}))
+            "cache": cache, "play": play, "label": label, "chat": chat, "gain": gain}))
 
     def warm_up(self, entry):
         """Load a voice's model in the background so its first real message is quick."""
@@ -1326,7 +1477,7 @@ class Speaker:
             finally:
                 self.making = False
             if path and job["play"] and gen == self.generation:
-                self.ready.put((path, gen, job.get("label")))  # waits here if two clips are already lined up
+                self.ready.put((path, gen, job.get("label"), job.get("gain", 100)))  # waits if two are lined up
             elif path:
                 self.remove(path)
             self.events.put(("queue", None))
@@ -1336,7 +1487,7 @@ class Speaker:
             item = self.ready.get()
             if item is None:
                 break
-            path, gen, label = item
+            path, gen, label, gain = item
             if gen != self.generation:
                 self.remove(path)
                 continue
@@ -1351,7 +1502,7 @@ class Speaker:
             self.events.put(("queue", None))
             self.events.put(("now", label))
             try:
-                self.play(path, hold=lambda: self.previewing)
+                self.play(path, hold=lambda: self.previewing, gain=gain)
             except Exception as e:
                 self.log(f"Couldn't play the audio: {e}")
             finally:
@@ -1361,17 +1512,19 @@ class Speaker:
                 if self.ready.empty():
                     self.events.put(("now", None))
 
-    def play(self, path, stop=None, hold=None):
-        """Play a clip. `stop` ends it early (default: Skip); while `hold()` is true it's paused."""
+    def play(self, path, stop=None, hold=None, gain=100):
+        """Play a clip. `stop` ends it early (default: Skip); while `hold()` is true it's paused.
+        gain: % of the main volume (per-voice and per-viewer volume), up to 200%."""
         stop = stop or self.skip_flag
         if not IS_WINDOWS:  # lets the app be tried on other systems without sound
             stop.wait(0.3)
             return
         alias = f"chattts{next(self.counter)}"
         mci(f'open "{path}" type mpegvideo alias {alias}')
+        level = lambda: max(0, min(1000, int(int(self.volume) * 10 * max(0, min(200, int(gain or 100))) / 100)))  # noqa: E731
         try:
             try:
-                mci(f"setaudio {alias} volume to {int(self.volume) * 10}")
+                mci(f"setaudio {alias} volume to {level()}")
             except RuntimeError:
                 pass
             try:
@@ -1402,7 +1555,7 @@ class Speaker:
                 if int(self.volume) != volume:  # slider moved mid-message: change it straight away
                     volume = int(self.volume)
                     try:
-                        mci(f"setaudio {alias} volume to {volume * 10}")
+                        mci(f"setaudio {alias} volume to {level()}")
                     except RuntimeError:
                         pass
                 time.sleep(0.03)
@@ -2377,7 +2530,7 @@ class App:
 
     TYPE_NOTES = {
         "Offline (Supertonic)": "Newest, natural and very fast.",
-        "Offline (Kitten)": "Tiny and expressive, a bit robotic.",
+        "Offline (Kitten)": "Tiny and expressive. Kitten is a bit robotic; Kitten Mini (2026) sounds more natural.",
         "Offline (Matcha)": "One very clear voice, the fastest of all.",
         "Offline (Custom voices)": "Copies any voice from a short recording - slower.",
         "Offline (Kokoro)": "Great quality; one download covers every Kokoro voice.",
@@ -2723,7 +2876,40 @@ class App:
 
     def can_use(self, login, name):
         owners = self.owners(name)
-        return not owners or login in owners
+        if owners:
+            return login in owners
+        who = self.data["pack"].get(name, {}).get("who") or "everyone"
+        if who == "everyone":
+            return True
+        badges = set(self.vinfo(login, create=False).get("badges") or [])
+        if badges & {"broadcaster", "mod"} or login in self.data.get("trusted", []):
+            return True
+        return who == "subs" and bool(badges & {"sub", "vip"})
+
+    # ----- per viewer: volume, short mutes, voice history, badges ----- #
+
+    def vinfo(self, login, create=True):
+        info = self.data.setdefault("viewer_info", {})
+        if login not in info:
+            if not create:
+                return {}
+            info[login] = {}
+        return info[login]
+
+    def muted_now(self, login):
+        until = float(self.vinfo(login, create=False).get("muted_until") or 0)
+        return until and (until < 0 or until > time.time())   # -1 = until the end of this stream
+
+    def note_voice(self, login, name, by=None):
+        h = self.vinfo(login).setdefault("history", [])
+        if not h or h[-1][1] != name:
+            h.append([int(time.time()), name, by or ""])
+            del h[:-12]
+
+    def viewer_gain(self, login, key):
+        g = int(self.data["pack"].get(key, {}).get("gain", 100) or 100)
+        v = int(self.vinfo(login, create=False).get("volume", 100) or 100)
+        return max(0, min(200, round(g * v / 100)))
 
     def is_locked(self, login):
         return login in self.data["locked"]
@@ -2733,8 +2919,9 @@ class App:
 
     def numbered_list(self):
         """The list viewers see - exclusive voices are left out."""
-        return ", ".join(f"{i} {n}" for i, n in enumerate(self.data["pack"], 1)
-                         if not self.owners(n) and self.is_enabled(n))
+        tag = {"subs": " (subs)", "trusted": " (trusted)"}
+        return ", ".join(f"{i} {n}{tag.get(self.data['pack'][n].get('who'), '')}"
+                         for i, n in enumerate(self.data["pack"], 1) if not self.owners(n) and self.is_enabled(n))
 
     def unique_name(self, base):
         base = re.sub(r"[^a-z0-9_-]", "", base.lower())[:16] or "voice"
@@ -2782,6 +2969,8 @@ class App:
                 try:
                     if kind == "chat":
                         self.handle_chat(payload)
+                    elif kind == "event":
+                        self.handle_event(payload)
                     elif kind == "status":
                         source, text = payload
                         if source is self.chat:
@@ -2849,13 +3038,25 @@ class App:
         login = m["login"]
         display = m.get("display") or login
         text = m["text"].strip()
+        if m.get("badges") is not None and login:     # remember badges (for sub-only voices and the Viewers list)
+            vi = self.vinfo(login)
+            vi["badges"], vi["seen"], vi["display"] = m.get("badges") or [], int(time.time()), display
+            info = self.data["viewer_info"]
+            if len(info) > 600:     # keep the 500 most recently seen, plus anyone with settings of their own
+                keep = {u for u, v in info.items() if set(v) - {"badges", "seen", "display"}}
+                recent = sorted(info, key=lambda u: -int(info[u].get("seen") or 0))[:500]
+                for u in list(info):
+                    if u not in keep and u not in recent:
+                        del info[u]
         if not text or login in split_list(self.s["ignored_users"]):
             return
+        if m.get("bits") and self.s.get("ev_bits") and int(m["bits"]) >= int(self.s.get("ev_bits_min") or 0):
+            return            # read as a bits alert instead
         if not self.data["pack"]:
             self.log("No viewer voices set up - add some on the Voices tab (Add voices).", "sys")
             return
         mod = m.get("is_mod") and self.s["mods_can_skip"]
-        if login in self.data["muted"] and not mod:
+        if (login in self.data["muted"] or self.muted_now(login)) and not mod:
             return
 
         if text.startswith("!"):
@@ -2941,12 +3142,70 @@ class App:
         spoken = f"{speakable_name(display)} says: {clean}" if name_it else clean
         short = clean if len(clean) <= 70 else clean[:67] + "…"
         self.speaker.say(spoken, self.data["pack"][key], fallback=self.backup_entry(),
-                         label=f"{display}  ({key})  -  {short}", chat=True)
+                         label=f"{display}  ({key})  -  {short}", chat=True, gain=self.viewer_gain(login, key))
         if self.s.get("x_log"):
             self.spoken.add(login, display, clean, key, m.get("color", ""))
         self.last_spoke[login] = now
         self.log_chat(display, key, clean)
         self.update_queue_label()
+
+    # ----- subs, gifted subs, bits and Streamlabs donations, read out ----- #
+
+    EV_SETTING = {"sub": "ev_subs", "resub": "ev_subs", "gift": "ev_gifts", "giftbomb": "ev_gifts",
+                  "bits": "ev_bits", "dono": "ev_dono"}
+    EV_TEMPLATE = {"sub": "ev_tpl_sub", "resub": "ev_tpl_resub", "gift": "ev_tpl_gift", "giftbomb": "ev_tpl_gift",
+                   "bits": "ev_tpl_bits", "dono": "ev_tpl_dono"}
+
+    def event_text(self, ev):
+        tpl = self.s.get(self.EV_TEMPLATE[ev["kind"]]) or DEFAULT_SETTINGS[self.EV_TEMPLATE[ev["kind"]]]
+        vals = {"name": speakable_name(ev.get("name") or "Someone"), "months": ev.get("months") or "",
+                "count": ev.get("count") or "1", "bits": ev.get("bits") or "", "amount": ev.get("amount") or "",
+                "recipient": ev.get("recipient") or "", "tier": ev.get("tier") or "",
+                "message": clean_message(ev.get("message") or "", self.s, "") if ev.get("message") else ""}
+        try:
+            text = tpl.format(**vals)
+        except (KeyError, IndexError, ValueError):
+            text = DEFAULT_SETTINGS[self.EV_TEMPLATE[ev["kind"]]].format(**vals)
+        return re.sub(r"\s+", " ", text).strip()
+
+    def handle_event(self, ev):
+        kind = ev.get("kind")
+        bombs = self.__dict__.setdefault("_gift_bombs", {})
+        if kind == "giftbomb":        # "X gifted 10 subs" - then Twitch sends 10 single gifts: read just the one
+            bombs[ev.get("login") or ev.get("name")] = [int(ev.get("count") or 1), time.time()]
+        elif kind == "gift":
+            b = bombs.get(ev.get("login") or ev.get("name"))
+            if b and b[0] > 0 and time.time() - b[1] < 120:
+                b[0] -= 1
+                return
+        if kind not in self.EV_SETTING or not self.s.get(self.EV_SETTING[kind]):
+            return
+        if kind == "bits" and int(ev.get("bits") or 0) < int(self.s.get("ev_bits_min") or 0):
+            return
+        if self.paused_var.get() or not self.data["pack"]:
+            return
+        text = self.event_text(ev)
+        voice = self.s.get("ev_voice") or self.s["default_voice"]
+        entry = self.data["pack"].get(voice) or self.data["pack"].get(self.s["default_voice"]) or \
+            next(iter(self.data["pack"].values()))
+        icon = {"bits": "💎", "dono": "💰"}.get(kind, "⭐")
+        self.speaker.say(text, entry, fallback=self.backup_entry(), label=f"{icon} {text[:70]}", chat=True)
+        self.log(f"{icon} {text}", "sys")
+        self.update_queue_label()
+
+    def start_streamlabs(self):
+        """Donations from Streamlabs (needs the Socket API token from Streamlabs → Settings → API settings)."""
+        self.stop_streamlabs()
+        token = (self.s.get("streamlabs_socket_token") or "").strip()
+        if token and self.s.get("ev_dono"):
+            self.streamlabs = StreamlabsSocket(token, self.events)
+            self.streamlabs.start()
+
+    def stop_streamlabs(self):
+        sl = getattr(self, "streamlabs", None)
+        if sl:
+            sl.stop()
+        self.streamlabs = None
 
     def voice_command(self, login, display, arg, by=None):
         pack = self.data["pack"]
@@ -2970,8 +3229,9 @@ class App:
                 return
             choice = names[number - 1]
         if choice in pack and not self.can_use(login, choice):
-            self.log(f"{by or display} tried \"{choice}\" for {display} - that voice is only for "
-                     f"{', '.join(self.owners(choice))}", "sys")
+            who = self.owners(choice) and ", ".join(self.owners(choice)) or \
+                {"subs": "subs", "trusted": "trusted viewers"}.get(pack[choice].get("who"), "some viewers")
+            self.log(f"{by or display} tried \"{choice}\" for {display} - that voice is only for {who}", "sys")
             return
         if choice in pack and not self.is_enabled(choice):
             replacement = self.next_available(choice, login)
@@ -2989,6 +3249,7 @@ class App:
             return
 
         new = self.voice_for(login)
+        self.note_voice(login, new, by)
         self.save()
         self.refresh_viewers()
         self.log(f"🔊 {display} now uses #{self.number_of(new)} {new}" + (f" (set by {by})" if by else ""), "sys")
@@ -3016,6 +3277,11 @@ class App:
             self.connect_btn.config(text="Connect")
             self.set_status("Not connected")
             self.log("Disconnected", "sys")
+            self.stop_streamlabs()
+            for vi in self.data.get("viewer_info", {}).values():   # "muted for this stream" ends with the stream
+                if vi.get("muted_until") == -1:
+                    vi.pop("muted_until", None)
+            self.save()
             if self.embedded:   # often the end of a stream: Reel Studio looks for its clips once
                 try:
                     self.host.stream_watch.disconnected()
@@ -3054,6 +3320,10 @@ class App:
 
         threading.Thread(target=emotes, daemon=True).start()
         self.connect_btn.config(text="Disconnect")
+        try:
+            self.start_streamlabs()
+        except Exception as e:
+            self.log(f"Streamlabs: {e}", "sys")
         if self.embedded:  # Reel Studio gathers the clips viewers make, for review when the stream ends
             try:
                 self.host.stream_watch.watch(ch)
@@ -3977,7 +4247,7 @@ class App:
             py = os.path.join(os.path.dirname(sys.executable), "python.exe")
         if not (IS_WINDOWS and os.path.exists(py)):
             if not quiet:
-                messagebox.showinfo(APP_NAME, "Updating only works in the packaged Windows version.")
+                self.log("Updating the online voices only works in the packaged Windows version.", "sys")
             return
         self.s["last_update_check"] = time.time()
         self.save()
@@ -4028,8 +4298,11 @@ class App:
 
     # ----- voice test ----------------------------------------------------- #
 
-    def test_voices(self):
-        """Try one voice of each kind and show exactly what happens - handy when something's not working."""
+    def test_voices(self, write=None):
+        """Try one voice of each kind and show exactly what happens - handy when something's not working.
+        write: where each line goes (Reel Studio's window shows them in Live chat); otherwise a small window."""
+        if write is not None:
+            return self._test_voices(write)
         win = tk.Toplevel(self.root)
         win.title("Test voices - Chat TTS")
         win.transient(self.root)
@@ -4055,7 +4328,9 @@ class App:
             if win.winfo_exists():
                 out.insert("end", line + "\n")
                 out.see("end")
+        self._test_voices(write)
 
+    def _test_voices(self, write):
         tests = []
         default = self.data["pack"].get(self.s.get("default_voice"))
         if default:
@@ -4108,6 +4383,7 @@ class App:
         self.save()
         if self.chat:
             self.chat.stop()
+        self.stop_streamlabs()
         if self.speaker.gate:
             self.speaker.gate.stop()
         if getattr(self, "hotkeys", None):

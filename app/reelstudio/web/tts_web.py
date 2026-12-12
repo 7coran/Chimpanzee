@@ -33,9 +33,26 @@ SECTIONS = [
         ("ignored_users", "text", "Never read these users", "Comma separated - bots are in here already"),
         ("blocked_words", "text", "Skip messages containing", "Comma separated"),
     ]),
+    ("Subs, bits and donations", [
+        ("ev_subs", "check", "Read out new subs and resubs", "With the message they typed, if any"),
+        ("ev_gifts", "check", "Read out gifted subs", "A gift bomb (\"X gifted 10 subs\") is read once, not ten times"),
+        ("ev_bits", "check", "Read out cheers (bits)", "The cheer message is read as part of the alert"),
+        ("ev_bits_min", "number", "Smallest cheer to read (bits)", None),
+        ("ev_dono", "check", "Read out Streamlabs donations", "Needs your Streamlabs Socket API token below"),
+        ("streamlabs_socket_token", "secret", "Streamlabs Socket API token",
+         "Streamlabs → Settings → API settings → API tokens → Your Socket API token. Kept on this PC only - "
+         "never put in exports."),
+        ("ev_voice", "voice", "Voice for alerts", "Any voice from your list - or the default voice"),
+        ("ev_tpl_sub", "text", "New sub says", "{name} {message} {tier}"),
+        ("ev_tpl_resub", "text", "Resub says", "{name} {months} {message} {tier}"),
+        ("ev_tpl_gift", "text", "Gifted subs say", "{name} {count} {recipient}"),
+        ("ev_tpl_bits", "text", "Cheer says", "{name} {bits} {message}"),
+        ("ev_tpl_dono", "text", "Donation says", "{name} {amount} {message}"),
+    ]),
     ("App", [
         ("auto_connect", "check", "Connect automatically when Reel Studio opens", None),
         ("auto_update", "check", "Keep the online voices up to date", None),
+        ("show_badges", "check", "Show viewers' chat badges (mod, VIP, sub) on the Viewers page", None),
     ]),
     ("⚗ Experimental - new and lightly tested", [
         ("x_wait_mic", "check", "Wait until I stop talking before reading the next message (listens to your mic)",
@@ -50,7 +67,14 @@ SECTIONS = [
          "Helps when a clip has no Twitch chat replay. Kept in spoken_log.jsonl in the settings folder"),
     ]),
 ]
-NUMS = {"max_chars": (0, 500, 10), "cooldown": (0, 600, 5), "max_queue": (1, 100, 1)}
+NUMS = {"max_chars": (0, 500, 10), "cooldown": (0, 600, 5), "max_queue": (1, 100, 1), "ev_bits_min": (1, 100000, 50)}
+SECRETS = {"streamlabs_socket_token"}
+# how the settings page is laid out: (icon, heading, note, [section names]) - two columns when there's room
+GROUPS = [("📖", "Reading", "How messages sound", ["Reading"]),
+          ("🛡", "Who and what gets read", "Filters, limits and mod commands", ["Who and what gets read"]),
+          ("🎉", "Subs, bits and donations", "Alerts read out in a voice of your choice", ["Subs, bits and donations"]),
+          ("⚙", "App", "", ["App"]),
+          ("⚗", "Experimental", "New and lightly tested", ["⚗ Experimental - new and lightly tested"])]
 
 # browser key names -> the names the hotkey code knows
 KEYMAP = {"Space": "Space", "Insert": "Insert", "Delete": "Delete", "Home": "Home", "End": "End",
@@ -69,6 +93,10 @@ def settings_state(t):
         out = []
         for key, kind, label, tip in fields:
             f = {"key": key, "kind": kind, "label": label, "tip": tip or "", "value": t.s.get(key)}
+            if key in SECRETS:
+                f["value"], f["set"] = "", bool((t.s.get(key) or "").strip())
+            if kind == "voice":
+                f["options"] = [["", f"(the default voice: {t.s.get('default_voice')})"]] + [[n, n] for n in t.data["pack"]]
             if key == "who_can_use":
                 f["options"] = ct.WHO_OPTIONS
             elif key == "x_mic":
@@ -80,14 +108,16 @@ def settings_state(t):
                 f["min"], f["max"], f["step"] = NUMS[key]
             out.append(f)
         secs.append({"title": title, "fields": out})
+    streamlabs = "connected" if getattr(getattr(t, "streamlabs", None), "is_alive", lambda: False)() else ""
     combos = dict(ct.DEFAULT_SETTINGS["hotkeys"], **(t.s.get("hotkeys") or {}))
-    return {"sections": secs, "swaps": [list(p) for p in (t.s.get("word_swaps") or [])],
+    return {"sections": secs, "groups": [list(g) for g in GROUPS], "streamlabs": streamlabs, "swaps": [list(p) for p in (t.s.get("word_swaps") or [])],
             "hotkeys": [{"action": a, "label": lab, "combo": list(combos.get(a) or []),
                          "text": hk.describe(combos.get(a))} for a, lab in hk.ACTIONS],
             "mic_state": t.mic_state.get() if getattr(t, "mic_state", None) else ""}
 
 
 def set_setting(t, key, value):
+    from ..tts import chat_tts as ct
     known = {k for _, fs in SECTIONS for k, *_ in fs}
     if key not in known:
         raise ValueError("not a Chat TTS setting")
@@ -95,8 +125,18 @@ def set_setting(t, key, value):
     if var is not None:
         var.set(value if not isinstance(value, bool) else value)   # the classic tab saves it (and applies it)
     else:
+        default = ct.DEFAULT_SETTINGS.get(key)
+        if isinstance(default, bool):
+            value = bool(value)
+        elif isinstance(default, int):
+            lo, hi, _ = NUMS.get(key, (0, 10 ** 9, 1))
+            value = max(lo, min(hi, int(float(value or 0))))
+        elif isinstance(value, str):
+            value = value.strip()
         t.s[key] = value
         t.save()
+    if key in ("ev_dono", "streamlabs_socket_token") and t.chat:    # connect / disconnect Streamlabs now
+        t.start_streamlabs()
 
 
 def set_swaps(t, swaps):
@@ -128,6 +168,36 @@ def set_hotkeys(t, m):
 
 
 # ------------------------------------------------------------------------------------------- the voice library
+# how heavy each kind is on the PC, for the category list ("light" ones are fine while gaming)
+SPEED = {"Online (Microsoft)": ("fast", "needs the internet, no load on your PC"),
+         "Offline (Kokoro)": ("light", "runs on the processor, fine while gaming"),
+         "Offline (Piper)": ("very light", "quickest offline voices"),
+         "Offline (Supertonic)": ("light", "very fast"),
+         "Offline (Kitten)": ("light", "Kitten Mini is a little slower"),
+         "Offline (Matcha)": ("very light", "fastest of all"),
+         "Offline (Windows)": ("instant", "built into Windows"),
+         "Offline (Custom voices)": ("heavier", "slower to start each message"),
+         "High quality (Chatterbox)": ("heavy", "uses the graphics card a lot - not while gaming")}
+
+
+def categories(t):
+    from ..tts import chat_tts as ct
+    counts, mine = {}, {}
+    for v in t.library:
+        counts[v["type"]] = counts.get(v["type"], 0) + 1
+    for e in t.data["pack"].values():
+        k = ct.voice_kind(e["voice"])
+        mine[k] = mine.get(k, 0) + 1
+    out = []
+    for i, typ in enumerate(ct.TYPE_FILTERS):
+        if i == 0 or not counts.get(typ):
+            continue
+        sp = SPEED.get(typ, ("", ""))
+        out.append({"i": i, "type": typ, "n": counts[typ], "mine": mine.get(typ, 0), "speed": sp[0], "speed_note": sp[1],
+                    "note": getattr(t, "TYPE_NOTES", {}).get(typ, "")})
+    return out
+
+
 def library_state(t, q="", lang=0, kind=0, avail=0, limit=400):
     from ..tts import chat_tts as ct
     q = (q or "").strip().lower()
@@ -148,10 +218,10 @@ def library_state(t, q="", lang=0, kind=0, avail=0, limit=400):
         if len(rows) < limit:
             rows.append({"id": v["id"], "name": v["name"], "quality": v.get("quality") or "", "new": bool(v.get("new")),
                          "accent": v["accent"], "gender": v["gender"], "type": v["type"], "status": status, "tag": tag,
-                         "people": int(v.get("speakers", 1) or 1),
+                         "people": int(v.get("speakers", 1) or 1), "speed": SPEED.get(v["type"], ("", ""))[0],
                          "note": getattr(t, "TYPE_NOTES", {}).get(v["type"], "")})
     return {"rows": rows, "shown": shown, "total": len(t.library), "langs": ct.LANG_FILTERS, "types": ct.TYPE_FILTERS,
-            "avails": ct.AVAIL_FILTERS, "pack_n": len(t.data["pack"])}
+            "avails": ct.AVAIL_FILTERS, "pack_n": len(t.data["pack"]), "cats": categories(t)}
 
 
 def library_action(app, t, name, a):
@@ -182,7 +252,7 @@ def library_action(app, t, name, a):
         old = a.get("old_name")
         if old and old in t.data["pack"]:
             prev = t.data["pack"][old]
-            for k in ("only", "disabled"):
+            for k in ("only", "disabled", "gain", "who"):
                 if prev.get(k):
                     entry[k] = prev[k]
         t.store_pack_entry(nm, entry, old_name=old)
@@ -234,14 +304,32 @@ def pack_action(app, t, name, a):
         return {"name": nm, "voice": e["voice"], "label": t.describe_voice(e["voice"]), "rate": e.get("rate", 0),
                 "pitch": e.get("pitch", 0), "speaker": e.get("speaker", 0), "people": int(info.get("speakers", 1) or 1),
                 "only": t.owners(nm) if hasattr(t, "owners") else list(e.get("only") or []),
+                "gain": int(e.get("gain", 100) or 100), "who": e.get("who") or "everyone",
                 "protected": nm in (t.s["default_voice"], t.s.get("backup_voice"))}
     if name == "pack.try":
         e = dict(t.data["pack"][nm]) if nm else ({"voice": a["voice"]} if a.get("voice") else
                                                    dict(t.data["pack"][t.s["default_voice"]]))
-        for k in ("rate", "pitch", "speaker"):
+        for k in ("rate", "pitch", "speaker", "gain"):
             if a.get(k) is not None:
                 e[k] = int(a[k])
         t.preview(e, a.get("text") or None)
+        return True
+    if name == "pack.gain":           # this voice's own volume, % of the main volume
+        e = t.data["pack"][nm]
+        g = max(10, min(200, int(a.get("gain") or 100)))
+        e.pop("gain", None) if g == 100 else e.__setitem__("gain", g)
+        t.save()
+        return True
+    if name == "pack.who":            # everyone / subs (and VIPs, mods) / trusted viewers (and mods)
+        e = t.data["pack"][nm]
+        who = a.get("who") or "everyone"
+        if who not in ("everyone", "subs", "trusted"):
+            raise ValueError("unknown choice")
+        if nm in (t.s["default_voice"], t.s.get("backup_voice")) and who != "everyone":
+            raise ValueError("The default and backup voices are for everyone")
+        e.pop("who", None) if who == "everyone" else e.__setitem__("who", who)
+        t.save()
+        t.refresh_pack()
         return True
     t.pack_tree.selection_set(nm) if nm else None
     if name == "pack.backup":
@@ -285,26 +373,156 @@ def pack_action(app, t, name, a):
 
 
 def tools_action(app, t, name, a):
-    from .server import popup
-    if name == "ttstool.setup":
-        popup(app, t.run_setup)
+    if name == "ttstool.setup":            # the first-time setup, as steps in the window
+        from ..tts.chat_tts import RECOMMENDED
+        pack = t.data["pack"]
+        opts = [[n, d] for n, d in RECOMMENDED if n in pack and not pack[n].get("disabled")] or \
+            [[n, ""] for n in list(pack)[:9] if not pack[n].get("disabled")]
+        return {"modal": "setup", "channel": t.s.get("channel", ""), "voices": opts, "default": t.s.get("default_voice")}
+    elif name == "ttstool.setup_done":
+        import re as _re
+        ch = (a.get("channel") or "").strip().rstrip("/").rsplit("/", 1)[-1].lstrip("#").lower()
+        if not _re.fullmatch(r"[a-z0-9_]{3,25}", ch):
+            raise ValueError("That doesn't look like a Twitch channel name - check the spelling.")
+        t.s["setup_done"] = True
+        t.s["channel"] = ch
+        t.channel_var.set(ch)
+        if a.get("voice") in t.data["pack"]:
+            t.s["default_voice"] = a["voice"]
+        t.refresh_pack()
+        t.save()
+        t.log(f"All set! The main voice is {t.s['default_voice']}.", "sys")
+        if a.get("connect") and not t.chat:
+            t.toggle_connect()
     elif name == "ttstool.update":
         t.update_engine(quiet=False)
     elif name == "ttstool.test":
-        t.test_voices()
+        t.test_voices(write=lambda line: line and t.log(line, "sys"))
     elif name == "ttstool.folder":
         from ..tts import chat_tts as ct
         from ..util import open_path
         open_path(ct.DATA_DIR)
     elif name == "ttstool.custom":
-        popup(app, t.open_custom_voices)
+        return {"modal": "custom"}         # the page opens "My own voices" in the window
     else:
         raise ValueError(f"unknown action {name}")
     return True
 
 
+# ------------------------------------------------------------------------------------------- my own voices
+CUSTOM = {"msg": "", "busy": False}
+
+
+def custom_state(t):
+    from ..tts import sherpa_voices as sv
+    rows = []
+    for nm, path in t.sherpa.custom_voices():
+        try:
+            secs = round(sv.wav_seconds(path))
+        except Exception:
+            secs = None
+        vid = sv.CLONE_PREFIX + nm
+        rows.append({"name": nm, "id": vid, "secs": secs, "sample": path.startswith(t.sherpa.model_dir("pocket")),
+                     "in_list": [n for n, e in t.data["pack"].items() if e["voice"] == vid]})
+    return {"voices": rows, "msg": CUSTOM["msg"], "busy": CUSTOM["busy"],
+            "pocket": t.sherpa.is_downloaded("pocket")}
+
+
+def custom_action(app, t, name, a):
+    """Custom voices made from a recording (Pocket TTS) - the same steps as the old window, in this one."""
+    import os
+    import threading
+    import time
+    from ..tts import sherpa_voices as sv
+    from ..tts.custom_voice import find_ffmpeg
+    if name == "custom.state":
+        return custom_state(t)
+
+    def done(n, secs):
+        t.sherpa.refs.pop(n, None)
+        CUSTOM.update(msg=f"✓ '{n}' made from {secs:.0f} s of speech. Press ▶ to hear it.", busy=False)
+        t.start_download("sherpa:pocket")
+        threading.Thread(target=t.load_library, daemon=True).start()
+
+    def fail(msg):
+        CUSTOM.update(msg=f"✗ {msg}", busy=False)
+    vname = sv.clean_name(a.get("name") or "")
+    if name == "custom.file":
+        if not vname:
+            raise ValueError("Give the voice a name first")
+        from tkinter import filedialog
+        from ..tts.custom_voice import MEDIA
+        src = filedialog.askopenfilename(title="Pick a recording", filetypes=MEDIA)
+        if not src:
+            return custom_state(t)
+        ff = find_ffmpeg(t)
+        if not ff:
+            raise ValueError("This needs FFmpeg - Settings → Folders & tools can download it")
+        CUSTOM.update(msg="Cleaning up the recording…", busy=True)
+
+        def work():
+            try:
+                n, secs = t.sherpa.import_voice(src, vname, ff)
+                t.events.put(("call", lambda: done(n, secs)))
+            except Exception as e:
+                msg = str(e)
+                t.events.put(("call", lambda: fail(msg)))
+        threading.Thread(target=work, daemon=True).start()
+    elif name == "custom.record":
+        if not vname:
+            raise ValueError("Give the voice a name first")
+        try:
+            import sounddevice as sd
+        except Exception:
+            raise ValueError("Recording needs the 'sounddevice' package - use a file instead")
+        mic = t.s.get("x_mic") or ""
+        mic = None if (not mic or mic.startswith("Default")) else mic
+        CUSTOM.update(msg="Recording starts in 3…", busy=True)
+
+        def work():
+            try:
+                for i in (2, 1):
+                    time.sleep(1)
+                    CUSTOM["msg"] = f"Recording starts in {i}…"
+                time.sleep(1)
+                CUSTOM["msg"] = "● Recording - talk normally for 10 seconds…"
+                audio = sd.rec(int(10 * 24000), samplerate=24000, channels=1, dtype="float32", device=mic)
+                sd.wait()
+                CUSTOM["msg"] = "Cleaning up the recording…"
+                tmp = os.path.join(t.sherpa.custom_dir, f"_{vname}_raw.wav")
+                sv.write_wav(tmp, audio[:, 0], 24000)
+                ff = find_ffmpeg(t)
+                if ff:
+                    try:
+                        n, secs = t.sherpa.import_voice(tmp, vname, ff)
+                    finally:
+                        os.remove(tmp)
+                else:
+                    os.replace(tmp, os.path.join(t.sherpa.custom_dir, vname + ".wav"))
+                    n, secs = vname, 10.0
+                t.events.put(("call", lambda: done(n, secs)))
+            except Exception as e:
+                msg = str(e) or e.__class__.__name__
+                t.events.put(("call", lambda: fail(f"Couldn't record: {msg}")))
+        threading.Thread(target=work, daemon=True).start()
+    elif name == "custom.hear":
+        CUSTOM["msg"] = "Making a preview (the first one loads the engine - a few seconds)…"
+        t.preview({"voice": sv.CLONE_PREFIX + a["name"], "rate": 0, "pitch": 0})
+    elif name == "custom.delete":
+        if not os.path.exists(os.path.join(t.sherpa.custom_dir, a["name"] + ".wav")):
+            raise ValueError("That's one of the samples that come with Pocket")
+        t.sherpa.delete_custom(a["name"])
+        CUSTOM["msg"] = f"Deleted '{a['name']}'."
+        threading.Thread(target=t.load_library, daemon=True).start()
+    else:
+        raise ValueError(f"unknown action {name}")
+    return custom_state(t)
+
+
 def action(app, name, a):
     t = app.tts
+    if name.startswith("custom."):
+        return custom_action(app, t, name, a)
     if name == "ttsset.set":
         set_setting(t, a["key"], a["value"])
         return settings_state(t)

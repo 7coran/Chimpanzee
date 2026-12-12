@@ -957,7 +957,7 @@ PAGES.edit = (el) => {
 
 // ------------------------------------------------------------------------------------------- Chat TTS
 PAGES.tts = (el) => {
-  let T = null, since = 0, tab = store.get("ttsTab", "live"), q = "", alive = true;
+  let T = null, since = 0, tab = store.get("ttsTab", "live"), q = "", alive = true, vcat = store.get("ttsVcat", ""), vq = "";
   const log = [];
   const wrap = h("div", { class: "tts" }); el.append(wrap);
   const top = h("div", { class: "card ttop" }), body = h("div", { class: "tbody" });
@@ -1004,7 +1004,7 @@ PAGES.tts = (el) => {
         T.spotlight ? h("span", { class: "pill warn" }, T.spotlight, " ", h("a", { onclick: () => tact("tts.spotlight_off") }, "turn off")) : null,
         T.download ? h("span", { class: "row", style: { margin: 0 } }, h("span", { class: "muted small" }, T.download), h("div", { class: "bar", style: { width: "140px", flex: "none" } }, h("div", { style: { width: T.dl_pct + "%" } }))) : null,
         h("span", { class: "grow" }),
-        T.hotkeys ? h("a", { class: "small", onclick: () => tact("tts.hotkeys"), title: "Keyboard shortcuts that work anywhere, even in a game - click to change them" }, T.hotkeys) : null,
+        T.hotkeys ? h("a", { class: "small", onclick: async () => { const ST = await get("/api/tts/settings").catch(() => null); if (ST) hotkeysModal(ST, () => poll1()); }, title: "Keyboard shortcuts that work anywhere, even in a game - click to change them" }, T.hotkeys) : null,
         h("span", { class: "muted small", style: { marginLeft: "14px" } }, "Volume"), vol, vl));
     drawBody();
   }
@@ -1032,13 +1032,33 @@ PAGES.tts = (el) => {
       logBox.scrollTop = logBox.scrollHeight;
     } else if (tab === "voices") {
       if (document.activeElement && document.activeElement.classList.contains("vsearch")) return;
-      const search = h("input", { type: "search", class: "vsearch", value: q, placeholder: "Search voices", style: { width: "14em" } });
+      const search = h("input", { type: "search", class: "vsearch", value: q, placeholder: "Search voices", style: { width: "13em" } });
       search.oninput = () => { q = search.value; drawnTab = null; drawBody(); search.focus(); };
-      const rows = T.pack.filter((v) => !q || `${v.num} ${v.name} ${v.label} ${v.kind}`.toLowerCase().includes(q.toLowerCase()));
+      const kinds = [...new Set(T.pack.map((v) => v.kind))];
+      const cat = kinds.includes(vcat) ? vcat : "";
+      const rows = T.pack.filter((v) => (!cat || v.kind === cat) && (!q || `${v.num} ${v.name} ${v.label} ${v.kind}`.toLowerCase().includes(q.toLowerCase())));
+      const WHO = { subs: "subs", trusted: "trusted" };
+      const row = (v) => h("tr", { class: v.disabled ? "off" : "" },
+        h("td", { class: "muted" }, v.num), h("td", {}, h("b", {}, v.name), v.default ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "★ default") : null, v.backup ? h("span", { class: "pill", style: { marginLeft: "6px" } }, "backup") : null,
+          WHO[v.who] ? h("span", { class: "pill warn", style: { marginLeft: "6px" }, title: v.who === "subs" ? "Only subs, VIPs and mods can pick it" : "Only trusted viewers and mods can pick it" }, "🔒 " + WHO[v.who]) : null,
+          v.only.length ? h("span", { class: "pill", style: { marginLeft: "6px" }, title: "Exclusive to " + v.only.join(", ") }, "👤 " + v.only.join(", ")) : null),
+        h("td", { title: v.label }, v.label),
+        h("td", { class: "muted small" }, v.gain !== 100 ? `${v.gain}%` : ""),
+        h("td", { class: "muted small", title: v.notes.join(" · ") }, v.disabled ? "switched off" : v.notes.join(" · ")),
+        h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
+          h("button", { class: "ghost small", title: "Hear it", onclick: () => tact("tts.preview", { name: v.name }) }, "▶"),
+          h("button", { class: "ghost small", title: "Edit name, speed, pitch, volume and who can use it", onclick: () => editVoiceModal({ name: v.name }, () => poll1()) }, "✏"),
+          h("button", { class: "ghost small", title: "Move up", onclick: async () => { await act("pack.move", { name: v.name, d: -1 }); poll1(); } }, "▲"),
+          h("button", { class: "ghost small", title: "Move down", onclick: async () => { await act("pack.move", { name: v.name, d: 1 }); poll1(); } }, "▼"),
+          h("button", { class: "ghost small", disabled: v.backup, title: "Make it the backup voice (used when a voice fails)", onclick: async () => { await act("pack.backup", { name: v.name }); poll1(); } }, "B"),
+          h("button", { class: "ghost small", disabled: v.default, title: "The voice everyone gets until they pick one", onclick: () => tact("tts.default", { name: v.name }) }, "★"),
+          h("button", { class: "ghost small", title: v.disabled ? "Switch it back on" : "Switch it off for now (viewers can't pick it)", onclick: () => tact("tts.disable", { name: v.name }) }, v.disabled ? "On" : "Off"),
+          h("button", { class: "ghost small", title: "Remove from the list for good", onclick: async () => { if (await ask("Remove for good?", `'${v.name}' is removed from your list. Viewers using it go back to the default.`, "Remove")) { await act("pack.delete", { name: v.name }); poll1(); } } }, "🗑")));
+      const groups = cat ? [[cat, rows]] : kinds.map((k) => [k, rows.filter((v) => v.kind === k)]).filter(([, r]) => r.length);
       fill(body, bar, h("div", { class: "card" },
         h("div", { class: "row" }, h("span", { class: "muted" }, "Viewers pick one by typing  !voice 3  or  !voice heart"), h("span", { class: "grow" }), search,
           h("button", { class: "btn primary", onclick: () => libraryModal(() => { drawnTab = null; poll1(); }) }, "+ Add voices…"),
-          h("button", { class: "ghost", onclick: () => act("ttstool.custom") }, "My own voices…"),
+          h("button", { class: "ghost", onclick: () => customVoicesModal(() => { drawnTab = null; poll1(); }) }, "🎙 My own voices…"),
           h("select", { class: "ghost", onchange: async (e) => { const v = e.target.value; e.target.value = "";
             if (v === "copy") { await act("pack.copy"); toast("Copied - paste it in chat or a panel"); }
             else if (v === "export") act("pack.export");
@@ -1046,34 +1066,63 @@ PAGES.tts = (el) => {
             else if (v === "reset" && await ask("Reset to the starter voices?", "Your list goes back to the starter voices. Viewers keep their voice if it's still there.", "Reset")) { await act("pack.reset"); poll1(); } } },
             h("option", { value: "" }, "More ▾"), h("option", { value: "copy" }, "Copy list for viewers"), h("option", { value: "export" }, "Export list…"),
             h("option", { value: "similar" }, "Find voices that sound the same…"), h("option", { value: "reset" }, "Reset to the starter voices…"))),
-        h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 330px)" } }, h("table", {},
-          h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Voice"), h("th", {}, "Type"), h("th", {}, ""), h("th", {}, ""))),
-          h("tbody", {}, rows.map((v) => h("tr", { class: v.disabled ? "off" : "" },
-            h("td", { class: "muted" }, v.num), h("td", {}, h("b", {}, v.name), v.default ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "★ default") : null, v.backup ? h("span", { class: "pill", style: { marginLeft: "6px" } }, "backup") : null),
-            h("td", { title: v.label }, v.label), h("td", { class: "muted" }, v.kind),
-            h("td", { class: "muted small", title: v.notes.join(" · ") }, v.disabled ? "switched off" : v.notes.join(" · ")),
-            h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
-              h("button", { class: "ghost small", title: "Hear it", onclick: () => tact("tts.preview", { name: v.name }) }, "▶"),
-              h("button", { class: "ghost small", title: "Edit name, speed, pitch, who can use it", onclick: () => editVoiceModal({ name: v.name }, () => poll1()) }, "✏"),
-              h("button", { class: "ghost small", title: "Move up", onclick: async () => { await act("pack.move", { name: v.name, d: -1 }); poll1(); } }, "▲"),
-              h("button", { class: "ghost small", title: "Move down", onclick: async () => { await act("pack.move", { name: v.name, d: 1 }); poll1(); } }, "▼"),
-              h("button", { class: "ghost small", disabled: v.backup, title: "Make it the backup voice (used when a voice fails)", onclick: async () => { await act("pack.backup", { name: v.name }); poll1(); } }, "B"),
-              h("button", { class: "ghost small", title: "Delete for good", onclick: async () => { if (await ask("Delete for good?", `'${v.name}' is removed from your list. Viewers using it go back to the default.`, "Delete")) { await act("pack.delete", { name: v.name }); poll1(); } } }, "🗑"),
-              h("button", { class: "ghost small", disabled: v.default, title: "The voice everyone gets until they pick one", onclick: () => tact("tts.default", { name: v.name }) }, "★"),
-              h("button", { class: "ghost small", title: v.disabled ? "Switch it back on" : "Switch it off (viewers can't pick it)", onclick: () => tact("tts.disable", { name: v.name }) }, v.disabled ? "On" : "Off")))))))));
+        h("div", { class: "chips" }, [["", `All (${T.pack.length})`], ...kinds.map((k) => [k, `${k.replace(/^Offline \((.*)\)$/, "$1").replace(/^Online \(Microsoft\)$/, "Online")} (${T.pack.filter((v) => v.kind === k).length})`])].map(([k, l]) =>
+          h("button", { class: "chip" + (cat === k ? " on" : ""), onclick: () => { vcat = k; store.set("ttsVcat", k); drawnTab = null; drawBody(); } }, l))),
+        h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 360px)" } }, h("table", { class: "vtable" },
+          h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Voice"), h("th", { title: "This voice's own volume" }, "Vol"), h("th", {}, ""), h("th", {}, ""))),
+          h("tbody", {}, groups.flatMap(([k, r]) => [cat ? null : h("tr", { class: "group" }, h("td", { colspan: 6 }, `${k} · ${r.length}`)), ...r.map(row)]))))));
     } else {
+      if (document.activeElement && (document.activeElement.classList.contains("vsearch") || document.activeElement.type === "range")) return;
+      const search = h("input", { type: "search", class: "vsearch", value: vq, placeholder: "Search viewers", style: { width: "13em" } });
+      search.oninput = () => { vq = search.value; drawnTab = null; drawBody(); search.focus(); };
+      const vact = async (a, args) => { await act(a, args); poll1(); };
+      const BADGE = { broadcaster: ["🎥", "Broadcaster"], mod: ["🗡", "Mod"], vip: ["💎", "VIP"], sub: ["⭐", "Sub"] };
+      const list = T.viewers.filter((u) => !vq || `${u.user} ${u.display} ${u.voice}`.toLowerCase().includes(vq.toLowerCase()));
+      const muteSel = (u) => h("select", { class: "small", title: "Mute for a while", onchange: async (e) => { const v = e.target.value; e.target.value = "";
+          if (v === "always") await act("tts.flag", { flag: "muted", user: u.user, on: true });
+          else if (v) await act("tts.v.mute", { user: u.user, mins: +v });
+          poll1(); } },
+        h("option", { value: "" }, u.short_mute || u.status.includes("muted") ? "🔇 Muted ▾" : "🔇 Mute ▾"),
+        h("option", { value: "10" }, "for 10 minutes"), h("option", { value: "60" }, "for 1 hour"), h("option", { value: "-1" }, "for this stream"),
+        h("option", { value: "always" }, "until I unmute them"), u.short_mute || u.status.includes("muted") ? h("option", { value: "0" }, "Unmute") : null);
+      const more = (u) => h("select", { class: "small", onchange: async (e) => { const v = e.target.value; e.target.value = "";
+          if (v === "exclusive") exclusiveModal(u, T, () => poll1());
+          else if (v === "history") historyModal(u);
+          else if (v === "spot") vact("tts.flag", { flag: "spotlight", user: u.user, on: !u.status.includes("spotlight") });
+          else if (v === "trust") vact("tts.v.trust", { user: u.user, on: !u.trusted });
+          else if (v === "reset") vact("tts.v.reset", { user: u.user });
+          else if (v === "forget" && await ask("Forget this viewer?", `${u.user}'s voice, volume, mutes and history are cleared.`, "Forget")) vact("tts.v.forget", { user: u.user }); } },
+        h("option", { value: "" }, "More ▾"), h("option", { value: "exclusive" }, "🔒 Give them an exclusive voice…"),
+        h("option", { value: "spot" }, u.status.includes("spotlight") ? "⭐ Out of the spotlight" : "⭐ Spotlight (only they're read)"),
+        h("option", { value: "trust" }, u.trusted ? "Not trusted any more" : "✓ Trusted (can use trusted-only voices)"),
+        h("option", { value: "history" }, "🕘 Voice history…"), h("option", { value: "reset" }, "Back to the default voice"), h("option", { value: "forget" }, "Forget this viewer…"));
+      const vol = (u) => { const r = h("input", { type: "range", min: 0, max: 200, step: 10, value: u.volume, class: "vvol", title: "This viewer's volume (100% = normal)" });
+        const l = h("span", { class: "muted small vvl" }, u.volume + "%"); r.oninput = () => l.textContent = r.value + "%"; r.onchange = () => vact("tts.v.volume", { user: u.user, v: +r.value });
+        return h("span", { class: "row", style: { margin: 0, flexWrap: "nowrap", gap: "4px" } }, r, l); };
+      const pills = (u) => [u.status.includes("muted") ? h("span", { class: "pill bad" }, "muted") : null, u.short_mute ? h("span", { class: "pill bad" }, "muted · " + u.short_mute) : null,
+        u.status.includes("locked") ? h("span", { class: "pill warn", title: "Can't change their own voice" }, "🔒 locked") : null,
+        u.status.includes("spotlight") ? h("span", { class: "pill warn" }, "⭐ spotlight") : null, u.trusted ? h("span", { class: "pill ok" }, "trusted") : null,
+        u.exclusive ? h("span", { class: "pill" }, "exclusive voice") : null];
       fill(body, bar, h("div", { class: "card" },
-        T.viewers.length ? h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 300px)" } }, h("table", {},
-          h("thead", {}, h("tr", {}, h("th", {}, "Viewer"), h("th", {}, "Voice"), h("th", {}, ""), h("th", {}, ""))),
-          h("tbody", {}, T.viewers.map((u) => h("tr", {},
-            h("td", {}, h("b", {}, u.user)),
+        h("div", { class: "row" }, h("span", { class: "muted" }, "Who picked which voice. Everyone else gets the default voice."), h("span", { class: "grow" }), search,
+          h("button", { class: "btn primary", onclick: () => addViewerModal(T, () => poll1()) }, "+ Add viewer…"),
+          h("button", { class: "ghost", onclick: () => trustedModal(T, () => poll1()) }, `Trusted viewers (${T.trusted.length})…`),
+          h("button", { class: "ghost", title: "Copy everyone's voices, to paste into another copy of Chat TTS", onclick: async () => { const r = await act("tts.viewers_export"); if (r) { copyText(r.text); toast(`Copied ${r.count} viewers' voices`); } } }, "📋 Copy"),
+          h("button", { class: "ghost", onclick: () => viewersImportModal(() => poll1()) }, "📥 Paste…")),
+        list.length ? h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 330px)" } }, h("table", { class: "viewers" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Viewer"), h("th", {}, "Voice"), h("th", {}, "Volume"), h("th", {}, ""), h("th", {}, ""))),
+          h("tbody", {}, list.map((u) => h("tr", { class: u.status.includes("muted") || u.short_mute ? "off" : "" },
+            h("td", { title: u.seen ? "Last seen " + u.seen : "" }, (u.badges || []).map((b) => BADGE[b] ? h("span", { class: "badge-i", title: BADGE[b][1] }, BADGE[b][0]) : null), h("b", {}, u.display || u.user),
+              u.seen ? h("div", { class: "muted small" }, "seen " + u.seen) : null),
             h("td", {}, h("select", { onchange: (e) => tact("tts.viewer", { user: u.user, voice: e.target.value }) },
               h("option", { value: "", selected: !u.voice }, `(default: ${T.default})`), T.pack.filter((v) => !v.disabled || v.name === u.voice).map((v) => h("option", { value: v.name, selected: v.name === u.voice }, `#${v.num} ${v.name}`)))),
-            h("td", { class: "muted small" }, u.status.join(" · ")),
-            h("td", { style: { textAlign: "right" } },
-              h("button", { class: "ghost small", onclick: () => tact("tts.flag", { flag: "muted", user: u.user, on: !u.status.includes("muted") }) }, u.status.includes("muted") ? "Unmute" : "Mute"),
-              h("button", { class: "ghost small", onclick: () => tact("tts.flag", { flag: "spotlight", user: u.user, on: !u.status.includes("spotlight") }) }, u.status.includes("spotlight") ? "Unspotlight" : "Spotlight")))))))
-          : h("div", { class: "empty-note" }, "Viewers show up here once they pick a voice with !voice.")));
+            h("td", {}, vol(u)),
+            h("td", { class: "vpills" }, pills(u)),
+            h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } }, muteSel(u),
+              h("button", { class: "ghost small", title: u.status.includes("locked") ? "Let them change their own voice again" : "Stop them changing their own voice (mods: !lock name)", onclick: () => vact("tts.v.lock", { user: u.user, on: !u.status.includes("locked") }) }, u.status.includes("locked") ? "🔓 Unlock" : "🔒 Lock"),
+              more(u)))))))
+          : h("div", { class: "empty-note" }, vq ? "Nobody matches." : "Viewers show up here once they pick a voice with !voice, or when you add one."),
+        h("div", { class: "muted small", style: { marginTop: "8px" } }, "Locked = can't change their own voice · Muted = never read · Spotlight = while anyone is spotlighted, only they're read · Trusted = can use trusted-only voices. Mods can type !mute, !lock, !spotlight and !setvoice.")));
     }
     drawnTab = tab;
   }
@@ -1894,31 +1943,116 @@ function ttsSettingsView(host) {
   let T = null;
   const box = h("div", { class: "ttsset" }); host.append(box);
   async function load() { T = await get("/api/tts/settings").catch(() => null); if (T) draw(); }
-  const set = async (key, value) => { const r = await act("ttsset.set", { key, value }); if (r) { T = r; } };
+  const set = async (key, value) => { const r = await act("ttsset.set", { key, value }); if (r) { T = r; } return r; };
   function field(f) {
-    if (f.kind === "check") { const i = h("input", { type: "checkbox" }); i.checked = !!f.value; i.onchange = () => set(f.key, i.checked); return h("label", { class: "toggle", title: f.tip }, i, h("span", { class: "sw" }), f.label); }
+    if (f.kind === "check") { const i = h("input", { type: "checkbox" }); i.checked = !!f.value; i.onchange = () => set(f.key, i.checked); return h("label", { class: "toggle srow", title: f.tip }, i, h("span", { class: "sw" }), h("span", {}, f.label, f.tip ? h("span", { class: "tipdot", title: f.tip }, " ⓘ") : null)); }
     let ctl;
     if (f.kind === "choice") ctl = h("select", { onchange: (e) => set(f.key, e.target.value) }, (f.options || []).map((o) => h("option", { selected: o === f.value }, o)));
-    else if (f.kind === "number") { ctl = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step, style: { width: "6em" } }); ctl.onchange = () => set(f.key, String(ctl.value)); }
-    else { ctl = h("input", { type: "text", value: f.value || "", style: { width: "100%" } }); ctl.onchange = () => set(f.key, ctl.value); }
-    return h("div", { class: "sgrid", style: { margin: "4px 0" }, title: f.tip }, h("div", { class: "lbl" }, f.label), ctl);
+    else if (f.kind === "voice") ctl = h("select", { onchange: (e) => set(f.key, e.target.value) }, (f.options || []).map(([v, l]) => h("option", { value: v, selected: v === (f.value || "") }, l)));
+    else if (f.kind === "number") { ctl = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step, style: { width: "7em" } }); ctl.onchange = () => set(f.key, String(ctl.value)); }
+    else if (f.kind === "secret") {
+      ctl = h("div", { class: "row", style: { margin: 0, flexWrap: "nowrap" } });
+      const inp = h("input", { type: "password", placeholder: f.set ? "saved - paste a new one to replace it" : "paste it here", style: { flex: 1, minWidth: 0 } });
+      fill(ctl, inp, h("button", { class: "btn small", onclick: async () => { if (await set(f.key, inp.value)) { toast(inp.value ? "Saved" : "Removed"); draw(); } } }, "Save"),
+        f.set ? h("span", { class: "pill ok" }, "✓ saved") : null);
+    } else { ctl = h("input", { type: "text", value: f.value || "", placeholder: f.kind === "text" && f.key.startsWith("ev_tpl") ? f.tip : "", style: { width: "100%" } }); ctl.onchange = () => set(f.key, ctl.value); }
+    return h("div", { class: "sfield", title: f.kind === "text" && f.key.startsWith("ev_tpl") ? "You can use: " + f.tip : f.tip },
+      h("div", { class: "lbl" }, f.label), h("div", { class: "sval" }, ctl, f.kind === "secret" && f.tip ? h("div", { class: "muted small" }, f.tip) : null,
+        f.key.startsWith("ev_tpl") ? h("div", { class: "muted small" }, "You can use " + f.tip) : null));
+  }
+  const byTitle = () => Object.fromEntries(T.sections.map((x) => [x.title, x]));
+  function groupCard([icon, title, note, names]) {
+    const secs = names.map((n) => byTitle()[n]).filter(Boolean);
+    const exp = title === "Experimental";
+    const extra = [];
+    if (title === "Reading") extra.push(h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => swapsModal(T, load) }, `Word swaps… (${T.swaps.length})`), h("span", { class: "muted small" }, "e.g. read \"brb\" as \"be right back\"")));
+    if (title === "Subs, bits and donations") extra.push(h("div", { class: "row" }, h("span", { class: "muted small" }, "Hear a test:"),
+      [["sub", "⭐ Sub"], ["gift", "🎁 Gifted subs"], ["bits", "💎 Bits"], ["dono", "💰 Donation"]].map(([k, l]) => h("button", { class: "ghost small", onclick: () => act("tts.test_event", { kind: k }) }, l)),
+      T.streamlabs ? h("span", { class: "pill ok" }, "Streamlabs connected") : null));
+    return h("div", { class: "card scard" + (exp ? " exp" : "") }, h("h3", {}, h("span", { class: "sicon" }, icon), title, note ? h("span", { class: "muted small" }, note) : null),
+      exp ? h("div", { class: "warn small", style: { marginTop: "-6px", marginBottom: "6px" } }, "They may misbehave. Switching one off puts things back exactly as they were.") : null,
+      secs.flatMap((x) => x.fields.map(field)), extra);
   }
   function draw() {
+    const groups = (T.groups || []).map(groupCard);
     fill(box,
-      h("div", { class: "cols2x" }, T.sections.map((s) => h("div", { class: "card" + (s.title.startsWith("⚗") ? " exp" : "") }, h("h3", {}, s.title),
-        s.title.startsWith("⚗") ? h("div", { class: "warn small", style: { marginTop: "-6px", marginBottom: "6px" } }, "They may misbehave. Unticking puts things back exactly as they were.") : null,
-        s.fields.map(field), s.title === "Reading" ? h("div", { class: "row" }, h("button", { class: "btn", onclick: () => swapsModal(T, load) }, `Word swaps… (${T.swaps.length})`), h("span", { class: "muted small" }, "e.g. read \"brb\" as \"be right back\"")) : null)),
-        h("div", { class: "card" }, h("h3", {}, "Hotkeys"), h("div", { class: "muted small" }, "Shortcuts that work anywhere - even while a game is in front."),
-          T.hotkeys.map((k) => h("div", { class: "row" }, h("span", { class: "lbl" }, k.label), h("b", {}, k.text))),
-          h("button", { class: "btn", onclick: () => hotkeysModal(T, load) }, "Change hotkeys…")),
-        h("div", { class: "card" }, h("h3", {}, "Tools"),
-          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("ttstool.test").then(() => toast("Testing - results show in Live chat")) }, "Test voices"),
-            h("span", { class: "muted small" }, "Plays one voice of each kind and says what goes wrong if one doesn't work")),
-          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => go("tests") }, "Voice speed test…"), h("button", { class: "btn", onclick: () => act("ttstool.update") }, "Update online voices now")),
-          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("ttstool.setup") }, "Run the first-time setup again"), h("button", { class: "ghost", onclick: () => act("ttstool.folder") }, "Open the settings folder")))),
+      h("div", { class: "scols" }, groups.slice(0, 3),
+        h("div", { class: "card scard" }, h("h3", {}, h("span", { class: "sicon" }, "👥"), "Viewers' voices", h("span", { class: "muted small" }, "move them to another PC or copy of Chat TTS")),
+          h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { const r = await act("tts.viewers_export"); if (r) { copyText(r.text); toast(`Copied ${r.count} viewers' voices`); } } }, "📋 Copy them"),
+            h("button", { class: "btn", onclick: () => viewersImportModal(() => { }) }, "📥 Paste them in…")),
+          h("div", { class: "muted small" }, "Copies who uses which voice, plus locks, mutes, trusted viewers and volumes, as text you can paste anywhere.")),
+        h("div", { class: "card scard" }, h("h3", {}, h("span", { class: "sicon" }, "⌨"), "Hotkeys", h("span", { class: "muted small" }, "work anywhere - even in a game")),
+          T.hotkeys.map((k) => h("div", { class: "sfield" }, h("div", { class: "lbl" }, k.label), h("b", {}, k.text))),
+          h("button", { class: "btn small", onclick: () => hotkeysModal(T, load) }, "Change hotkeys…")),
+        groups.slice(3),
+        h("div", { class: "card scard" }, h("h3", {}, h("span", { class: "sicon" }, "🧰"), "Tools"),
+          h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => act("ttstool.test").then(() => toast("Testing - results show in Live chat")) }, "Test voices"),
+            h("span", { class: "muted small" }, "plays one voice of each kind and says what goes wrong")),
+          h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => { store.set("testsWhich", "bench"); go("tests"); } }, "Voice speed test…"), h("button", { class: "btn small", onclick: () => act("ttstool.update") }, "Update online voices now")),
+          h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => setupModal() }, "Run the first-time setup again"), h("button", { class: "ghost small", onclick: () => act("ttstool.folder") }, "Open the settings folder")))),
       h("div", { class: "muted small", style: { margin: "8px 4px" } }, "Changes save automatically."));
   }
   load();
+}
+
+// first-time setup: channel, main voice, done
+async function setupModal() {
+  const I = await act("ttstool.setup"); if (!I) return;
+  const m = modal("Welcome to Chat TTS");
+  let step = 0, voice = I.default;
+  const ch = h("input", { type: "text", value: I.channel || "", placeholder: "your channel", style: { width: "16em", fontSize: "1.05em" } });
+  const conn = h("input", { type: "checkbox" }); conn.checked = true;
+  function draw() {
+    if (step === 0) fill(m.body, h("p", {}, "It reads your Twitch chat out loud, and every viewer can pick their own voice. Setting it up takes about a minute."),
+      h("b", {}, "What's your Twitch channel?"), h("div", { class: "row" }, ch), h("div", { class: "muted small" }, "The part after twitch.tv/ - for twitch.tv/shroud you'd type shroud"));
+    else if (step === 1) fill(m.body, h("p", {}, "Pick the main voice. Everyone gets it until they choose their own - press ▶ to hear one. You can change it any time."),
+      h("div", { class: "setupvoices" }, I.voices.map(([n, d]) => h("label", { class: "svrow" + (voice === n ? " on" : "") },
+        h("button", { class: "ghost small", onclick: (e) => { e.preventDefault(); act("tts.preview", { name: n, text: "Hi chat! This is how I'll read your messages." }); } }, "▶"),
+        h("input", { type: "radio", name: "sv", checked: voice === n, onchange: () => { voice = n; draw(); } }), h("b", {}, n), h("span", { class: "muted small" }, d)))));
+    else fill(m.body, h("p", {}, "You're all set! Here's what to tell your viewers:"),
+      h("ul", {}, h("li", {}, "Type ", h("b", {}, "!voice 3"), " or ", h("b", {}, "!voice heart"), " to pick a voice"), h("li", {}, "Mods can type ", h("b", {}, "!skip"), ", and ", h("b", {}, "!tts off"), " / ", h("b", {}, "!tts on"))),
+      h("p", { class: "muted small" }, "OBS picks the voices up through Desktop Audio - nothing to set up. Voices → More → Copy list for viewers gives you the numbered list for a panel."),
+      h("label", { class: "toggle" }, conn, h("span", { class: "sw" }), `Connect to #${ch.value.trim().toLowerCase()} now`));
+    fill(m.foot, h("span", { class: "muted small", style: { marginRight: "auto" } }, `Step ${step + 1} of 3`),
+      step ? h("button", { class: "btn", onclick: () => { step--; draw(); } }, "Back") : null,
+      h("button", { class: "btn primary", onclick: async () => {
+        if (step === 0 && !/^[a-z0-9_]{3,25}$/i.test(ch.value.trim().replace(/.*\//, "").replace(/^#/, ""))) return toast("That doesn't look like a Twitch channel name - check the spelling.");
+        if (step < 2) { step++; draw(); return; }
+        if (await act("ttstool.setup_done", { channel: ch.value, voice, connect: conn.checked })) { m.close(); toast("All set"); }
+      } }, step === 2 ? "Finish" : "Next"));
+  }
+  draw();
+}
+
+// "My own voices": copy a voice from a recording (Pocket TTS) - in the window
+function customVoicesModal(after) {
+  const m = modal("🎙 My own voices", "wide");
+  let C = null, alive = true;
+  m.onClose = () => { alive = false; if (after) after(); };
+  const nm = h("input", { type: "text", placeholder: "name viewers type, e.g. myvoice", style: { width: "14em" } });
+  async function load() { const r = await act("custom.state"); if (r) { C = r; draw(); } }
+  const cact = async (a, args = {}) => { const r = await act(a, args); if (r && r.voices) { C = r; draw(); } return r; };
+  function draw() {
+    if (!C) return;
+    fill(m.body,
+      h("p", { class: "muted" }, "Give it 5-15 seconds of one person talking clearly - no music, no one else talking. It copies the voice's sound and accent. Uses the Pocket engine (98 MB the first time), which runs on the processor and is slower than other voices. Only copy the voice of someone who's happy for you to."),
+      h("div", { class: "row" }, h("b", {}, "Name"), nm,
+        h("button", { class: "btn primary", disabled: C.busy, onclick: () => cact("custom.file", { name: nm.value }) }, "📁 From a file or clip…"),
+        h("button", { class: "btn", disabled: C.busy, onclick: () => cact("custom.record", { name: nm.value }) }, "● Record 10 s from my mic")),
+      C.msg ? h("div", { class: "advice" }, C.busy ? h("span", { class: "spin" }) : null, h("div", {}, C.msg)) : null,
+      h("h4", {}, "Your custom voices"),
+      C.voices.length ? h("div", { class: "table-wrap", style: { maxHeight: "40vh" } }, h("table", {}, h("tbody", {}, C.voices.map((v) => h("tr", {},
+        h("td", {}, h("b", {}, v.name.charAt(0).toUpperCase() + v.name.slice(1)), v.sample ? h("span", { class: "muted small" }, "  (sample)") : null),
+        h("td", { class: "muted small" }, v.secs != null ? `${v.secs} s recording` : ""),
+        h("td", { class: "muted small" }, v.in_list.length ? "in your list as " + v.in_list.join(", ") : ""),
+        h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
+          h("button", { class: "ghost small", onclick: () => cact("custom.hear", { name: v.name }) }, "▶ Hear it"),
+          h("button", { class: "btn small", onclick: () => editVoiceModal({ add: { id: v.id, name: v.name, accent: "your recording", people: 1 } }, load) }, "+ Add to my list"),
+          v.sample ? null : h("button", { class: "ghost small", onclick: async () => { if (await ask("Delete this voice?", `'${v.name}' is deleted.` + (v.in_list.length ? ` The viewer voice(s) ${v.in_list.join(", ")} use it and will stop working.` : ""), "Delete")) cact("custom.delete", { name: v.name }); } }, "🗑"))))))) : h("div", { class: "empty-note" }, "None yet."));
+  }
+  fill(m.foot, h("button", { class: "btn primary", onclick: () => m.close() }, "Done"));
+  load();
+  (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1000)); if (alive && C && (C.busy || /^Making a preview/.test(C.msg))) load(); } })();
 }
 
 function swapsModal(T, after) {
@@ -1973,10 +2107,18 @@ function libraryModal(after) {
   function draw() {
     const sels = h("div", { class: "row", style: { margin: "0 0 8px" } }, search,
       h("select", { onchange: (e) => { lang = +e.target.value; load(); } }, L.langs.map((x, i) => h("option", { value: i, selected: i === lang }, x))),
-      h("select", { onchange: (e) => { kind = +e.target.value; load(); } }, L.types.map((x, i) => h("option", { value: i, selected: i === kind }, x))),
       h("select", { onchange: (e) => { avail = +e.target.value; load(); } }, L.avails.map((x, i) => h("option", { value: i, selected: i === avail }, x))));
+    const SPC = { "very light": "ok", light: "ok", instant: "ok", fast: "ok", heavier: "warn", heavy: "bad" };
+    const cats = h("div", { class: "chips" }, h("button", { class: "chip" + (kind === 0 ? " on" : ""), onclick: () => { kind = 0; load(); } }, `All kinds (${L.total})`),
+      (L.cats || []).map((c) => h("button", { class: "chip" + (kind === c.i ? " on" : ""), title: `${c.note} ${c.speed ? "· " + c.speed + ": " + c.speed_note : ""}`, onclick: () => { kind = c.i; load(); } },
+        c.type.replace(/^Offline \((.*)\)$/, "$1").replace(/^Online \(Microsoft\)$/, "Online (Microsoft)"), h("span", { class: "muted" }, ` ${c.n}`), c.mine ? h("span", { class: "pill ok", style: { marginLeft: "4px" } }, `${c.mine} in list`) : null)));
+    const C = (L.cats || []).find((c) => c.i === kind);
+    const catInfo = C ? h("div", { class: "advice" }, h("div", { style: { flex: 1 } }, h("b", {}, C.type), "  ", C.speed ? h("span", { class: "pill " + (SPC[C.speed] || "") }, C.speed) : null,
+        h("div", { class: "muted small" }, [C.note, C.speed_note].filter(Boolean).join(" · "))),
+      h("button", { class: "btn small", onclick: async () => { if (await ask(`Add every ${C.type} voice shown?`, `Adds the ${L.shown} voices shown here that aren't in your list yet. Narrow it down with search or the filters first if that's too many.`, "Add them")) { const r = await act("lib.add_all", { q, lang, kind, avail }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `+ Add all ${L.shown} shown`)) : null;
     const rows = L.rows.map((v) => h("tr", { class: "clip" + (sel && sel.id === v.id ? " sel" : ""), onclick: () => { sel = v; draw(); }, ondblclick: () => preview(v) },
-      h("td", {}, h("button", { class: "ghost small", title: "Hear it", onclick: (e) => { e.stopPropagation(); preview(v); } }, "▶")),
+      h("td", { style: { whiteSpace: "nowrap" } }, h("button", { class: "ghost small", title: "Hear it", onclick: (e) => { e.stopPropagation(); preview(v); } }, "▶"),
+        v.tag === "inlist" ? null : h("button", { class: "ghost small", title: "Add it now with its own name (✏ in Voices to change it later)", onclick: async (e) => { e.stopPropagation(); const r = await act("lib.add", { id: v.id }); if (r && r.name) { toast(`Added - viewers can type !voice ${r.name}`); load(); after(); } } }, "+")),
       h("td", {}, (v.new ? "★ " : "") + v.name + (v.quality ? `  (${v.quality})` : "")), h("td", {}, v.accent), h("td", {}, v.gender), h("td", { class: "muted" }, v.type),
       h("td", { class: v.tag === "ready" || v.tag === "online" ? "ok" : v.tag === "no" ? "bad" : "" }, v.status)));
     const side = sel ? h("div", { class: "libside" }, h("h3", {}, sel.name), h("div", { class: "muted" }, `${sel.accent} · ${sel.gender} · ${sel.type}`),
@@ -1985,21 +2127,70 @@ function libraryModal(after) {
         h("button", { class: "btn primary", onclick: () => editVoiceModal({ add: sel }, () => { load(); after(); }) }, "+ Add to my list")),
       sel.people > 1 ? h("button", { class: "btn", onclick: async () => { if (await ask("Add every person?", `Add all ${sel.people} people from this pack as viewer voices?`, "Add them")) { const r = await act("lib.every_person", { id: sel.id }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `Add all ${sel.people} people`) : null)
       : h("div", { class: "libside muted" }, "Click a voice to see more. Double-click to hear it.");
-    fill(m.body, sels, h("div", { class: "libgrid" }, h("div", { class: "table-wrap", style: { maxHeight: "60vh" } }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Voice"), h("th", {}, "Accent"), h("th", {}, "Gender"), h("th", {}, "Type"), h("th", {}, "Can I add it?"))), h("tbody", {}, rows))), side),
+    fill(m.body, sels, cats, catInfo, h("div", { class: "libgrid" }, h("div", { class: "table-wrap", style: { maxHeight: "60vh" } }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Voice"), h("th", {}, "Accent"), h("th", {}, "Gender"), h("th", {}, "Type"), h("th", {}, "Can I add it?"))), h("tbody", {}, rows))), side),
       h("div", { class: "muted small", style: { marginTop: "6px" } }, `${L.shown} of ${L.total} voices${L.shown > L.rows.length ? ` (first ${L.rows.length} shown - search to narrow it down)` : ""} · ${L.pack_n} in your list`));
   }
   fill(m.foot,
-    h("button", { class: "btn", onclick: async () => { if (await ask("Add every voice shown?", "Adds every voice the filters show (not already in your list) as viewer voices. Use search and the filters first to narrow it down.", "Add them")) { const r = await act("lib.add_all", { q, lang, kind, avail }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, "Add all shown"),
     h("button", { class: "btn", onclick: async () => { const n = await promptText("Kokoro mixes", "Each mix blends two Kokoro voices into a brand new voice. How many mixes to add?", "20"); if (n) { const r = await act("lib.mixes", { count: +n }); if (r) { toast(`Added ${r.added} mixes`); load(); after(); } } } }, "Add Kokoro mixes…"),
-    h("button", { class: "btn", onclick: () => act("ttstool.custom") }, "My own voices (cloning)…"),
+    h("button", { class: "btn", onclick: () => customVoicesModal(() => { load(); after(); }) }, "🎙 My own voices (cloning)…"),
     h("span", { class: "grow" }), h("button", { class: "btn primary", onclick: () => m.close() }, "Done"));
   load();
+}
+
+// ---- Chat TTS viewers: add, exclusive voice, history, trusted list, import
+function addViewerModal(T, after) {
+  const m = modal("Add a viewer");
+  const user = h("input", { type: "text", placeholder: "their Twitch username", style: { width: "16em" } });
+  const voice = h("select", {}, h("option", { value: "" }, `(default: ${T.default})`), T.pack.filter((v) => !v.disabled).map((v) => h("option", { value: v.name }, `#${v.num} ${v.name}`)));
+  fill(m.body, h("p", { class: "muted" }, "Give someone a voice before they've typed anything in chat."),
+    h("div", { class: "sgrid" }, h("div", { class: "lbl" }, "Username"), user, h("div", { class: "lbl" }, "Voice"), voice));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => { if (await act("tts.v.add", { user: user.value, voice: voice.value })) { m.close(); after(); } } }, "Add"));
+  setTimeout(() => user.focus(), 50);
+}
+function exclusiveModal(u, T, after) {
+  const m = modal(`Exclusive voice for ${u.user}`);
+  const opts = T.pack.filter((v) => !v.disabled && !v.default && !v.backup);
+  const sel = h("select", {}, opts.map((v) => h("option", { value: v.name, selected: v.name === u.voice }, `#${v.num} ${v.name}${v.only.length ? "  (" + v.only.join(", ") + ")" : ""}`)));
+  const share = h("input", { type: "checkbox" });
+  fill(m.body, h("p", { class: "muted" }, "A voice only they can use - it's taken off the list other viewers see."),
+    h("div", { class: "sgrid" }, h("div", { class: "lbl" }, "Voice"), sel), h("label", { class: "toggle", style: { marginTop: "8px" } }, share, h("span", { class: "sw" }), "If it's already someone's exclusive voice, share it with them"));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => { if (await act("tts.v.exclusive", { user: u.user, voice: sel.value, share: share.checked })) { m.close(); after(); toast("Done"); } } }, "Give it to them"));
+}
+function historyModal(u) {
+  const m = modal(`${u.display || u.user}'s voices`);
+  fill(m.body, u.history.length ? h("div", { class: "table-wrap" }, h("table", {}, h("tbody", {}, u.history.map((x) => h("tr", {}, h("td", {}, h("b", {}, x.voice)), h("td", { class: "muted" }, x.when), h("td", { class: "muted small" }, x.by ? "set by " + x.by : "they picked it"))))))
+    : h("div", { class: "empty-note" }, "No voice changes yet."));
+  fill(m.foot, h("button", { class: "btn primary", onclick: () => m.close() }, "Close"));
+}
+function trustedModal(T, after) {
+  const m = modal("Trusted viewers");
+  const ta = h("textarea", { rows: 6, placeholder: "one username per line, or separated by commas" }); ta.value = T.trusted.join("\n");
+  fill(m.body, h("p", { class: "muted" }, "Trusted viewers (and mods) can use voices set to \"Trusted viewers\" (✏ on a voice → Who can use it)."), ta);
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => {
+    const want = new Set(ta.value.split(/[\s,]+/).map((x) => x.trim().replace(/^@/, "").toLowerCase()).filter(Boolean));
+    for (const u of T.trusted) if (!want.has(u)) await act("tts.v.trust", { user: u, on: false });
+    for (const u of want) if (!T.trusted.includes(u)) { if (!(await act("tts.v.trust", { user: u, on: true }))) return; }
+    m.close(); after(); toast("Saved");
+  } }, "Save"));
+}
+function viewersImportModal(after) {
+  const m = modal("Paste viewers' voices");
+  const ta = h("textarea", { rows: 8, placeholder: "Paste what you copied with 📋 Copy (from this or another copy of Chat TTS)" });
+  let mode = "merge";
+  const seg = () => h("div", { class: "seg" }, [["merge", "Add to mine"], ["replace", "Replace mine"]].map(([k, l]) => h("button", { class: mode === k ? "on" : "", onclick: () => { mode = k; fill(segBox, seg()); } }, l)));
+  const segBox = h("div", {}, seg());
+  fill(m.body, ta, h("div", { class: "row" }, segBox, h("span", { class: "muted small" }, "Viewers whose voice isn't in your list are skipped.")));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => {
+    const r = await act("tts.viewers_import", { text: ta.value, mode }); if (!r) return;
+    m.close(); after(); toast(`Added ${r.added} viewers' voices` + (r.missing.length ? ` - skipped voices you don't have: ${r.missing.slice(0, 4).join(", ")}${r.missing.length > 4 ? "…" : ""}` : ""), 5000);
+  } }, "Paste them in"));
+  setTimeout(() => ta.focus(), 50);
 }
 
 async function editVoiceModal(o, after) {
   // o.add = a library voice to add, or o.name = a voice in the list to change
   let I;
-  if (o.name) I = await act("pack.info", { name: o.name }); else I = { name: "", voice: o.add.id, label: `${o.add.name} · ${o.add.accent}`, rate: 0, pitch: 0, speaker: 0, people: o.add.people, only: [] };
+  if (o.name) I = await act("pack.info", { name: o.name }); else I = { name: "", voice: o.add.id, label: `${o.add.name} · ${o.add.accent}`, rate: 0, pitch: 0, speaker: 0, people: o.add.people, only: [], gain: 100, who: "everyone" };
   if (!I) return;
   const m = modal(o.name ? `Edit '${o.name}'` : "Add a viewer voice");
   const nm = h("input", { type: "text", value: I.name, placeholder: "short name viewers type, e.g. ryan", style: { width: "14em" } });
@@ -2007,18 +2198,25 @@ async function editVoiceModal(o, after) {
   const rl = h("b", {}, `${I.rate > 0 ? "+" : ""}${I.rate}%`), pl = h("b", {}, `${I.pitch > 0 ? "+" : ""}${I.pitch} Hz`);
   rate.oninput = () => rl.textContent = `${rate.value > 0 ? "+" : ""}${rate.value}%`; pitch.oninput = () => pl.textContent = `${pitch.value > 0 ? "+" : ""}${pitch.value} Hz`;
   const spk = I.people > 1 ? h("input", { type: "number", min: 1, max: I.people, value: (I.speaker || 0) + 1, style: { width: "5em" } }) : null;
-  const only = h("input", { type: "text", value: (I.only || []).join(", "), placeholder: "everyone", style: { width: "100%" }, disabled: I.protected });
-  const tryIt = () => act("pack.try", o.name ? { name: o.name, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null } : { name: null, voice: I.voice, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null });
+  const only = h("input", { type: "text", value: (I.only || []).join(", "), placeholder: "nobody in particular", style: { width: "100%" }, disabled: I.protected });
+  const gain = h("input", { type: "range", min: 20, max: 200, step: 10, value: I.gain || 100 }), gl = h("b", {}, `${I.gain || 100}%`);
+  gain.oninput = () => gl.textContent = gain.value + "%";
+  const who = h("select", { disabled: I.protected }, [["everyone", "Everyone"], ["subs", "Subs, VIPs and mods"], ["trusted", "Trusted viewers and mods"]].map(([k, l]) => h("option", { value: k, selected: k === (I.who || "everyone") }, l)));
+  const tryIt = () => act("pack.try", o.name ? { name: o.name, gain: +gain.value, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null } : { name: null, voice: I.voice, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null });
   fill(m.body, h("div", { class: "muted" }, I.label),
     h("div", { class: "sgrid" }, h("div", { class: "lbl" }, "Command name"), h("div", {}, nm, h("span", { class: "muted small", style: { marginLeft: "8px" } }, "viewers type !voice name")),
       h("div", { class: "lbl" }, "Speed"), h("div", { class: "row", style: { margin: 0 } }, rate, rl),
       h("div", { class: "lbl" }, "Pitch"), h("div", { class: "row", style: { margin: 0 } }, pitch, pl),
       spk ? [h("div", { class: "lbl" }, "Person"), h("div", {}, spk, h("span", { class: "muted small" }, ` of ${I.people}`))] : null,
-      o.name ? [h("div", { class: "lbl" }, "Only for"), h("div", {}, only, h("div", { class: "muted small" }, I.protected ? "The default and backup voices are for everyone." : "Twitch usernames, separated by commas - empty = everyone"))] : null),
+      h("div", { class: "lbl" }, "Volume"), h("div", { class: "row", style: { margin: 0 } }, gain, gl, h("span", { class: "muted small" }, "for a voice that's too loud or quiet")),
+      h("div", { class: "lbl" }, "Who can use it"), h("div", {}, who, I.protected ? h("div", { class: "muted small" }, "The default and backup voices are for everyone.") : null),
+      o.name ? [h("div", { class: "lbl" }, "Only for"), h("div", {}, only, h("div", { class: "muted small" }, I.protected ? "" : "Exclusive: Twitch usernames, separated by commas - empty = not exclusive"))] : null),
     h("button", { class: "btn", onclick: tryIt }, "▶ Try it"));
   fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => {
     const r = await act("lib.add", { id: I.voice, name: nm.value, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null, old_name: o.name || null });
     if (!r) return;
+    if (+gain.value !== (I.gain || 100)) await act("pack.gain", { name: r.name, gain: +gain.value });
+    if (!I.protected && who.value !== (I.who || "everyone")) await act("pack.who", { name: r.name, who: who.value });
     if (o.name && !I.protected && only.value.trim() !== (I.only || []).join(", ")) await act("pack.only", { name: r.name, users: only.value });
     m.close(); toast(o.name ? "Saved" : `Added - viewers can type !voice ${r.name}`); after();
   } }, o.name ? "Save" : "Add it"));

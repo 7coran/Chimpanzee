@@ -688,3 +688,34 @@ td { padding-top: 8px; padding-bottom: 8px; }
 .cpc-m { font-size: .8em; color: var(--muted); }
 .advice.warnbox { background: color-mix(in srgb, var(--warn) 10%, var(--field)); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
 .promptbox { margin-top: 8px; } .promptbox textarea { font-size: .92em; }
+
+/* ---------------------------------------------------------------- Chat TTS: settings, voices, viewers */
+.scols { columns: 2 460px; column-gap: var(--gap); }
+.scols > .card { break-inside: avoid; margin-bottom: var(--gap); display: block; }
+.scard h3 { gap: 8px; }
+.scard h3 .muted { font-weight: 400; }
+.sicon { width: 1.4em; text-align: center; }
+.sfield { display: grid; grid-template-columns: minmax(9em, 38%) 1fr; gap: 10px; align-items: center; margin: 7px 0; }
+.sfield .lbl { min-width: 0; color: color-mix(in srgb, var(--fg) 75%, var(--bg)); }
+.sval { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.sval select { max-width: 100%; }
+.toggle.srow { display: flex; margin: 7px 0; }
+.tipdot { color: var(--muted); cursor: help; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 10px; }
+.chip { border: 1px solid var(--border); background: var(--field); color: var(--fg); border-radius: 99px; padding: 4px 11px; cursor: pointer; font-size: .9em; }
+.chip:hover { border-color: var(--accent); }
+.chip.on { background: var(--select); border-color: var(--select); color: var(--selectfg); }
+.chip.on .muted, .chip.on .pill { color: var(--selectfg); }
+[data-skin="native"] .chip, [data-skin="w98"] .chip { border-radius: var(--rsmall); }
+.badge-i { margin-right: 3px; font-size: .9em; cursor: help; }
+table.viewers td { vertical-align: middle; }
+table.viewers td.vpills { white-space: normal; max-width: 260px; }
+table.viewers .pill { margin: 1px 3px 1px 0; }
+.vvol { width: 90px; }
+.vvl { min-width: 3.2em; }
+table.viewers select.small, table.viewers td select { padding-top: 3px; padding-bottom: 3px; }
+.setupvoices { display: flex; flex-direction: column; gap: 4px; }
+.svrow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--rsmall); cursor: pointer; }
+.svrow.on { border-color: var(--select); background: color-mix(in srgb, var(--select) 12%, transparent); }
+table.viewers td:last-child, table.vtable td:last-child { max-width: none; overflow: visible; }
+table.viewers td:last-child select { width: auto; }
