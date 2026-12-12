@@ -1,0 +1,346 @@
+// A stand-in reel that plays in the browser: placeholder face + gameplay art in the chosen layout, with sample
+// captions animated in a caption style. It follows captions.py (how words are grouped, highlighted, coloured
+// and popped in) closely enough to judge a style or a look without rendering anything.
+const W = 1080, H = 1920, BUBBLE = 560, BUBBLE_TOP = 150;
+const SPEAKER_COLORS = ["#FFE600", "#00E5FF", "#7CFF4F", "#FF5CA8", "#FF9F1C", "#B388FF"];
+const TINTS = ["#4FD8FF", "#FF7AB6", "#8CFF5A", "#FFB347", "#C49BFF", "#FF6B6B", "#FFE600"];
+const HYPE = new Set(["no", "what", "bro", "dude", "insane", "crazy", "never", "literally", "dead", "lag", "why", "wait", "huge",
+  "massive", "best", "worst", "actually", "seriously", "omg", "yes", "win", "won", "lost", "lose", "clutch"]);
+const WEAK_END = new Set(["a", "an", "the", "i", "to", "of", "and", "but", "or", "my", "your", "is", "in", "on", "at", "for",
+  "with", "it's", "im", "i'm", "we", "you", "so", "that", "just", "like", "if", "he", "she", "they"]);
+// the sample: two people, one sound, a little shouting
+const SAMPLE = [["S1", "bro did you just jump off the map?"], ["S2", "no no NO that was lag, I swear"], ["EV", "(laughing)"],
+  ["S1", "LAG? you literally pressed jump!"], ["S2", "okay okay... 1v3 clutch incoming"]];
+const NAMES = { S1: "Sam", S2: "Ben" };
+
+function sampleWords() {
+  const out = []; let t = 0.35;
+  for (const [spk, line] of SAMPLE) {
+    if (spk === "EV") { out.push({ w: line, s: t, e: t + 0.9, spk: "S1", ev: true }); t += 1.15; continue; }
+    for (const w of line.split(" ")) { const d = 0.13 + 0.035 * w.length; out.push({ w, s: t, e: t + d, spk }); t += d + 0.06; }
+    t += 0.45;
+  }
+  return out;
+}
+
+const fontsLoaded = new Set();
+export function loadFonts(map) {
+  // map: {"Montserrat Black": "Montserrat-Black.ttf", ...} served from /fonts/
+  const css = [];
+  for (const [name, file] of Object.entries(map || {})) {
+    if (fontsLoaded.has(name)) continue;
+    fontsLoaded.add(name);
+    css.push(`@font-face { font-family: "${name}"; src: url("/fonts/${encodeURIComponent(file)}"); font-display: swap; }`);
+  }
+  if (css.length) { const s = document.createElement("style"); s.textContent = css.join("\n"); document.head.append(s); }
+}
+
+const hex = (c, a = 1) => { const h = (c || "#000000").replace("#", "").padEnd(6, "0"); const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16); return `rgba(${r},${g},${b},${a})`; };
+const onColor = (bg) => { const h = (bg || "#000").replace("#", ""); const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.6 ? "#111111" : "#FFFFFF"; };
+const far = (a, b) => { const x = (a || "#000").replace("#", ""), y = (b || "#000").replace("#", ""); let d = 0; for (const i of [0, 2, 4]) d += Math.abs(parseInt(x.slice(i, i + 2), 16) - parseInt(y.slice(i, i + 2), 16)); return d > 160; };
+
+function panels(layout, ratio) {
+  if (layout === "split_top" || layout === "split_bottom") {
+    const fh = Math.round(H * ratio / 2) * 2, gh = H - fh;
+    return layout === "split_top" ? { face: [0, 0, W, fh], game: [0, fh, W, gh], split: fh } : { face: [0, gh, W, fh], game: [0, 0, W, gh], split: gh };
+  }
+  if (layout === "cam_only") return { face: [0, 0, W, H], game: null, split: H / 2 };
+  if (layout === "face_bubble") return { face: [(W - BUBBLE) / 2, BUBBLE_TOP, BUBBLE, BUBBLE], game: [0, 0, W, H], split: BUBBLE_TOP + BUBBLE, bubble: true };
+  return { face: null, game: [0, 0, W, H], split: H / 2 };
+}
+
+// lines that fit 940 px and max_chars, like captions._split_lines / _fits
+let measureCtx = null;
+function splitLines(words, st) {
+  const size = +st.size || 100, sp = +st.letter_spacing || 0;
+  const ctx = (measureCtx ||= document.createElement("canvas").getContext("2d"));
+  ctx.font = `${size}px "${st.font}", "Montserrat Black", Impact, sans-serif`;
+  const limit = 940 - 2 * (+st.outline || 0), maxChars = Math.max(4, +st.max_chars || 16);
+  const width = (t) => ctx.measureText(t).width + sp * Math.max(0, t.length - 1);
+  const lines = []; let cur = [];
+  words.forEach((w, i) => { const trial = [...cur, i].map((j) => words[j].t).join(" ");
+    if (cur.length && (width(trial) * 1.13 > limit || trial.length > maxChars)) { lines.push(cur); cur = []; } cur.push(i); });
+  if (cur.length) lines.push(cur);
+  if (lines.length === 2 && lines[1].length === 1 && lines[0].length > 2) lines[1].unshift(lines[0].pop());
+  return lines;
+}
+const fits = (words, st) => splitLines(words, st).length <= Math.max(1, +st.max_lines || 2);
+
+export function captionY(layout, ratio, pos) {
+  const p = panels(layout, ratio), LOW = 1340;   // the lower captions stay clear of the apps' buttons and text
+  if (pos === "center") return H / 2;
+  if (layout === "cam_only") return ({ upper: H * 0.22, split: H * 0.62 })[pos] ?? Math.min(LOW, H * 0.74);
+  const [, gy, , gh] = p.game;
+  if (layout === "split_top") return pos === "split" ? p.split : pos === "upper" ? gy + gh * 0.2 : Math.min(LOW, gy + gh * 0.72);
+  if (layout === "split_bottom") return pos === "split" ? p.split : pos === "upper" ? gh * 0.2 : Math.min(LOW, gh * 0.75);
+  if (layout === "face_bubble") return pos === "split" || pos === "upper" ? p.split + 170 : Math.min(LOW, H * 0.72);
+  return pos === "upper" ? H * 0.25 : pos === "split" ? H / 2 : Math.min(LOW, H * 0.72);
+}
+
+// ---------------------------------------------------------------- placeholder art
+const FACE_SVG = `<svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+<defs><radialGradient id="dl" cx="70%" cy="20%" r="80%"><stop offset="0" stop-color="#7a3cff" stop-opacity=".55"/><stop offset="1" stop-color="#7a3cff" stop-opacity="0"/></radialGradient>
+<radialGradient id="dl2" cx="10%" cy="90%" r="70%"><stop offset="0" stop-color="#00d0ff" stop-opacity=".35"/><stop offset="1" stop-color="#00d0ff" stop-opacity="0"/></radialGradient>
+<linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8b796"/><stop offset="1" stop-color="#c9906d"/></linearGradient></defs>
+<rect width="400" height="300" fill="#15131c"/><rect width="400" height="300" fill="url(#dl)"/><rect width="400" height="300" fill="url(#dl2)"/>
+<rect x="250" y="40" width="110" height="70" rx="6" fill="#221e2e"/><rect x="258" y="48" width="94" height="54" rx="3" fill="#2d2840"/>
+<path d="M95 300 C100 225 150 205 200 205 C250 205 300 225 305 300Z" fill="#2b2b38"/>
+<rect x="184" y="182" width="32" height="30" fill="url(#sk)"/>
+<ellipse cx="200" cy="142" rx="50" ry="58" fill="url(#sk)"/>
+<path d="M150 132 C150 88 250 88 250 132 C246 102 226 92 200 92 C174 92 154 102 150 132Z" fill="#3a2a22"/>
+<path d="M146 140 C146 82 254 82 254 140" fill="none" stroke="#111" stroke-width="9"/>
+<rect x="138" y="128" width="20" height="36" rx="8" fill="#151515"/><rect x="242" y="128" width="20" height="36" rx="8" fill="#151515"/>
+<path d="M150 160 Q160 192 186 196" fill="none" stroke="#151515" stroke-width="4"/><circle cx="187" cy="196" r="5" fill="#151515"/>
+<ellipse cx="182" cy="140" rx="5" ry="6" fill="#2a1d18"/><ellipse cx="218" cy="140" rx="5" ry="6" fill="#2a1d18"/>
+<path d="M186 168 Q200 180 214 168" fill="#7a2f2a"/></svg>`;
+const GAME_SVG = `<svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="gs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b6fd6"/><stop offset=".55" stop-color="#f3a76b"/><stop offset="1" stop-color="#f7c98b"/></linearGradient></defs>
+<rect width="640" height="360" fill="url(#gs)"/><circle cx="470" cy="150" r="38" fill="#ffe7a8" opacity=".9"/>
+<path d="M0 230 L90 160 L170 210 L260 140 L360 215 L450 170 L560 225 L640 180 L640 360 L0 360Z" fill="#5b4a7a"/>
+<path d="M0 270 L120 215 L230 260 L330 225 L470 270 L640 235 L640 360 L0 360Z" fill="#3c3157"/>
+<rect x="0" y="292" width="640" height="68" fill="#2a2240"/>
+<rect x="380" y="226" width="26" height="40" rx="4" fill="#d84a5c"/><circle cx="393" cy="218" r="10" fill="#f2c7a5"/>
+<g stroke="#fff" stroke-width="3" opacity=".9"><line x1="320" y1="160" x2="320" y2="172"/><line x1="320" y1="188" x2="320" y2="200"/><line x1="300" y1="180" x2="312" y2="180"/><line x1="328" y1="180" x2="340" y2="180"/></g>
+<rect x="18" y="318" width="150" height="14" rx="7" fill="#000" opacity=".45"/><rect x="21" y="321" width="104" height="8" rx="4" fill="#5df58c"/>
+<circle cx="596" cy="44" r="30" fill="#000" opacity=".4" stroke="#fff" stroke-opacity=".6"/><circle cx="596" cy="44" r="4" fill="#ffd400"/>
+<text x="530" y="330" font-family="sans-serif" font-weight="700" font-size="22" fill="#fff" opacity=".9">30 / 90</text></svg>`;
+
+export class DemoReel {
+  constructor(host, opts = {}) {
+    this.opts = opts;
+    this.root = document.createElement("div"); this.root.className = "demo";
+    this.frame = document.createElement("div"); this.frame.className = "demo-frame";
+    this.stage = document.createElement("div"); this.stage.className = "demo-stage";
+    this.scene = document.createElement("div"); this.scene.className = "demo-scene";   // the picture (zooms)
+    this.caps = document.createElement("div"); this.caps.className = "demo-caps";
+    this.top = document.createElement("div"); this.top.className = "demo-top";       // hook + progress bar
+    this.stage.append(this.scene, this.caps, this.top);
+    this.frame.append(this.stage);
+    this.playBtn = document.createElement("button"); this.playBtn.className = "demo-play"; this.playBtn.title = "Play / pause";
+    this.playBtn.onclick = () => this.toggle();
+    this.badge = document.createElement("div"); this.badge.className = "demo-badge"; this.badge.textContent = "EXAMPLE";
+    this.frame.append(this.playBtn, this.badge);
+    this.root.append(this.frame);
+    host.append(this.root);
+    this.words = sampleWords();
+    this.len = this.words[this.words.length - 1].e + 1.2;
+    this.t = 0; this.playing = true; this.last = performance.now(); this.curChunk = -1;
+    this.style = null; this.look = {};
+    new ResizeObserver(() => this.fit()).observe(this.root);
+    this.off = 0;
+    const loop = (now) => {
+      if (!this.root.isConnected) {          // not on screen (yet, or any more): wait; give up a while after leaving
+        if (this.seen && ++this.off > 300) return;
+        this.last = now; requestAnimationFrame(loop); return;
+      }
+      this.seen = true; this.off = 0;
+      const dt = (now - this.last) / 1000; this.last = now;
+      if (this.playing && this.style) { this.t += dt * (parseFloat(this.look.speed) || 1); if (this.t > this.len) { this.t = 0; this.curChunk = -1; } this.draw(); }
+      requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+  fit() {
+    const r = this.root.getBoundingClientRect();
+    let h = r.height, w = h * 9 / 16;
+    if (w > r.width) { w = r.width; h = w * 16 / 9; }
+    this.frame.style.width = w + "px"; this.frame.style.height = h + "px";
+    this.stage.style.transform = `scale(${w / W})`;
+  }
+  toggle() { this.playing = !this.playing; this.playBtn.classList.toggle("paused", !this.playing); }
+  /** style: a caption style dict (captions.py fields). look: layout, ratio, caption_pos, game_mode, zoom, progress,
+   *  hook, hook_style, sounds, people, speed, chat */
+  set(style, look = {}) {
+    this.style = style; this.look = Object.assign({ layout: "split_top", ratio: 0.4, caption_pos: "split" }, look);
+    this.curChunk = -1; this.prepare(); this.buildScene(); this.fit(); this.draw();
+    // line breaks are measured with the font, so measure again once it has arrived
+    const f = `${+style.size || 100}px "${style.font}"`;
+    if (document.fonts && !document.fonts.check(f)) document.fonts.load(f).then(() => {
+      if (this.style === style) { this.curChunk = -1; this.prepare(); this.draw(); }
+    }).catch(() => {});
+  }
+  // ---- picture
+  buildScene() {
+    const L = this.look, p = panels(L.layout, parseFloat(L.ratio) || 0.4);
+    this.scene.innerHTML = "";
+    const box = (r, cls, inner) => { const d = document.createElement("div"); d.className = cls; Object.assign(d.style, { left: r[0] + "px", top: r[1] + "px", width: r[2] + "px", height: r[3] + "px" }); d.innerHTML = inner || ""; return d; };
+    if (p.game) {
+      if (L.game_mode === "fit_blur") {
+        const g = box(p.game, "demo-game fit");
+        g.innerHTML = `<div class="blur">${GAME_SVG}</div><div class="inner" style="height:${p.game[2] * 9 / 16}px">${GAME_SVG}</div>`;
+        this.scene.append(g);
+      } else this.scene.append(box(p.game, "demo-game", GAME_SVG));
+    }
+    if (p.face) this.scene.append(box(p.face, "demo-face" + (p.bubble ? " bubble" : ""), FACE_SVG));
+    if (L.layout === "split_top" || L.layout === "split_bottom") { const s = document.createElement("div"); s.className = "demo-split"; s.style.top = p.split - 2 + "px"; this.scene.append(s); }
+    this.top.innerHTML = "";
+    if (L.progress === "on" || L.progress === true) { this.bar = document.createElement("div"); this.bar.className = "demo-bar"; this.top.append(this.bar); } else this.bar = null;
+    if (L.hook === "title" || L.hook === true) {
+      const hk = document.createElement("div"); hk.className = "demo-hook " + (L.hook_style || "box");
+      hk.textContent = "HE DID NOT JUST DO THAT";
+      let y = H * 0.14;
+      if (L.layout === "split_bottom") y = H * 0.10;
+      else if (L.layout === "split_top") y = p.face[1] + p.face[3] * 0.16;
+      else if (L.layout === "face_bubble") y = H * 0.06 + 40;
+      hk.style.top = y + "px"; this.hook = hk; this.top.append(hk);
+    } else this.hook = null;
+    if (L.chat === "on") {
+      const c = document.createElement("div"); c.className = "demo-chat"; c.innerHTML = "<b>🔊 viewer_42</b> skill issue";
+      c.style.top = (captionY(L.layout, parseFloat(L.ratio) || 0.4, L.caption_pos) - 300) + "px"; this.chat = c; this.top.append(c);
+    } else this.chat = null;
+  }
+  // ---- words → captions (like captions.chunk_words)
+  prepare() {
+    const st = this.style; if (!st) return;
+    const showSounds = this.look.sounds === "on" || (this.look.sounds === undefined && st.show_sound_tags);
+    const ws = this.words.filter((w) => !w.ev || showSounds).map((w) => {
+      const raw = w.w; let t = raw;
+      if (st.strip_punctuation && !w.ev) t = t.replace(/^["'“”‘’([]+|["'“”‘’)\],.;:!?…]+$/g, "");
+      if (st.uppercase && !w.ev) t = t.toUpperCase();
+      return { ...w, t, raw, punct: (raw.match(/[,.!?…;:]+$/) || [""])[0] };
+    });
+    const per = st.mode === "single" ? 1 : Math.max(1, +st.words_per_caption || 3);
+    const maxChars = Math.max(4, +st.max_chars || 16), lines = Math.max(1, +st.max_lines || 2), budget = maxChars * lines;
+    const chunks = []; let cur = [];
+    for (const w of ws) {
+      if (cur.length) {
+        const prev = cur[cur.length - 1], chars = cur.reduce((a, x) => a + x.t.length + 1, 0) + w.t.length;
+        if (w.spk !== prev.spk || w.ev || prev.ev || w.s - prev.e > 0.7 || cur.length >= per || chars > budget ||
+          (/[.!?…]/.test(prev.punct) && cur.length >= Math.max(1, Math.floor(per / 2))) || (/[,;:]/.test(prev.punct) && cur.length >= 2) ||
+          !fits([...cur, w], st)) { chunks.push(cur); cur = []; }
+      }
+      cur.push(w);
+    }
+    if (cur.length) chunks.push(cur);
+    for (let i = 0; i < chunks.length - 1; i++) {
+      const a = chunks[i], b = chunks[i + 1], last = a[a.length - 1];
+      if (a.length > 1 && WEAK_END.has(last.raw.toLowerCase().replace(/[.,!?]/g, "")) && !last.punct && b[0].spk === last.spk && !b[0].ev && fits([last, ...b], st)) b.unshift(a.pop());
+    }
+    const linger = +st.linger || 0.25;
+    this.chunks = chunks.filter((c) => c.length).map((c, i, all) => {
+      const nxt = all[i + 1] ? all[i + 1][0].s : null;
+      let ce = c[c.length - 1].e + linger; if (nxt != null) ce = Math.min(ce, nxt);
+      return { words: c, s: c[0].s, e: Math.max(ce, c[0].s + 0.12), tilt: st.tilt ? (Math.sin(i * 12.9898) * st.tilt) : 0, emph: this.emphasis(c) };
+    });
+  }
+  emphasis(chunk) {
+    const st = this.style; if (!st.emphasis) return new Set();
+    const out = new Set();
+    chunk.forEach((w, i) => { const core = w.raw.replace(/[^\w']/g, ""), low = core.toLowerCase();
+      if (!core || w.ev) return;
+      if (/!/.test(w.punct) || (core === core.toUpperCase() && /[A-Z]/.test(core) && core.length > 1) || /\d/.test(core) || HYPE.has(low)) out.add(i); });
+    const always = (+st.emphasis_scale || 1) > 1;
+    if (!out.size && (chunk.length >= 3 || always)) {
+      let best = -1, n = 0; chunk.forEach((w, i) => { const l = w.t.replace(/\W/g, "").length; if (!WEAK_END.has(w.raw.toLowerCase().replace(/[.,!?]/g, "")) && l > n) { n = l; best = i; } });
+      if (best >= 0 && n >= (always ? 3 : 6)) out.add(best);
+    }
+    return out;
+  }
+  // ---- one frame
+  draw() {
+    const st = this.style, L = this.look, t = this.t;
+    if (!st || !this.chunks) return;
+    // camera moves
+    let z = 1;
+    if (L.zoom === "push") z = 1 + 0.09 * Math.min(1, t / this.len);
+    else if (L.zoom === "punch") for (const b of [4.2, 8.4]) { const k = Math.max(0, Math.min(1, (t - b + 0.15) / 0.12)) * Math.max(0, Math.min(1, (b + 1.1 - t) / 0.35)); z = Math.max(z, 1 + 0.14 * k); }
+    this.scene.style.transform = `scale(${z})`;
+    if (this.bar) this.bar.style.width = Math.min(1, t / this.len) * 100 + "%";
+    if (this.hook) { const a = t < 2.5 ? 1 : Math.max(0, 1 - (t - 2.5) / 0.15); this.hook.style.opacity = a; this.hook.style.transform = `translateX(-50%) scale(${t < 0.09 ? 0.6 + t / 0.09 * 0.46 : t < 0.16 ? 1.06 - (t - 0.09) / 0.07 * 0.06 : 1})`; }
+    if (this.chat) this.chat.style.opacity = t > 6.5 && t < 9.5 ? 1 : 0;
+    const ci = this.chunks.findIndex((c) => t >= c.s && t < c.e);
+    if (ci < 0) { if (this.curChunk !== -1) { this.caps.innerHTML = ""; this.curChunk = -1; } return; }
+    const c = this.chunks[ci];
+    let active = -1; c.words.forEach((w, i) => { if (t >= w.s) active = i; });
+    if (ci !== this.curChunk) { this.curChunk = ci; this.buildCaption(c, ci); }
+    this.paintWords(c, active, t);
+  }
+  colours(c, ci) {
+    const st = this.style, L = this.look, box = !!st.box;
+    const spk = c.words[0].spk, people = ["S1", "S2"];
+    const sc = SPEAKER_COLORS[people.indexOf(spk) % SPEAKER_COLORS.length] || SPEAKER_COLORS[0];
+    const mode = st.speaker_colors || "none";
+    let text = box ? (st.box_text_color || "#FFFFFF") : st.text_color;
+    if (mode === "text") text = sc;
+    const cyc = st.cycle_colors || [];
+    if (cyc.length && mode !== "text") text = cyc[ci % cyc.length];
+    let high = mode === "highlight" ? sc : st.highlight_color, outl = mode === "outline" ? sc : st.outline_color;
+    if (box) outl = st.box_color || "#000000";
+    const tint = (L.people === undefined ? st.speaker_tint !== false : L.people === "on") && !c.words[0].ev;
+    if (tint && spk === "S2") {
+      const pal = TINTS.filter((x) => far(x, box ? st.box_text_color || "#FFFFFF" : st.text_color) && far(x, st.highlight_color));
+      text = pal[0] || text; high = st.highlight_color; outl = box ? st.box_color || "#000000" : st.outline_color;
+    }
+    return { text, high, outl, sc };
+  }
+  buildCaption(c, ci) {
+    const st = this.style, L = this.look;
+    const y = captionY(L.layout, parseFloat(L.ratio) || 0.4, L.caption_pos || "split");
+    const size = +st.size || 100, bord = +st.outline || 0, shad = +st.shadow || 0;
+    const col = this.colours(c, ci);
+    this.col = col;
+    const cap = document.createElement("div");
+    cap.className = "demo-cap anim-" + (c.words[0].ev ? "none" : st.animation || "none");
+    Object.assign(cap.style, { top: y + "px", fontFamily: `"${st.font}", "Montserrat Black", Impact, sans-serif`, fontSize: size + "px",
+      letterSpacing: (+st.letter_spacing || 0) + "px", transform: `translate(-50%,-50%) rotate(${c.tilt.toFixed(1)}deg)` });
+    // lines: fit 940 px and max_chars like captions._split_lines
+    const lines = splitLines(c.words, st);
+    this.spans = [];
+    const shadows = [];
+    if (shad) shadows.push(`${shad}px ${shad}px 0 ${hex(st.shadow_color || "#000", 1 - (+st.shadow_alpha || 0.5))}`);
+    if (st.soft_shadow && !st.box) shadows.push(`0 ${Math.max(6, size / 12)}px ${Math.max(6, size / 9)}px rgba(0,0,0,.56)`);
+    if (st.glow && !st.box) shadows.push(`0 0 ${Math.max(6, bord * 2.4)}px ${col.high}`, `0 0 ${Math.max(12, bord * 4)}px ${hex(col.high, 0.7)}`);
+    for (const line of lines) {
+      const ld = document.createElement("div"); ld.className = "demo-line";
+      if (st.box) Object.assign(ld.style, { background: hex(st.box_color, 1 - (+st.box_alpha || 0)), padding: `${size * 0.05}px ${Math.max(bord, 8) + size * 0.12}px`, borderRadius: size * 0.12 + "px" });
+      line.forEach((wi, k) => {
+        const w = c.words[wi];
+        const s = document.createElement("span"); s.className = "demo-w" + (w.ev ? " ev" : "");
+        s.textContent = w.t;
+        s._stroke = st.box ? "0" : `${bord * 2}px ${col.outl}`; s._shadow = shadows.join(",");
+        Object.assign(s.style, { color: col.text, webkitTextStroke: s._stroke, textShadow: s._shadow });
+        ld.append(s);
+        // explicit gap: a plain space between inline-blocks collapses to 0 width here
+        if (k > 0) s.style.marginLeft = Math.round(size * (st.highlight_style === "box" && ["highlight", "reveal"].includes(st.mode) ? 0.4 : 0.25)) + "px";
+        this.spans[wi] = s;
+      });
+      cap.append(ld);
+    }
+    // a name over the caption (Duo-style)
+    if (st.speaker_names && !c.words[0].ev) {
+      const n = document.createElement("div"); n.className = "demo-name";
+      Object.assign(n.style, { color: col.sc, fontSize: Math.max(34, size * 0.5) + "px", webkitTextStroke: `${Math.max(3, bord * 0.6) * 2}px #000` });
+      n.textContent = st.uppercase ? NAMES[c.words[0].spk].toUpperCase() : NAMES[c.words[0].spk];
+      cap.prepend(n);
+    }
+    this.caps.innerHTML = ""; this.caps.append(cap);
+  }
+  paintWords(c, active, t) {
+    const st = this.style, col = this.col, size = +st.size || 100, mode = st.mode || "highlight";
+    const hs = +st.highlight_scale || 1;
+    c.words.forEach((w, i) => {
+      const s = this.spans[i]; if (!s) return;
+      let color = col.text, scale = 1, opacity = 1, bg = "", vis = "visible", fill = "";
+      if (c.emph.has(i) && i !== active) color = st.emphasis_color || "#39E75F";
+      if (c.emph.has(i) && (+st.emphasis_scale || 1) !== 1) scale = +st.emphasis_scale;
+      if (w.ev) { scale = 0.7; opacity = 0.88; s.style.fontStyle = st.uppercase ? "normal" : "italic"; }
+      if (mode === "reveal" && i > active) vis = "hidden";
+      if (mode === "dim" && i > active) opacity = 0.4;
+      if (mode === "karaoke" && !w.ev) {
+        const nxt = c.words[i + 1] ? c.words[i + 1].s : Math.max(w.e, c.e - 0.05);
+        const f = Math.max(0, Math.min(1, (t - w.s) / Math.max(0.01, nxt - w.s)));
+        fill = `linear-gradient(90deg, ${col.high} ${f * 100}%, ${color} ${f * 100}%)`;
+      }
+      if (i === active && !w.ev && ["highlight", "reveal", "dim"].includes(mode) && st.highlight_style !== "none") {
+        if (st.highlight_style === "box") { bg = col.high; color = onColor(col.high); }
+        else color = col.high;
+        const since = t - w.s; scale = hs === 1 ? scale : since < 0.055 ? 1 + (hs + 0.1 - 1) * since / 0.055 : since < 0.13 ? hs + 0.1 - 0.1 * (since - 0.055) / 0.075 : hs;
+      }
+      s.style.visibility = vis; s.style.opacity = opacity;
+      s.style.fontSize = scale === 1 ? "" : Math.round(scale * 1000) / 10 + "%";
+      if (fill) { s.style.backgroundImage = fill; s.style.webkitBackgroundClip = "text"; s.style.color = "transparent"; }
+      else { s.style.backgroundImage = ""; s.style.webkitBackgroundClip = ""; s.style.color = color; }
+      if (bg) Object.assign(s.style, { backgroundColor: bg, padding: `${size * 0.04}px ${size * 0.14}px`, borderRadius: size * 0.14 + "px", webkitTextStroke: "0", textShadow: "none" });
+      else Object.assign(s.style, { backgroundColor: "", padding: "", borderRadius: "", webkitTextStroke: s._stroke, textShadow: s._shadow });
+    });
+  }
+}

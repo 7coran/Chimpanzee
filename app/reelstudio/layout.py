@@ -48,7 +48,16 @@ def panels(layout, ratio=0.4):
     return {"face": None, "game": (0, 0, OUT_W, OUT_H), "split_y": OUT_H // 2}
 
 
+# Lower captions stop here: below it TikTok/Shorts/Reels draw the caption text, buttons and progress bar.
+LOWER_MAX = 1340
+
+
 def caption_y(layout, ratio, pos):
+    y = _caption_y(layout, ratio, pos)
+    return min(y, LOWER_MAX) if pos not in ("split", "upper", "center") else y
+
+
+def _caption_y(layout, ratio, pos):
     p = panels(layout, ratio)
     if pos == "center":
         return OUT_H // 2

@@ -34,3 +34,5 @@
   - Updates are checked in place, and the GitHub icon turns green or orange.
   - Backup is now Import and Export, with keys and tokens left out so the file is safe to share.
 - The starting screen has a few one-liners while it loads.
+- **Look preview** plays an example reel (placeholder streamer and game) showing exactly how each look and caption style moves - word pops, highlights, karaoke, outlines, speaker colours. "My clip" still shows it on your own clip.
+- **New caption styles:** Hormozi, Beast, Green Box, Gamer Glow and Soft, plus looks N Hormozi, O Beast and P Gamer Glow. Lower captions now sit clear of TikTok/Shorts buttons, and the Neon and Spotlight styles can be picked again.

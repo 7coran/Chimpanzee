@@ -1,5 +1,13 @@
 // Chimpanzee's new window. Data and actions come from the engine (Python) through /api; nothing here edits files.
 import { Player, fmt, store } from "./player.js";
+import { DemoReel, loadFonts } from "./demo.js";
+
+// every caption style in full (for the moving examples), fetched once and refreshed after a style changes
+let STYLEBOOK = null;
+async function stylebook(refresh) {
+  if (!STYLEBOOK || refresh) { STYLEBOOK = await get("/api/stylebook").catch(() => null); if (STYLEBOOK) loadFonts(STYLEBOOK.fonts); }
+  return STYLEBOOK;
+}
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const h = (tag, attrs = {}, ...kids) => {
@@ -1744,13 +1752,30 @@ function stylesView(el) {
   const wrap = h("div", { class: "styles" }); el.append(wrap);
   const list = h("div", { class: "card slist" }), form = h("div", { class: "card sform" }), prev = h("div", { class: "card preview" });
   wrap.append(list, form, prev);
-  const img = h("img", { alt: "" }), shot = h("div", { class: "shot" }, img), note = h("div", { class: "muted small" });
-  fill(prev, h("h3", {}, "Preview"), shot, h("div", { class: "row" }, h("button", { class: "btn", onclick: () => { nth++; still(); } }, "Show the next caption")), note);
+  // preview: sample captions moving in this style over an example reel; or a frame of one of your clips
+  let onClip = false;
+  const img = h("img", { alt: "" }), shot = h("div", { class: "shot demo-host" }), note = h("div", { class: "muted small" });
+  const demo = new DemoReel(shot);
+  const nextBtn = h("button", { class: "btn small", onclick: () => { nth++; still(); } }, "Next caption");
+  const seg = h("div", { class: "seg" });
+  const drawSeg = () => fill(seg, h("button", { class: onClip ? "" : "on", onclick: () => { onClip = false; drawSeg(); still(); } }, "Example"),
+    h("button", { class: onClip ? "on" : "", onclick: () => { onClip = true; drawSeg(); still(); } }, "My clip"));
+  drawSeg();
+  fill(prev, h("h3", {}, "Preview", h("span", { class: "grow" }), seg), shot, h("div", { class: "row" }, nextBtn), note);
   async function load() { D = await get("/api/styles?id=" + sid).catch(() => null); if (D) { sid = D.id; store.set("styleId", sid); draw(); still(); } }
-  const sact = async (a, args = {}) => { const r = await act(a, { id: sid, ...args }); if (r && r.styles) { D = r; sid = r.id; store.set("styleId", sid); draw(); still(); } };
+  const sact = async (a, args = {}) => { const r = await act(a, { id: sid, ...args }); if (r && r.styles) { D = r; sid = r.id; store.set("styleId", sid); draw(); STYLEBOOK = null; still(); } };
   let t = 0;
-  function still() {
+  async function still() {
     clearTimeout(t);
+    nextBtn.classList.toggle("hidden", !onClip);
+    if (!onClip) {
+      fill(shot, demo.root); shot.classList.add("demo-host");
+      const B = await stylebook(); if (!B || !D) return;
+      demo.set({ ...(B.styles[sid] || {}), ...D.values }, { layout: "split_top", ratio: 0.4, caption_pos: "split" });
+      note.textContent = "Sample captions moving in this style, on an example reel. Two people talk, so you can see speaker colours too.";
+      return;
+    }
+    shot.classList.remove("demo-host"); fill(shot, img);
     t = setTimeout(() => {
       const p = S.snap && (S.snap.projects.find((x) => x.id === S.playing && x.captions === "done") || S.snap.projects.find((x) => x.captions === "done"));
       if (!p) { note.textContent = "Needs a clip with captions to show the style on."; return; }
@@ -1892,21 +1917,30 @@ function lookEditor(el) {
     optsCard.append(grid);
     drawPreview();
   }
-  let mode = "still";
+  // the preview: an example reel (made-up streamer and game) in this look, moving; or this look on your clip
+  let mode = "demo";
   const img = h("img", { alt: "" });
-  const shot = h("div", { class: "shot" }, img);
+  const shot = h("div", { class: "shot demo-host" });
+  const demo = new DemoReel(shot);
   const note = h("div", { class: "muted small" });
+  const lookOf = (v) => ({ layout: v.layout, ratio: v.ratio, caption_pos: v.caption_pos, game_mode: v.game_mode, zoom: v.zoom,
+    progress: v.progress, hook: v.hook, hook_style: v.hook_style, sounds: v.sounds, people: v.people, speed: v.speed, chat: v.chat });
   function drawPreview() {
-    if (prevCard.childElementCount) return;
-    prevCard.append(h("h3", {}, "Preview", h("span", { class: "grow" }),
-      h("div", { class: "seg" }, h("button", { class: "on", "data-m": "still", onclick: (e) => setMode("still", e) }, "Picture"), h("button", { "data-m": "play", onclick: (e) => setMode("play", e) }, "Play it"))),
-      shot, note);
+    if (!prevCard.childElementCount) {
+      prevCard.append(h("h3", {}, "Preview", h("span", { class: "grow" }),
+        h("div", { class: "seg" }, h("button", { class: "on", "data-m": "demo", title: "An example reel in this look - captions, layout and extras, moving", onclick: (e) => setMode("demo", e) }, "Example"),
+          h("button", { "data-m": "still", title: "A frame of one of your clips in this look", onclick: (e) => setMode("still", e) }, "My clip"),
+          h("button", { "data-m": "play", title: "One of your clips in this look, with sound", onclick: (e) => setMode("play", e) }, "Play it"))),
+        shot, note);
+    }
     still();
   }
   function setMode(m, e) {
     mode = m;
     for (const b of e.target.parentElement.children) b.classList.toggle("on", b.dataset.m === m);
     fill(shot);
+    shot.classList.toggle("demo-host", m === "demo");
+    if (m === "demo") { shot.append(demo.root); player.clear(); still(); return; }
     if (m === "still") { shot.append(img); player.clear(); still(); return; }
     shot.append(player.root);
     const p = S.snap && (S.snap.projects.find((x) => x.id === S.playing && x.captions === "done") || S.snap.projects.find((x) => x.captions === "done"));
@@ -1914,7 +1948,13 @@ function lookEditor(el) {
     player.load({ src: withT(`/live.mp4?pid=${p.id}&look=${encodeURIComponent(JSON.stringify(vals))}&r=${Date.now()}`), live: true, title: cur.name, sub: "on " + p.title }, true);
   }
   let stillT = 0;
-  function still() {
+  async function still() {
+    if (mode === "demo") {
+      const B = await stylebook(); if (!B) return;
+      demo.set(B.styles[vals.style_id] || Object.values(B.styles)[0], lookOf(vals));
+      note.textContent = "An example reel in this look (made-up streamer and game). \"My clip\" shows it on one of yours.";
+      return;
+    }
     if (mode !== "still") { if (mode === "play") setMode("play", { target: prevCard.querySelector(".seg button") }); return; }
     clearTimeout(stillT);
     stillT = setTimeout(() => {
@@ -1922,7 +1962,7 @@ function lookEditor(el) {
       const pid = S.playing || "";
       const url = withT(`/api/still?pid=${pid}&look=${encodeURIComponent(JSON.stringify(vals))}&r=${Date.now()}`);
       const im = new Image();
-      im.onload = () => { img.src = url; note.textContent = "A frame of the clip in this look. \"Play it\" plays it with sound."; };
+      im.onload = () => { img.src = url; note.textContent = "A frame of your clip in this look. \"Play it\" plays it with sound."; };
       im.onerror = () => { note.textContent = "Couldn't draw the preview."; };
       im.src = url;
     }, 250);

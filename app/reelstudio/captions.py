@@ -17,7 +17,7 @@ SPEAKER_COLORS = ["#FFE600", "#00E5FF", "#7CFF4F", "#FF5CA8", "#FF9F1C", "#B388F
 FONT_FILES = {
     "Montserrat Black": "Montserrat-Black.ttf", "Montserrat ExtraBold": "Montserrat-ExtraBold.ttf",
     "Poppins Black": "Poppins-Black.ttf", "Poppins ExtraBold": "Poppins-ExtraBold.ttf",
-    "Poppins SemiBold": "Poppins-SemiBold.ttf", "Anton": "Anton-Regular.ttf", "Bangers": "Bangers-Regular.ttf",
+    "Poppins Bold": "Poppins-Bold.ttf", "Poppins SemiBold": "Poppins-SemiBold.ttf", "Anton": "Anton-Regular.ttf", "Bangers": "Bangers-Regular.ttf",
     "Luckiest Guy": "LuckiestGuy-Regular.ttf", "Bebas Neue": "BebasNeue-Regular.ttf",
     "Lilita One": "LilitaOne-Regular.ttf", "Titan One": "TitanOne-Regular.ttf",
 }
@@ -142,6 +142,29 @@ BUILTIN = [
     dict(id="duo_tags", name="Duo Chat", font="Montserrat ExtraBold", size=100,
          mode="highlight", highlight_color="#FFFFFF", outline=9, words_per_caption=4, max_chars=18,
          animation="pop", speaker_colors="text", speaker_names=True, max_lines=1),
+    # Dec 2026: the named looks every clipping app now ships (Submagic, OpusClip, Captions, CapCut templates).
+    # Heavy sans with a thick stroke, 2-3 words, one key word coloured, kept in the middle of the frame.
+    dict(id="hormozi", name="Hormozi", font="Montserrat Black", size=112, uppercase=True,
+         mode="highlight", highlight_color="#FFE600", highlight_scale=1.08, outline=11, shadow=6,
+         words_per_caption=3, max_chars=13, max_lines=2, animation="pop", speaker_colors="none",
+         emphasis=True, emphasis_color="#39E75F", emphasis_scale=1.12, soft_shadow=False),
+    dict(id="mrbeast", name="Beast", font="Titan One", size=126, uppercase=True,
+         mode="highlight", highlight_color="#FFE600", highlight_scale=1.14, outline=13, shadow=7,
+         words_per_caption=2, max_chars=12, max_lines=1, animation="bounce", speaker_colors="none",
+         emphasis=True, emphasis_color="#FF3B3B", letter_spacing=1, soft_shadow=False),
+    dict(id="green_box", name="Green Box", font="Montserrat Black", size=104, uppercase=True,
+         mode="highlight", highlight_style="box", highlight_color="#2BD94F", highlight_scale=1.0, outline=8,
+         shadow=0, words_per_caption=3, max_chars=14, max_lines=2, animation="pop", speaker_colors="none",
+         soft_shadow=True),
+    dict(id="gamer_glow", name="Gamer Glow", font="Bebas Neue", size=162, uppercase=True,
+         text_color="#FFFFFF", mode="highlight", highlight_color="#00F0FF", highlight_scale=1.1, outline=5,
+         outline_color="#1A0638", shadow=0, glow=True, words_per_caption=2, max_chars=14, max_lines=1,
+         animation="slide", speaker_colors="none", letter_spacing=3, emphasis=True, emphasis_color="#FF2BD6",
+         soft_shadow=False),
+    dict(id="soft_minimal", name="Soft", font="Poppins Bold", size=80, uppercase=False,
+         mode="highlight", highlight_style="none", outline=0, shadow=0, words_per_caption=4, max_chars=22,
+         max_lines=1, animation="fade", linger=0.4, speaker_colors="none", strip_punctuation=True,
+         soft_shadow=True),
 ]
 # a few words on each built-in look (the side-by-side comparison shows these)
 STYLE_NOTES = {"bold_pop": "spoken word turns yellow", "highlight_box": "box jumps to each word",
@@ -150,9 +173,12 @@ STYLE_NOTES = {"bold_pop": "spoken word turns yellow", "highlight_box": "box jum
                "minimal": "small and plain", "subtitle": "sentences on a dark band", "bubble": "round, bouncy",
                "tiktok": "black on white boxes", "neon": "glowing", "rainbow": "new colour each time",
                "big_word": "key words huge", "spotlight": "the rest fades back", "story": "sentences, speaker colours",
-               "duo_tags": "names and colours"}
+               "duo_tags": "names and colours", "hormozi": "stacked, key word green",
+               "mrbeast": "chunky, bouncy, red key word", "green_box": "green box on each word",
+               "gamer_glow": "tall neon, glowing", "soft_minimal": "lowercase, no outline"}
 # styles that were removed: anything still using them gets the closest one that's left
-RETIRED = {"two_tone": "bold_pop", "neon": "beast", "spotlight": "minimal", "gamer_rgb": "comic",
+# ("neon" and "spotlight" were retired once and later brought back, so they are not listed here)
+RETIRED = {"two_tone": "bold_pop", "gamer_rgb": "comic",
            "classic_box": "minimal"}
 
 BAD_WORDS = {"fuck", "fucking", "fucked", "fucker", "motherfucker", "shit", "shitting", "bullshit",
