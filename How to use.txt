@@ -89,15 +89,14 @@ stream; a channel link shows its clips.
 LOOK TAB (Clips -> Look): not A/B testing? Set your look there - captions, layout, face size, gameplay,
 zooms, progress bar, title, pauses, sound labels. "Show me" previews it on your newest clip (or a sample).
 "Save as my look" and every new reel uses it.
-HIGHLIGHTS VIDEO (Past streams -> pick a stream -> Highlights video): one widescreen video of the stream's
+HIGHLIGHTS VIDEO (Get clips -> Whole streams -> pick one -> Highlights video): one widescreen video of the stream's
 best moments in order, with subtitles (each person in their colour, sounds in small brackets).
 SOUND LABELS: sounds like (laughing), (screaming), (explosion) are named in small text. It's a best guess -
 clear sounds are reliable, close ones (groan/sigh) less so. Wordless voice shows as (indistinct).
 MY CLIPS: this session's clips first; earlier ones are folded under "Earlier" and "Older". Click the ▶ in
 "Where it's at" to play a clip's video (a menu if it has several: its reel, each account's version,
 side-by-side comparisons).
-PAST STREAMS (Get clips -> Past streams..., or Find moments -> Get a stream from Twitch...): the
-channel's full past broadcasts. "Find the best moments" listens to a stream's sound and reads its chat
+WHOLE STREAMS (bottom of Get clips): the channel's full past broadcasts. "Find the best moments" listens to a stream's sound and reads its chat
 (no video download), then makes reels from the best bits. "Download whole stream" gets the full video
 and opens it in Find moments to pick by hand.
 FACE SIZE: 1/4, 1/3, 2/5, half, 3/5 - per clip in Edit -> Layout, or for a look in its preset (Edit...).

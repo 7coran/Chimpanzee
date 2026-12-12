@@ -114,6 +114,9 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
             "device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": n_spk}
     sep_id = settings.get("separator", "none")
     diar_id = settings.get("diar_engine", "sherpa")
+    if diar_id not in ("none", "") and ENGINES.get(diar_id, {}).get("group") and \
+            not envs.is_installed(group_of(diar_id)):
+        diar_id = "sherpa" if envs.is_installed(group_of("sherpa")) else "none"   # optional: never blocks
     align_id = settings.get("aligner", "none")
     # check installs up front so the user isn't told halfway through
     need_diar = n_spk != 1 and not asr.get("speakers")
@@ -170,7 +173,13 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
             for w in words:
                 w["spk"] = "S1"
         elif not has_spk and diar_id != "none":
-            res2 = run_worker(diar_id, "diar", asr_audio, opts, work, sub(base), cancel, on_line, hf)
+            try:
+                res2 = run_worker(diar_id, "diar", asr_audio, opts, work, sub(base), cancel, on_line, hf)
+            except Exception as e:
+                if diar_id == "sherpa" or not envs.is_installed(group_of("sherpa")):
+                    raise
+                log.warning("%s failed (%s) - using the quick detector instead", diar_id, e)
+                res2 = run_worker("sherpa", "diar", asr_audio, opts, work, sub(base), cancel, on_line, hf)
             words = assign_speakers(words, res2.get("turns") or [])
             base += span
         elif not has_spk:

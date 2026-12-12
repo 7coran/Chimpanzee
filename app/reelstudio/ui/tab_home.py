@@ -187,10 +187,6 @@ class HomeTab:
             self.channel.get().strip() or None))
         sc.pack(side="left")
         tip(sc, "The clips made during the channel's current (or last) stream, ready to review and post.")
-        ps = ttk.Button(go, text="Past streams…", command=lambda: self.app.streams(self.channel.get().strip()))
-        ps.pack(side="left", padx=(8, 0))
-        tip(ps, "The channel's full past streams: let it find the best moments and make reels, or download a "
-                "whole stream.")
         ttk.Label(go, text="Check by itself").pack(side="left", padx=(24, 6))
         self.auto = tk.StringVar(value=next((n for n, h in AUTO if h == int(s.get("auto_check_hours") or 0)), "Off"))
         cb = ttk.Combobox(go, textvariable=self.auto, state="readonly", width=14, values=[n for n, _ in AUTO])
@@ -199,6 +195,14 @@ class HomeTab:
         tip(cb, "While Reel Studio is open, run 'Import and post' by itself this often.")
         self.next_lbl = ttk.Label(go, style="Muted.TLabel")
         self.next_lbl.pack(side="left", padx=8)
+
+        # ---- past streams, right here
+        from .streams import StreamsPanel
+        sp = ttk.LabelFrame(f, text=" Whole streams ", padding=8)
+        sp.pack(fill="both", expand=True, pady=(14, 0))
+        self.streams_panel = StreamsPanel(sp, app)
+        self.streams_panel.frame.pack(fill="both", expand=True)
+        app.root.after(1500, self.streams_panel.load)
 
         # ---- activity
         # recent clips have their own tab (Clips -> Recent)
@@ -246,6 +250,9 @@ class HomeTab:
             return
         self.channel.set(name)
         self.app.settings.set("twitch_channel", name)
+        if hasattr(self, "streams_panel") and name != getattr(self, "_streams_for", None):
+            self._streams_for = name
+            self.streams_panel.load()
         if name and hasattr(self.app, "stream_watch"):
             self.app.stream_watch.watch(name)
 

@@ -161,9 +161,13 @@ class ClipsTab:
         self.tree.configure(cursor="hand2" if hand else "")
 
     def _double(self, e):
-        if self.tree.identify_column(e.x) == "#5" and self.renders(self.tree.identify_row(e.y)):
-            return "break"
         row = self.tree.identify_row(e.y)
+        if row in getattr(self, "stream_rows", {}):
+            self.app.show_tab("moments")
+            self.app.moments.open_vod(self.stream_rows[row])
+            return "break"
+        if self.tree.identify_column(e.x) == "#5" and self.renders(row):
+            return "break"
         if row in self.app.projects:
             self.edit_selected()
 
@@ -190,6 +194,41 @@ class ClipsTab:
         if added >= self.session_start - 60:
             return ""
         return "earlier" if added >= _t.time() - 7 * 86400 else "older"
+
+    def _streams(self):
+        """Whole streams you've downloaded (Get clips → Download whole stream, or opened in Find moments)."""
+        from .. import importer
+        found = {}
+        try:
+            root = importer.clips_dir(self.app.settings)
+            for f in root.glob("*/Streams/*.mp4"):
+                found[str(f)] = f
+        except Exception:
+            pass
+        try:
+            for r in (self.app.moments.settings.get("recent") or [])[:10]:
+                path = r if isinstance(r, str) else (r or {}).get("path", "")
+                if path and Path(path).exists():
+                    found.setdefault(str(Path(path)), Path(path))
+        except Exception:
+            pass
+        return sorted(found.values(), key=lambda f: -f.stat().st_mtime)
+
+    def _fill_streams(self, n_top):
+        from .. import importer
+        streams = self._streams()
+        self.stream_rows = {}
+        if self.tree.exists("streams"):
+            self.tree.delete("streams")
+        if not streams:
+            return
+        self.tree.insert("", n_top, iid="streams", text=f"Whole streams you've downloaded ({len(streams)})",
+                         open=False, tags=("group",))
+        for i, f in enumerate(streams):
+            iid = f"stream{i}"
+            self.stream_rows[iid] = str(f)
+            self.tree.insert("streams", "end", iid=iid, text=f.stem[:90], values=(
+                "—", "", "", importer.ago(f.stat().st_mtime), "Whole stream · double-click to find moments ▶", "—"))
 
     def refresh(self):
         want = self._order()
@@ -220,6 +259,8 @@ class ClipsTab:
                 self.tree.move(pid, g, k)
             pos[g] = k + 1
         n_top = pos[""]
+        self._fill_streams(n_top)
+        n_top += 1 if self.tree.exists("streams") else 0
         for j, (g, _, _) in enumerate(self.GROUPS):
             if self.tree.exists(g):
                 self.tree.move(g, "", n_top + j)

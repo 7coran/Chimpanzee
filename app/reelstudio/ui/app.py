@@ -105,7 +105,10 @@ class App:
         self.presets_tab = PresetsTab(self.windows["presets"], self)
         self.presets_tab.frame.pack(fill="both", expand=True)
         from ..moments.ui.app import App as MomentsApp
-        self.moments = MomentsApp(self, self.cnb)
+        # Find moments (picking moments in a downloaded stream by hand) opens in its own window
+        self.windows["moments"] = self._tool_window("Find moments in a stream", (1400, 900))
+        self.moments = MomentsApp(self, self.windows["moments"])
+        self.moments.frame.pack(fill="both", expand=True)
         self.home = HomeTab(self.cnb, self)
         self.tts_frame = ttk.Frame(self.nb, padding=(6, 2, 6, 6))
         self.tts = None
@@ -131,7 +134,6 @@ class App:
                      "edit": (self.edit.frame, "Edit", self.cnb),
                      "look": (self.look.frame, "Look", self.cnb),
                      "upload": (self.upload_box, "Upload", self.cnb),
-                     "moments": (self.moments.frame, "Find moments in VODs", self.cnb),
                      "settings": (self.settings_tab.frame, "General", self.snb),
                      "engines": (self.engines.frame, "Speech engines", self.snb)}
         self.mains = {"tts": (self.tts_frame, "Chat TTS"), "clipsbox": (self.clips_box, "Clips"),
@@ -199,7 +201,7 @@ class App:
              "look": ("Step 3 · How your reels look. Set it once.", "upload"),
              "upload": ("Step 4 · Tick where reels go and the preset each account uses. Test two versions "
                         "below.", None),
-             "moments": ("Extra · Find clip-worthy moments in a whole stream; they land in My clips.", "clips")}
+}
     ALIASES = {"accounts": "upload", "ab": "upload", "recent": "clips"}
 
     def _size_upload(self):
@@ -341,6 +343,7 @@ class App:
         t.add_command(label="Caption styles", command=lambda: self.show_tab("styles"))
         t.add_command(label="Who's-talking test…", command=self.speaker_test)
         t.add_command(label="Past streams…", command=self.streams)
+        t.add_command(label="Find moments in a stream…", command=lambda: self.show_tab("moments"))
         t.add_command(label="Speech engines", command=lambda: self.show_tab("engines"))
         t.add_command(label="A/B tests", command=lambda: self.show_tab("ab"))
         t.add_separator()
@@ -689,9 +692,7 @@ class App:
         aid = s.get("asr_engine") if s.get("asr_engine") in ENGINES else "cohere2"
         asr = ENGINES.get(aid, {})
         ids = [aid] if asr.get("tier") != "cloud" else []
-        for k in ("separator", "diar_engine", "aligner"):
-            if k == "diar_engine" and (asr.get("speakers") or int(s.get("num_speakers") or 0) == 1):
-                continue   # the speech engine labels speakers itself / only one person talking
+        for k in ("separator", "aligner"):   # who's-talking isn't checked: captions fall back to Quick
             if s.get(k) not in (None, "none", "auto"):
                 ids.append(s.get(k))
         for eid in ids:
@@ -699,18 +700,50 @@ class App:
             if g and not envs.is_installed(g):
                 raise transcribe.EngineMissing(eid)
 
-    def offer_install(self, eid):
+    def offer_install(self, eid, then=None, importing=False):
+        """Offer what captions need. The speech engine comes with pyannote (who's talking) as the recommended
+        pair; you can say no to pyannote and clips still work (the quick detector is used)."""
         info = ENGINES.get(eid, {})
         g = group_of(eid)
         if not g:
             return
         if any(j.title.endswith(GROUPS[g]["label"]) for j in self.jobs.active(lane="install")):
             return
-        if messagebox.askyesno(APP_NAME, f"{info.get('name', eid)} isn't installed yet.\n\n"
-                                         f"Install it now? ({GROUPS[g].get('size', '')}, downloaded once.)\n\n"
-                                         "Other engines are under Tools → Transcription engines."):
-            self.install_group(g)
-            self.show_tab("engines")
+        want_pya = eid != "pyannote" and not envs.is_installed("pyannote")
+        if want_pya:
+            ans = messagebox.askyesnocancel(
+                APP_NAME, f"Captions need {info.get('name', eid)} ({GROUPS[g].get('size', '')}, downloaded once)."
+                          f"\n\nRecommended with it: pyannote, the best at telling voices apart "
+                          f"({GROUPS['pyannote'].get('size', '')}, needs a free Hugging Face sign-in).\n\n"
+                          "Yes = install both (recommended)\nNo = just the captions\nCancel = not now")
+            if ans is None:
+                return
+        elif not messagebox.askyesno(APP_NAME, f"{info.get('name', eid)} isn't installed yet "
+                                               f"({GROUPS[g].get('size', '')}, downloaded once).\n\nInstall it now?"
+                                               + ("\n\nThe import starts when it's done." if importing else "")):
+            return
+        else:
+            ans = False
+        if ans:
+            self.install_pyannote()
+        self.install_group(g, then=then)
+
+    def install_pyannote(self, then=None):
+        """pyannote, made the speaker detector once it's in (needs a Hugging Face sign-in to run)."""
+        if not self.settings.api_key("huggingface"):
+            from .speech_picker import HFDialog
+            HFDialog(self, need_pyannote=True)
+
+        def done():
+            self.settings.set("diar_engine", "pyannote")
+            try:
+                self.settings_tab.refresh()
+            except Exception:
+                pass
+            if then:
+                then()
+
+        self.install_group("pyannote", then=done)
 
     def install_group(self, group, then=None):
         def work(job, progress):
@@ -768,15 +801,16 @@ class App:
         self.jobs.submit("render", title, work, pid, done, fail)
 
     def streams(self, channel=None, vod=None):
-        from .streams import StreamsWindow
+        """Past streams live on Get clips."""
+        self.show_tab("home")
+        self.root.lift()
         if vod:
-            StreamsWindow(self, vod["channel"], vods=[vod])
+            self.home.streams_panel.add_vod(vod)
             return
-        ch = channel or self.home.channel.get().strip() or self.settings.get("twitch_channel") or ""
-        if not ch:
-            messagebox.showinfo(APP_NAME, "Type the Twitch channel on Get clips first.")
-            return
-        StreamsWindow(self, ch)
+        if channel and channel != self.home.channel.get().strip():
+            self.home.channel.set(channel)
+            self.home._tidy_channel()
+        self.home.streams_panel.load()
 
     def speaker_test(self):
         from .speaker_test import SpeakerTest
@@ -818,7 +852,8 @@ class App:
 
     def render_every_style(self, pid):
         """The clip in every caption style (nothing else changed), side by side in one video."""
-        v = [(str(i + 1), st["name"].split(" (")[0], (st["name"].split(" (", 1) + [""])[1].rstrip(")"),
+        from ..captions import STYLE_NOTES
+        v = [(str(i + 1), st["name"].split(" (")[0], STYLE_NOTES.get(st["id"], ""),
               {"style_id": st["id"], "captions_on": True}) for i, st in enumerate(self.styles)]
         self._render_variants(pid, v, "all caption styles")
 
@@ -962,11 +997,7 @@ class App:
         try:
             self._check_engines()
         except transcribe.EngineMissing as e:
-            g = group_of(e.engine)
-            if g and messagebox.askyesno(APP_NAME, f"Captions need {ENGINES.get(e.engine, {}).get('name', e.engine)}, "
-                                                   f"which isn't installed yet ({GROUPS[g].get('size', '')}, "
-                                                   "downloaded once).\n\nInstall it now and then import?"):
-                self.install_group(g, then=lambda: self.start_import(opts))
+            self.offer_install(e.engine, then=lambda: self.start_import(opts), importing=True)
             return
         if opts["accounts"] and not opts.get("review"):
             out = [a["label"] for a in self.accounts if a["id"] in opts["accounts"] and not a.get("signed_in")]

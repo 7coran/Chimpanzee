@@ -33,54 +33,54 @@ STARTERS = [
     {"letter": "A", "name": "Tall Yellow", "sites": ["all"],
      "why": "Two tall words at a time, the spoken one turns yellow. Face on top, gameplay below, white title box.",
      "settings": _p("condensed", layout="split_top", ratio=0.4, caption_pos="split", hook_style="box")},
-    {"letter": "B", "name": "Karaoke + bar", "sites": ["all"],
+    {"letter": "B", "name": "Karaoke", "sites": ["all"],
      "why": "Yellow sweeps across each word like a sing-along; a bar along the top shows how long is left. "
             "Smaller face, more gameplay.",
      "settings": _p("karaoke", layout="split_top", ratio=0.33, caption_pos="split", progress=True,
                     hook_style="bold")},
-    {"letter": "C", "name": "Calm subtitles", "sites": ["all"],
+    {"letter": "C", "name": "Subtitles", "sites": ["all"],
      "why": "Whole sentences on a dark band near the bottom, like TV. Half face, half gameplay, and the whole game "
             "picture is shown on a blurred background instead of zoomed in.",
      "settings": _p("subtitle", layout="split_top", ratio=0.5, game_mode="fit_blur", caption_pos="lower")},
-    {"letter": "D", "name": "Face bubble", "sites": ["all"],
+    {"letter": "D", "name": "Face Bubble", "sites": ["all"],
      "why": "Gameplay fills the screen with the streamer in a round bubble; a purple box jumps to each word. "
             "Best when the game is the show.",
      "settings": _p("highlight_box", layout="face_bubble", caption_pos="center", hook_style="red")},
-    {"letter": "E", "name": "Who's talking", "sites": ["all"],
+    {"letter": "E", "name": "Who's Talking", "sites": ["all"],
      "why": "Each person's words in their own colour. Half and half split so both faces read clearly. "
             "Best for chats with guests.",
      "settings": _p("duo_tags", layout="split_top", ratio=0.5, caption_pos="split", hook_style="bold")},
-    {"letter": "F", "name": "Slow push-in", "sites": ["all"],
+    {"letter": "F", "name": "Push-in", "sites": ["all"],
      "why": "The picture slowly pushes in over the whole clip, building tension; a full line fills in word by "
             "word. Good for stories.",
      "settings": _p("beast", layout="split_top", ratio=0.4, zoom="push", caption_pos="split", hook_style="red")},
-    {"letter": "G", "name": "Punch-in zooms", "sites": ["all"],
+    {"letter": "G", "name": "Punch-in", "sites": ["all"],
      "why": "Snaps in close on the loudest moments (shouts, laughs, reactions), with tilted comic lettering. "
             "Loud and fun.",
      "settings": _p("comic", layout="split_top", ratio=0.4, zoom="punch", caption_pos="split", hook_style="bold")},
-    {"letter": "H", "name": "Game on top", "sites": ["all"],
+    {"letter": "H", "name": "Game on Top", "sites": ["all"],
      "why": "Flipped: gameplay on top, face below, with round bouncy pink-highlight captions and a progress bar.",
      "settings": _p("bubble", layout="split_bottom", ratio=0.4, caption_pos="split", progress=True,
                     hook_style="box")},
-    {"letter": "I", "name": "TikTok classic", "sites": ["all"],
+    {"letter": "I", "name": "TikTok", "sites": ["all"],
      "why": "Black text on white boxes, normal case - the look of text typed in the TikTok app. Feels native, "
             "not edited.",
      "settings": _p("tiktok", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box")},
-    {"letter": "J", "name": "Neon bubble", "sites": ["all"],
+    {"letter": "J", "name": "Neon", "sites": ["all"],
      "why": "Glowing cyan captions, face in a bubble over the whole game picture on a blurred background, and a "
             "slow push-in.",
      "settings": _p("neon", layout="face_bubble", game_mode="fit_blur", zoom="push", caption_pos="center",
                     hook_style="bold")},
-    {"letter": "K", "name": "Rainbow hype", "sites": ["all"],
+    {"letter": "K", "name": "Rainbow", "sites": ["all"],
      "why": "Two big words at a time in a new colour every time, bouncing in, plus zoom-ins on the big moments "
             "and a progress bar. Maximum energy.",
      "settings": _p("rainbow", layout="split_top", ratio=0.33, zoom="punch", progress=True, caption_pos="split",
                     hook_style="red")},
-    {"letter": "L", "name": "Big words", "sites": ["all"],
+    {"letter": "L", "name": "Big Words", "sites": ["all"],
      "why": "Normal-size captions where the key words (shouts, numbers, swears, hype words) blow up big in red. "
             "Small face, lots of gameplay.",
      "settings": _p("big_word", layout="split_top", ratio=0.33, caption_pos="split", hook_style="box")},
-    {"letter": "M", "name": "Story subtitles", "sites": ["all"],
+    {"letter": "M", "name": "Story", "sites": ["all"],
      "why": "Proper subtitles like a long-form gaming channel: full sentences in normal case, each person in "
             "their own colour, sounds in small brackets (laughing), (explosion). No pauses cut.",
      "settings": _p("story", layout="split_top", ratio=0.4, caption_pos="lower", hook_style="box",
@@ -97,10 +97,18 @@ def fits(p, platform):
     return "all" in sites or platform in sites
 
 
+# names the ready-made presets had before (renamed in place, so accounts keep theirs)
+RENAMED = {'Karaoke + bar': 'Karaoke', 'Calm subtitles': 'Subtitles', 'Face bubble': 'Face Bubble', "Who's talking": "Who's Talking", 'Slow push-in': 'Push-in', 'Punch-in zooms': 'Punch-in', 'Game on top': 'Game on Top', 'TikTok classic': 'TikTok', 'Neon bubble': 'Neon', 'Rainbow hype': 'Rainbow', 'Big words': 'Big Words', 'Story subtitles': 'Story'}
+
+
 def load():
     data = load_json(FILE, None)
     if not isinstance(data, list) or {p.get("name") for p in data} <= OLD_STARTERS:
         data = [dict(p, settings=dict(p["settings"])) for p in STARTERS]   # first run, or only the old starters
+        save(data)
+    elif any(p.get("name") in RENAMED for p in data):
+        for p in data:
+            p["name"] = RENAMED.get(p.get("name"), p.get("name"))
         save(data)
     elif {p.get("name") for p in data} & {st["name"] for st in STARTERS}:
         # the ready-made set from an earlier version: add any new ready-made ones in their own letters

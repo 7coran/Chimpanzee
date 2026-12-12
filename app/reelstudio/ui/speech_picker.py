@@ -21,10 +21,12 @@ CHOICES = [
 ]
 NOT_RECOMMENDED = ""
 
-WHO = [("sherpa", "Quick (no account needed)",
-        "Good for a streamer plus one or two friends. Runs on the processor."),
-       ("pyannote", "pyannote — best at telling voices apart",
-        "Better with several people talking over each other. Needs a free Hugging Face sign-in (below).")]
+WHO = [("pyannote", "pyannote — best at telling voices apart (recommended)",
+        "The best open model for who's talking, even with people talking over each other. Uses your graphics "
+        "card. Needs a free Hugging Face sign-in and its terms accepted once (links below)."),
+       ("sherpa", "Quick (no account needed)",
+        "Fine for a streamer plus one or two friends. Runs on the processor.")]
+TERMS_URL = "https://huggingface.co/pyannote/speaker-diarization-community-1"
 
 
 def installed(eid):
@@ -58,6 +60,9 @@ class SpeechPicker(ttk.LabelFrame):
         cb = ttk.Combobox(self, textvariable=self.who, state="readonly", width=46, values=[w[1] for w in WHO])
         cb.grid(row=4, column=1, sticky="w", padx=8, pady=(10, 0))
         cb.bind("<<ComboboxSelected>>", lambda e: self._pick_who())
+        self.who_state = ttk.Label(self)
+        self.who_state.grid(row=4, column=2, sticky="w", pady=(10, 0))
+        self.who_btn = ttk.Button(self, text="Install", style="Accent.TButton", command=self._install_who)
         self.who_desc = ttk.Label(self, wraplength=620, justify="left")
         self.who_desc.grid(row=5, column=1, columnspan=3, sticky="w", padx=8, pady=(2, 0))
         hf = ttk.Frame(self)
@@ -66,6 +71,9 @@ class SpeechPicker(ttk.LabelFrame):
         self.hf_lbl.pack(side="left")
         ttk.Button(hf, text="Hugging Face sign-in…", command=lambda: HFDialog(app, on_done=self.refresh)).pack(
             side="left", padx=8)
+        tl = ttk.Label(hf, text="Accept pyannote's terms (once)", style="Link.TLabel", cursor="hand2")
+        tl.pack(side="left", padx=(4, 0))
+        tl.bind("<Button-1>", lambda e: webbrowser.open(TERMS_URL))
         lk = ttk.Label(hf, text="Which tells voices apart best? Test it", style="Link.TLabel", cursor="hand2")
         lk.pack(side="left", padx=(12, 0))
         lk.bind("<Button-1>", lambda e: app.speaker_test())
@@ -99,9 +107,17 @@ class SpeechPicker(ttk.LabelFrame):
             e = ENGINES.get(self.app.settings.get("asr_engine"), {})
             self.desc.configure(text=f"Using {e.get('name', '?')} (picked under Speech engines). {e.get('tested', '')}")
         diar = self.app.settings.get("diar_engine")
-        w = next((x for x in WHO if x[0] == diar), WHO[0])
+        w = next((x for x in WHO if x[0] == diar), WHO[1])
         self.who.set(w[1])
         self.who_desc.configure(text=w[2])
+        ok = installed(w[0])
+        g = GROUPS.get(group_of(w[0]) or "", {})
+        self.who_state.configure(text="Installed" if ok else f"Not installed ({g.get('size', '')})",
+                                 style="Ok.TLabel" if ok else "Warn.TLabel")
+        if ok:
+            self.who_btn.grid_forget()
+        else:
+            self.who_btn.grid(row=4, column=3, sticky="w", padx=6, pady=(10, 0))
         tok = self.app.settings.api_key("huggingface")
         self.hf_lbl.configure(text="Hugging Face: signed in" if tok else "Hugging Face: not signed in "
                                    "(only needed for pyannote)", style="Ok.TLabel" if tok else "Muted.TLabel")
@@ -127,6 +143,16 @@ class SpeechPicker(ttk.LabelFrame):
         if g:
             self.app.install_group(g, then=self.refresh)
             self.state_lbl.configure(text="Installing… (see the bottom of the window)", style="Muted.TLabel")
+
+    def _install_who(self):
+        w = next((x for x in WHO if x[1] == self.who.get()), WHO[0])
+        if w[0] == "pyannote" and not self.app.settings.api_key("huggingface"):
+            HFDialog(self.app, on_done=self.refresh, need_pyannote=True)
+        g = group_of(w[0])
+        if g:
+            self.app.install_group(g, then=self.refresh)
+            self.who_state.configure(text="Installing… (see the bottom of the window)", style="Muted.TLabel")
+            self.who_btn.grid_forget()
 
     def _pick_who(self):
         w = next(x for x in WHO if x[1] == self.who.get())

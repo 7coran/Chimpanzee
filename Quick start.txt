@@ -15,8 +15,12 @@ AFTER STREAM
 A window shows the clips from your stream. Tick the good ones, press Post ticked.
 Or: Clips > Get clips > Get the best and post.
 Hands-free: set "Check by itself" to every few hours.
-No clips from viewers? Get clips > Past streams > pick a stream > Find the best moments.
+No clips from viewers? Get clips > Whole streams (at the bottom) > pick one > Find the best moments.
 Got a link? Paste it at the top of Get clips.
+
+CAPTIONS
+The first time, it offers to install the captions engine with pyannote (tells voices apart). Say yes to both.
+pyannote needs a free Hugging Face sign-in - Settings > General shows the button and the link.
 
 TESTING LOOKS (A/B)
 Two or three accounts on the same site? Give each one a different preset (Upload > Change preset).

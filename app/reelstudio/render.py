@@ -320,6 +320,20 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         shutil.rmtree(d, ignore_errors=True)
 
 
+def _fit(text, n):
+    """Shorten a note to n characters at a ' · ' or word boundary (no half words off the edge)."""
+    if len(text) <= n:
+        return text
+    parts = text.split(" · ")
+    out = ""
+    for p in parts:
+        nxt = f"{out} · {p}" if out else p
+        if len(nxt) > n:
+            break
+        out = nxt
+    return out or text[:n].rsplit(" ", 1)[0]
+
+
 def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None, notes=None):
     """Several renders of one clip side by side in one video, in two rows with space between them and each
     one's name in a banner above it, for comparing presets at a glance. Sound comes from the first one."""
@@ -342,7 +356,7 @@ def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None,
             letter, _, name = lab.partition("  ")
             (d / f"l{i}.txt").write_text(letter.strip(), encoding="utf-8")
             (d / f"n{i}.txt").write_text(name.strip() or lab, encoding="utf-8")
-            (d / f"d{i}.txt").write_text(((notes or [""] * n)[i] or "")[:40], encoding="utf-8")
+            (d / f"d{i}.txt").write_text(_fit(((notes or [""] * n)[i] or ""), 30), encoding="utf-8")
             parts.append(
                 f"[{i}:v]scale={tw}:{th}:flags=lanczos,setsar=1,fps=60,"
                 f"tpad=stop_mode=clone:stop_duration={dur - durs[i] + 0.1:.3f},"
@@ -350,8 +364,8 @@ def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None,
                 f"drawbox=x=10:y=12:w=50:h=50:color=0xFFD400:t=fill,"
                 f"drawtext=fontfile=fonts/Poppins-Black.ttf:textfile=l{i}.txt:fontsize=36:fontcolor=0x111111:"
                 f"x=10+(50-tw)/2:y=12+(50-th)/2,"
-                f"drawtext=fontfile=fonts/Poppins-Bold.ttf:textfile=n{i}.txt:fontsize=23:fontcolor=white:x=70:y=12,"
-                f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=d{i}.txt:fontsize=15:fontcolor=0xB8B8C4:"
+                f"drawtext=fontfile=fonts/Poppins-Bold.ttf:textfile=n{i}.txt:fontsize=24:fontcolor=white:x=70:y=12,"
+                f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=d{i}.txt:fontsize=14:fontcolor=0xB8B8C4:"
                 f"x=70:y=46[t{i}]")
             r, c = divmod(i, cols)
             layout.append(f"{gap + c * (cell_w + gap)}_{gap + r * (cell_h + gap)}")

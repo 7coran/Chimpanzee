@@ -13,67 +13,80 @@ def _hm(sec):
     return f"{sec // 3600}h {sec % 3600 // 60:02d}m" if sec >= 3600 else f"{sec // 60}m"
 
 
-class StreamsWindow:
-    def __init__(self, app, channel, vods=None):
+class StreamsPanel:
+    """A channel's past streams, inside Get clips (or a window for a pasted link)."""
+
+    def __init__(self, parent, app, channel="", vods=None, embedded=True):
         self.app = app
-        self.channel = importer.channel_name(channel)
-        self.given = vods
+        self.embedded = embedded
+        self.channel = importer.channel_name(channel) if channel else ""
+        self.given = list(vods or [])
         self.vods = []
-        win = self.win = tk.Toplevel(app.root)
-        win.title(f"Streams on {self.channel} - Reel Studio")
         try:
             k = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
         except Exception:
             k = 1.0
-        win.geometry(f"{int(900 * k)}x{int(520 * k)}")
-        win.transient(app.root)
-        f = ttk.Frame(win, padding=12)
-        f.pack(fill="both", expand=True)
+        f = self.frame = ttk.Frame(parent, padding=0 if embedded else 12)
         top = ttk.Frame(f)
         top.pack(fill="x")
-        ttk.Label(top, text=f"Past streams on {self.channel}", style="Title.TLabel").pack(side="left")
+        self.title = ttk.Label(top, text="Past streams", style="Head.TLabel")
+        self.title.pack(side="left")
+        ttk.Label(top, style="Muted.TLabel",
+                  text="  ★ finds the best moments from the sound and chat (no video download) and makes reels"
+                  ).pack(side="left")
         ttk.Button(top, text="Refresh", command=self.load).pack(side="right")
-        ttk.Label(f, style="Muted.TLabel", wraplength=int(860 * k), justify="left",
-                  text="Pick a stream. \"Find the best moments\" listens to its sound and reads its chat (the video "
-                       "isn't downloaded, so it's quick), then makes reels from the best bits. \"Download whole "
-                       "stream\" gets the full video so you can pick moments yourself.").pack(anchor="w",
-                                                                                            pady=(4, 8))
-        cols = (("title", "Stream", 430), ("when", "When", 110), ("len", "Length", 80), ("state", "", 170))
-        self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=12, selectmode="browse")
+        cols = (("title", "Stream", 460), ("when", "When", 110), ("len", "Length", 80), ("state", "", 170))
+        self.tree = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=6 if embedded else 12,
+                                 selectmode="browse")
         for c, t, w in cols:
             self.tree.heading(c, text=t)
             self.tree.column(c, width=int(w * k), anchor="w")
-        self.tree.pack(fill="both", expand=True)
+        self.tree.pack(fill="both", expand=True, pady=(4, 0))
         self.tree.bind("<Double-1>", lambda e: self.find())
         a = ttk.Frame(f)
-        a.pack(fill="x", pady=(10, 0))
+        a.pack(fill="x", pady=(8, 0))
         ttk.Button(a, text="★ Find the best moments", style="Accent.TButton", command=self.find).pack(side="left")
         ttk.Label(a, text="how many").pack(side="left", padx=(10, 4))
         self.count = tk.IntVar(value=int(app.settings.get("vodscout_top") or 5))
-        ttk.Spinbox(a, from_=1, to=20, textvariable=self.count, width=3).pack(side="left")
+        ttk.Spinbox(a, from_=1, to=30, textvariable=self.count, width=3).pack(side="left")
         self.post = tk.BooleanVar(value=False)
         ttk.Checkbutton(a, text="and post them", variable=self.post).pack(side="left", padx=(12, 0))
-        ttk.Button(a, text="Download whole stream", command=self.download).pack(side="right")
+        ttk.Button(a, text="Watch on Twitch", command=self.watch).pack(side="right")
+        ttk.Button(a, text="Download whole stream", command=self.download).pack(side="right", padx=6)
         hb = ttk.Button(a, text="🎬 Highlights video", command=self.highlights)
-        hb.pack(side="right", padx=6)
+        hb.pack(side="right")
         from .tooltip import tip
         tip(hb, "One widescreen (16:9) video of the stream's best moments in order, each with proper subtitles - "
                 "each person in their own colour, sounds in small brackets. Uses \"how many\" (8-12 suits "
                 "a YouTube highlights video).")
-        b = ttk.Frame(f)
-        b.pack(fill="x", pady=(8, 0))
-        self.msg = ttk.Label(b, style="Muted.TLabel", text="Looking…")
-        self.msg.pack(side="left")
-        ttk.Button(b, text="Close", command=win.destroy).pack(side="right")
-        ttk.Button(b, text="Watch on Twitch", command=self.watch).pack(side="right", padx=6)
-        self.load()
+        self.msg = ttk.Label(f, style="Muted.TLabel", text="")
+        self.msg.pack(anchor="w", pady=(4, 0))
+        self.win = f.winfo_toplevel()
+
+    def add_vod(self, vod):
+        """A pasted stream link: put it at the top and select it."""
+        self.given = [vod] + [v for v in self.given if v["id"] != vod["id"]]
+        vods = [vod] + [v for v in self.vods if v["id"] != vod["id"]]
+        vod["scanned"] = importer.vod_scanned(vod)
+        self._loaded(vods)
+        self.msg.configure(text=f"\"{vod['title'][:60]}\" - pick what to make from it")
+
 
     def load(self):
-        if self.given:   # opened from a pasted stream link: just that one
-            for v in self.given:
-                v["scanned"] = importer.vod_scanned(v)
+        if not self.embedded and self.given and not self.channel:
             self._loaded(self.given)
             return
+        if self.embedded:
+            ch = self.app.home.channel.get().strip() if hasattr(self.app, "home") else ""
+            try:
+                self.channel = importer.channel_name(ch) if ch else ""
+            except RuntimeError:
+                self.channel = ""
+        if not self.channel:
+            self.title.configure(text="Past streams")
+            self.msg.configure(text="Type the Twitch channel above to see its past streams.")
+            return
+        self.title.configure(text=f"Past streams on {self.channel}")
         self.msg.configure(text="Looking…")
 
         def work():
@@ -84,13 +97,15 @@ class StreamsWindow:
                 self.app.jobs.call(self._loaded, vods)
             except Exception as e:
                 msg = str(e)
-                self.app.jobs.call(lambda: self.win.winfo_exists() and self.msg.configure(text=f"✗ {msg[:150]}"))
+                self.app.jobs.call(lambda: self.frame.winfo_exists() and self.msg.configure(text=f"✗ {msg[:150]}"))
 
         threading.Thread(target=work, daemon=True).start()
 
     def _loaded(self, vods):
-        if not self.win.winfo_exists():
+        if not self.frame.winfo_exists():
             return
+        extra = [v for v in self.given if v["id"] not in {x["id"] for x in vods}]
+        vods = extra + vods
         self.vods = vods
         self.tree.delete(*self.tree.get_children())
         for v in vods:
@@ -180,3 +195,15 @@ class StreamsWindow:
         v = self._sel()
         if v:
             open_path(v["url"])
+
+
+class StreamsWindow:
+    """The same list in its own window (only for a channel other than the one on Get clips)."""
+
+    def __init__(self, app, channel, vods=None):
+        win = tk.Toplevel(app.root)
+        win.title("Past streams - Reel Studio")
+        win.geometry("980x520")
+        self.panel = StreamsPanel(win, app, channel, vods, embedded=False)
+        self.panel.frame.pack(fill="both", expand=True)
+        self.panel.load()

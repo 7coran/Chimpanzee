@@ -87,6 +87,12 @@ class EnginesTab:
             r += 1
         self.step_note = ttk.Label(steps, style="Muted.TLabel", wraplength=480, justify="left")
         self.step_note.grid(row=r, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self.pya_row = ttk.Frame(steps)
+        ttk.Label(self.pya_row, text="Recommended: pyannote tells voices apart best.", style="Bold.TLabel").pack(
+            side="left")
+        ttk.Button(self.pya_row, text="Install pyannote", style="Accent.TButton",
+                   command=lambda: app.install_pyannote(then=self.refresh)).pack(side="left", padx=8)
+        self._pya_r = r + 1
 
         gen = ttk.LabelFrame(right, text=" Options ", padding=8)
         gen.pack(fill="x", pady=(8, 0))
@@ -165,6 +171,14 @@ class EnginesTab:
         return "Installed" if envs.is_installed(g) else "Not installed"
 
     def refresh(self):
+        try:
+            from ..engines.registry import group_of as _g
+            if envs.is_installed(_g("pyannote")):
+                self.pya_row.grid_forget()
+            else:
+                self.pya_row.grid(row=self._pya_r, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        except Exception:
+            pass
         s = self.app.settings
         cur = s.get("asr_engine")
         sel = self.selected
