@@ -1,6 +1,6 @@
 """Clips viewers make during a stream, gathered when the stream ends for the streamer to review.
 
-While Chat TTS is connected, Reel Studio checks every 2 minutes whether the channel is live.
+While Chat TTS is connected, Chimpanzee checks every 2 minutes whether the channel is live.
 When a stream it saw go live has ended, it lists the clips made between the stream's start
 and now, downloads them, makes their reels (no posting) and opens the review window.
 """

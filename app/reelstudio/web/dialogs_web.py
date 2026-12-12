@@ -54,22 +54,22 @@ def install(app):
 
     def info(kind):
         def f(title=None, message=None, **k):
-            _push(app, kind=kind, title=title or "Reel Studio", msg=message or "")
+            _push(app, kind=kind, title=title or "Chimpanzee", msg=message or "")
             return "ok"
         return f
 
     def yesno(title=None, message=None, **k):
-        return _ask(app, "ask", title or "Reel Studio", message or "") == "yes"
+        return _ask(app, "ask", title or "Chimpanzee", message or "") == "yes"
 
     def okcancel(title=None, message=None, **k):
-        return _ask(app, "ask", title or "Reel Studio", message or "", yes="OK", no="Cancel") == "yes"
+        return _ask(app, "ask", title or "Chimpanzee", message or "", yes="OK", no="Cancel") == "yes"
 
     def yesnocancel(title=None, message=None, **k):
-        a = _ask(app, "ask3", title or "Reel Studio", message or "")
+        a = _ask(app, "ask3", title or "Chimpanzee", message or "")
         return True if a == "yes" else False if a == "no" else None
 
     def askstring(title=None, prompt=None, **k):
-        a = _ask(app, "text", title or "Reel Studio", prompt or "", default=str(k.get("initialvalue") or ""))
+        a = _ask(app, "text", title or "Chimpanzee", prompt or "", default=str(k.get("initialvalue") or ""))
         return None if a == "\x00cancel" else a
 
     def askinteger(title=None, prompt=None, **k):

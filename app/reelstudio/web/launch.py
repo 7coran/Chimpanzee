@@ -1,7 +1,7 @@
 """Run Reel Studio in its new window (the Tauri app "Reel Studio UI.exe"), with this engine behind it.
 
 Normally the window is already open (early.py starts it before the engine loads, showing "Starting…"); here the
-engine's local server starts on the port that window is waiting for. Closing the window quits Reel Studio
+engine's local server starts on the port that window is waiting for. Closing the window quits Chimpanzee
 (asking first if something is still running). If the window can't start, it says why and closes."""
 import os
 import subprocess
@@ -35,7 +35,7 @@ def start(app):
         app.fill_clippers()          # older Twitch clips missing who made them
     except Exception:
         pass
-    # My clips → "This session": clips added since Reel Studio was last opened after a break of 4 h or more
+    # My clips → "This session": clips added since Chimpanzee was last opened after a break of 4 h or more
     now = time.time()
     if now - float(app.settings.get("last_closed") or 0) > 4 * 3600 or not app.settings.get("session_start"):
         app.settings.set("session_start", now)
@@ -78,9 +78,9 @@ def start(app):
         to fall back to any more, so say what to do and close."""
         from tkinter import messagebox
         import webbrowser
-        if messagebox.askyesno("Reel Studio", "Reel Studio's window couldn't open. This is almost always "
+        if messagebox.askyesno("Chimpanzee", "Chimpanzee's window couldn't open. This is almost always "
                                "Microsoft Edge WebView2 missing or broken.\n\nOpen Microsoft's WebView2 download "
-                               "page? (Get the 'Evergreen Bootstrapper', run it, then open Reel Studio again.)\n\n"
+                               "page? (Get the 'Evergreen Bootstrapper', run it, then open Chimpanzee again.)\n\n"
                                "Details are in logs\\window.log."):
             webbrowser.open("https://developer.microsoft.com/microsoft-edge/webview2/")
         app._on_close(ask=False)
@@ -99,7 +99,7 @@ def start(app):
         running = [j for j in app.jobs.active() if j.status == "running"]
         if running:
             root.deiconify()
-            if not messagebox.askyesno("Reel Studio", f"{len(running)} job(s) still running. Quit anyway?",
+            if not messagebox.askyesno("Chimpanzee", f"{len(running)} job(s) still running. Quit anyway?",
                                        parent=root):
                 root.withdraw()
                 dialogs_web.install(app)

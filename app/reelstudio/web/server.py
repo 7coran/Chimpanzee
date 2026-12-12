@@ -1,6 +1,6 @@
-"""Reel Studio's engine, served to the new window (Tauri) over a local web server.
+"""Chimpanzee's engine, served to the new window (Tauri) over a local web server.
 
-The engine is the same Python that has always run Reel Studio (clips, captions, renders, posting, Chat TTS);
+The engine is the same Python that has always run Chimpanzee (clips, captions, renders, posting, Chat TTS);
 it keeps running with its classic window hidden. The new window is a web page that asks this server for data
 and tells it what to do. A few step-by-step helpers still open as their own small windows.
 
@@ -55,7 +55,7 @@ class Bridge:
         box, ev = {}, threading.Event()
         self.q.put((fn, box, ev))
         if not ev.wait(timeout):
-            raise TimeoutError("Reel Studio is busy - try again")
+            raise TimeoutError("Chimpanzee is busy - try again")
         if "err" in box:
             raise RuntimeError(box["err"])
         return box.get("ok")
@@ -1511,7 +1511,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, "ok", "text/plain", {"Access-Control-Allow-Origin": "*"})
         if path in ("/", "/index.html"):
             if not self._ok_token(q):
-                return self._send(403, "Open Reel Studio from its icon.", "text/plain")
+                return self._send(403, "Open Chimpanzee from its icon.", "text/plain")
             html = (UI_DIR / "index.html").read_text(encoding="utf-8")
             return self._send(200, html, "text/html; charset=utf-8",
                               {"Set-Cookie": f"rs={s.token}; Path=/; HttpOnly; SameSite=Strict"})

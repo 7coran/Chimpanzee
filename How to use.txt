@@ -1,7 +1,7 @@
 REEL STUDIO - HOW TO USE
 ========================
 
-Reel Studio reads Twitch chat aloud while you stream (Chat TTS, a voice per viewer)
+Chimpanzee reads Twitch chat aloud while you stream (Chat TTS, a voice per viewer)
 and turns gaming clips into vertical (9:16) reels: facecam on top, gameplay
 underneath, captions coloured per speaker, then posts them to YouTube Shorts, TikTok,
 Instagram Reels and Facebook Reels.
@@ -46,7 +46,7 @@ Experimental tab (each is a tick box; untick to undo):
     never more than 1.4x. Not adjustable on purpose.
   - Skip a message that was just read (copypasta, emote walls).
   - Don't repeat a viewer's name when they send messages back to back.
-  - Remember what was read (on by default): lets Reel Studio caption chat voices in
+  - Remember what was read (on by default): lets Chimpanzee caption chat voices in
     local recordings that have no Twitch chat replay.
 
 
@@ -143,17 +143,17 @@ THE QUICK WAY: CLIPS -> GET CLIPS
 Also on Get clips:
   Post                  Straight away, or spaced out (one every 30 min ... 8 hours per
                         account) so a pile of reels doesn't land on one channel at once.
-                        Spaced posts go out while Reel Studio is open.
+                        Spaced posts go out while Chimpanzee is open.
   Let me check each     Off = posts go up by themselves. On = everything is filled in
   post first            and you click Post in the browser.
   Check by itself       Runs Get all new and post by itself every hour ... once a day while
-                        Reel Studio is open.
+                        Chimpanzee is open.
   Recent (own tab)      Every imported clip - who clipped it, views, length, how long
                         ago - and where it's posted (A/B = its preset,
                         ✓ posted, ? couldn't confirm, ✗ failed, ⏲ scheduled time).
                         Double-click to open it in the editor; right-click to play it,
                         open the posts, or try failed posts again.
-If Reel Studio is closed part-way, it carries on with unfinished clips next time.
+If Chimpanzee is closed part-way, it carries on with unfinished clips next time.
 Tools -> "Forget which clips were imported" lets old clips be imported again.
 
 
@@ -170,7 +170,7 @@ VOD Scout's old scans are brought over automatically.
 
 CHAT READ OUT BY TTS
 --------------------
-If the stream has a TTS app reading chat aloud, Reel Studio gets the chat replay for
+If the stream has a TTS app reading chat aloud, Chimpanzee gets the chat replay for
 each Twitch clip / stream moment and finds the messages that were read out. Those words
 are replaced with exactly what the viewer typed (TTS often mispronounces things) and
 shown as a chat card with the viewer's name in their Twitch colour, so it doesn't look
@@ -205,7 +205,7 @@ Clips tab
   ticked, each clip gets: facecam found -> captions made -> reel rendered into
   Videos\Reel Studio. Right-click a clip for more options.
 
-Reel Studio looks at each clip and picks a layout by itself:
+Chimpanzee looks at each clip and picks a layout by itself:
   - webcam box + game/browser/image  -> face on top, the rest underneath
   - webcam + several windows (e.g. a picture AND a browser) -> each window is found
     and numbered; the one that changes most (gameplay, a scrolling page) goes in the
@@ -244,7 +244,7 @@ Edit tab (double-click a clip)
 A/B TESTS OF ONE CLIP
 ---------------------
 QUICK WAY: right-click a clip -> "A/B test this clip..." (or A/B tests tab ->
-"+ Quick test..."). Pick the clip and accounts, press Start. Reel Studio picks what to
+"+ Quick test..."). Pick the clip and accounts, press Start. Chimpanzee picks what to
 test (whatever you've tested least), renders both versions and posts them:
 2+ accounts = each gets a different version at the same time (fairest);
 1 account = Instagram Trial Reels together, or a day apart elsewhere.
@@ -263,7 +263,7 @@ A/B tests makes 2-3 versions of a clip that differ in ONE thing:
    Instagram: tick "post as Trial Reels" - trials go to people who don't follow you,
    so it's a fair test. YouTube/TikTok/Facebook have no built-in test for shorts:
    post to different accounts, or to one account a day apart (set the hours; later
-   posts wait in a queue and go out while Reel Studio is open).
+   posts wait in a queue and go out while Chimpanzee is open).
 3. After a day or two: Enter results... -> copy the numbers from each post's stats.
    The most important ones right now are "Stayed %" (YouTube: viewed vs swiped away)
    and "Avg watched %". The score weights them heaviest, then shares and saves.
@@ -303,12 +303,12 @@ first - slower, helps chaotic clips) and language.
 
 CLIPS VIEWERS MAKE DURING YOUR STREAM
 -------------------------------------
-While Chat TTS is connected, Reel Studio checks every 2 minutes whether you're live.
+When Chat TTS disconnects (and when Chimpanzee opens), it checks your recent streams once.
 When the stream ends it downloads the clips viewers made during it, makes their reels
 (nothing is posted) and opens "Stream clips": watch each reel, tick the good
 ones, tick the accounts, press "Post ticked". "Remove the unticked clips" tidies up.
 Chat TTS -> Live (or Clips -> Get clips): "Stream clips..." looks for new clips any time (mid-stream too) and
-opens the list; "Gather them when my stream ends" turns the automatic check off. If Reel Studio was closed before the stream ended, it catches up next time.
+opens the list; "Gather them when my stream ends" turns the automatic check off. If Chimpanzee was closed before the stream ended, it catches up next time.
 
 
 ACCOUNTS AND POSTING
@@ -319,12 +319,12 @@ Add as many accounts per platform as you like; each one has its own private brow
 profile and stays signed in.
 
 To post clips you added by hand: select them under Clips -> My clips -> Post... -> tick accounts.
-  "Let me check each post before it goes live" (recommended): Reel Studio uploads the
+  "Let me check each post before it goes live" (recommended): Chimpanzee uploads the
   video and fills everything in, then you click Post / Share / Publish yourself.
   Untick it for fully automatic posting.
 
 Good to know
-  - Reel Studio posts through each site's normal upload page, like you would by hand.
+  - Chimpanzee posts through each site's normal upload page, like you would by hand.
     Sites change their pages sometimes. If a step fails, the browser window stays open
     so you can finish by hand, and a screenshot goes in the logs folder.
   - Sites can still treat automated posting as suspicious; checking each post yourself
@@ -346,12 +346,12 @@ WHERE THINGS ARE
   Finished reels                       Videos\Reel Studio (change it in Settings)
   Chat TTS settings, voices, viewers   %APPDATA%\Chat TTS
 
-Updating: close Reel Studio, extract the new zip over this folder and choose
+Updating: close Chimpanzee, extract the new zip over this folder and choose
 "Replace the files". Your settings, clips, accounts and engines are kept.
 
 
 IF SOMETHING GOES WRONG
 -----------------------
-  - Run "Troubleshoot (console).bat": it starts Reel Studio with a window that
+  - Run "Troubleshoot (console).bat": it starts Chimpanzee with a window that
     shows any errors.
   - Settings -> Logs opens the log folder (reelstudio.log, crash.log, upload screenshots).

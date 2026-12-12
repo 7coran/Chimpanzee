@@ -35,7 +35,7 @@ class VodReview:
         f.pack(fill="both", expand=True)
         ttk.Label(f, text=vod["title"][:80], style="Head.TLabel").pack(anchor="w")
         self.head = ttk.Label(f, style="Muted.TLabel", text="Listening to the stream - the bar at the top of "
-                                                            "Reel Studio shows how far along it is.")
+                                                            "Chimpanzee shows how far along it is.")
         self.head.pack(anchor="w")
         gl = ttk.Frame(f)
         gl.pack(fill="x", pady=(8, 0))
@@ -473,7 +473,7 @@ class VodReview:
     def play_all(self):
         items = [x for x in self.lists[self.key()] if x["use"]]
         if not items:
-            messagebox.showinfo("Reel Studio", "Tick at least one.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Tick at least one.", parent=self.win)
             return
         if not self.keep_order.get():
             items = sorted(items, key=lambda x: x["start"])
@@ -509,7 +509,7 @@ class VodReview:
     def _ticked(self):
         items = [dict(x) for x in self.lists[self.key()] if x["use"]]
         if not items:
-            messagebox.showinfo("Reel Studio", "Tick at least one.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Tick at least one.", parent=self.win)
         return items
 
     def _size_note(self, items):
@@ -520,7 +520,7 @@ class VodReview:
         items = self._ticked()
         if not items:
             return
-        if not messagebox.askyesno("Reel Studio", f"⬇ Download {self._size_note(items)}, then make each one "
+        if not messagebox.askyesno("Chimpanzee", f"⬇ Download {self._size_note(items)}, then make each one "
                                                   "into its own reel?", parent=self.win):
             return
         for x in items:
@@ -538,7 +538,7 @@ class VodReview:
         items = self._ticked()
         if not items or self.app.guard("the video"):
             return
-        if not messagebox.askyesno("Reel Studio", f"🎬 Render one 16:9 video with subtitles from "
+        if not messagebox.askyesno("Chimpanzee", f"🎬 Render one 16:9 video with subtitles from "
                                                   f"{self._size_note(items)}?\n\nIt downloads those parts, makes "
                                                   "their subtitles and joins them - a few minutes.", parent=self.win):
             return

@@ -22,7 +22,7 @@ current = dict(THEMES["classic"])
 
 
 def sync():
-    """Use Reel Studio's look: take its current colours, don't restyle the app."""
+    """Use Chimpanzee's look: take its current colours, don't restyle the app."""
     from ...ui import theme as rs
     p = rs.current
     dark = p.get("bg", "#f0f0f0") < "#808080"

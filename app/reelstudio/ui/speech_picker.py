@@ -165,7 +165,7 @@ class SpeechPicker(ttk.LabelFrame):
             HFDialog(self.app, on_done=self.refresh, need_pyannote=True)
         if not installed(w[0]):
             g = group_of(w[0]) if w[0] != "none" else None
-            if g and messagebox.askyesno("Reel Studio", f"{w[1]} isn't installed yet ({GROUPS[g].get('size', '')})."
+            if g and messagebox.askyesno("Chimpanzee", f"{w[1]} isn't installed yet ({GROUPS[g].get('size', '')})."
                                                         "\n\nInstall it now?"):
                 self.app.install_group(g, then=self.refresh)
         self.refresh()

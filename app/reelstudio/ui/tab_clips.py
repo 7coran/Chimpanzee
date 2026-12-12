@@ -348,7 +348,7 @@ class ClipsTab:
     def _need(self):
         sel = self.selected()
         if not sel:
-            messagebox.showinfo("Reel Studio", "Select one or more clips first.")
+            messagebox.showinfo("Chimpanzee", "Select one or more clips first.")
         return sel
 
     def edit_selected(self):
@@ -387,7 +387,7 @@ class ClipsTab:
             if out and Path(out).exists():
                 open_path(out)
             else:
-                messagebox.showinfo("Reel Studio", "That clip hasn't been rendered yet.")
+                messagebox.showinfo("Chimpanzee", "That clip hasn't been rendered yet.")
 
     def folder_selected(self):
         sel = self.selected()
@@ -401,6 +401,6 @@ class ClipsTab:
 
     def remove_selected(self):
         sel = self._need()
-        if sel and messagebox.askyesno("Reel Studio", f"Remove {len(sel)} clip(s) from the list?\n\n"
+        if sel and messagebox.askyesno("Chimpanzee", f"Remove {len(sel)} clip(s) from the list?\n\n"
                                                       "Your original clips and rendered videos aren't deleted."):
             self.app.remove_clips(sel)

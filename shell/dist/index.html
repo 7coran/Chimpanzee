@@ -1,5 +1,5 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Reel Studio</title>
+<html><head><meta charset="utf-8"><title>Chimpanzee</title>
 <style>
   html, body { margin: 0; height: 100%; background: #16171b; color: #e9e9ee; font: 15px "Segoe UI", system-ui, sans-serif; }
   body.light { background: #f3f3f3; color: #222; }
@@ -12,14 +12,24 @@
   .bar div { width: 35%; height: 100%; background: #f5c400; border-radius: 9px; animation: m 1.1s ease-in-out infinite; }
   @keyframes m { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
   .s { opacity: .65; font-size: 13px; min-height: 18px; text-align: center; max-width: 420px; }
+  .q { opacity: .5; font-size: 12.5px; font-style: italic; min-height: 18px; text-align: center; max-width: 420px; transition: opacity .4s; }
 </style></head>
-<body><div class="c"><img src="logo.png" alt=""><div class="t">Reel Studio</div><div class="bar"><div></div></div>
-<div class="s" id="s">Starting…</div></div>
+<body><div class="c"><img src="logo.png" alt=""><div class="t">Chimpanzee</div><div class="bar"><div></div></div>
+<div class="s" id="s">Starting…</div><div class="q" id="q"></div></div>
 <script>
   const target = window.__RS_TARGET || "";
   const theme = window.__RS_THEME || "";
   if (/^classic/.test(theme)) document.body.className = "w98";
-  else if (theme === "light" || theme === "paper") document.body.className = "light";
+  else if (theme === "light" || theme === "paper" || theme === "matcha") document.body.className = "light";
+  const lines = ["Finding the bit where everyone laughed.", "Reading chat so you don't have to.", "Turning 16:9 into 9:16.",
+    "Trimming the dead air.", "Checking nobody's mic was muted.", "Lining up the face and the gameplay.",
+    "Sorting the good clips from the nearly-good ones.", "Teaching the captions to keep up.",
+    "Counting how many times chat typed LUL.", "Asking the algorithm nicely.", "Picking a font that isn't Comic Sans.",
+    "Making sure the punchline lands in the first three seconds."];
+  const q = document.getElementById("q");
+  let li = Math.floor(Math.random() * lines.length);
+  const nextLine = () => { q.style.opacity = 0; setTimeout(() => { q.textContent = lines[li++ % lines.length]; q.style.opacity = .5; }, 400); };
+  nextLine(); setInterval(nextLine, 3200);
   const base = target.split("?")[0];
   const t0 = Date.now();
   const s = document.getElementById("s");

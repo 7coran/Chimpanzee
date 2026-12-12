@@ -275,9 +275,9 @@ class EnginesTab:
         e = ENGINES[self.selected]
         self.app.settings.set("asr_engine", self.selected)
         if e.get("tier") == "cloud" and not self.app.settings.api_key(e["key"]):
-            messagebox.showinfo("Reel Studio", f"Paste your {e['name']} API key in the Keys box on the right.")
+            messagebox.showinfo("Chimpanzee", f"Paste your {e['name']} API key in the Keys box on the right.")
         elif e.get("group") and not envs.is_installed(e["group"]):
-            if messagebox.askyesno("Reel Studio", f"Install {e['name']} now? ({GROUPS[e['group']].get('size')})"):
+            if messagebox.askyesno("Chimpanzee", f"Install {e['name']} now? ({GROUPS[e['group']].get('size')})"):
                 self.app.install_group(e["group"])
         self.refresh()
 
@@ -290,7 +290,7 @@ class EnginesTab:
     def _remove(self):
         g = ENGINES[self.selected].get("group")
         users = [v["name"] for v in ENGINES.values() if v.get("group") == g]
-        if g and messagebox.askyesno("Reel Studio", f"Remove {GROUPS[g]['label']}?\n\nThis also removes: "
+        if g and messagebox.askyesno("Chimpanzee", f"Remove {GROUPS[g]['label']}?\n\nThis also removes: "
                                                     f"{', '.join(users)}. Downloaded models are kept."):
             envs.remove(g)
             self.refresh()
@@ -300,7 +300,7 @@ class EnginesTab:
         self.app.settings.set(key, val)
         g = group_of(val) if val != "none" else None
         if g and not envs.is_installed(g):
-            if messagebox.askyesno("Reel Studio", f"Install {ENGINES[val]['name']} now? ({GROUPS[g].get('size')})"):
+            if messagebox.askyesno("Chimpanzee", f"Install {ENGINES[val]['name']} now? ({GROUPS[g].get('size')})"):
                 self.app.install_group(g)
         self.refresh()
 

@@ -1,6 +1,6 @@
-# Reel Studio
+# Chimpanzee
 
-**[⬇ Download Reel Studio for Windows (.exe)](https://github.com/7coran/reel-studio/releases/latest/download/Reel-Studio-Setup.exe)** — for Twitch streamers and their clippers: reads chat aloud, and turns clips into captioned vertical reels. Free, runs on your PC.
+**[⬇ Download Chimpanzee for Windows (.exe)](https://github.com/7coran/reel-studio/releases/latest/download/Reel-Studio-Setup.exe)** — for Twitch streamers and their clippers: reads chat aloud, and turns clips into captioned vertical reels. Free, runs on your PC.
 
 ![Chat TTS](docs/chat-tts.png)
 

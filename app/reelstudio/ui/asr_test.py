@@ -92,7 +92,7 @@ class AsrTest:
             return
         todo = [e for e in asr_engines() if envs.is_installed(group_of(e))]
         if not todo:
-            messagebox.showinfo("Reel Studio", "No speech engine is installed yet.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "No speech engine is installed yet.", parent=self.win)
             return
         settings = self.app.settings
         self.run_btn.state(["disabled"])
@@ -135,7 +135,7 @@ class AsrTest:
                 self.run_btn.state(["!disabled"])
                 self.msg.configure(text=f"✗ {str(e)[:140]}")
 
-        self.msg.configure(text="Running - the bar at the top of Reel Studio shows how far along.")
+        self.msg.configure(text="Running - the bar at the top of Chimpanzee shows how far along.")
         self.app.jobs.submit("speech", f"Speech engine test on {p['name']}", work, p["id"], done, fail)
 
     def use(self, eid):

@@ -60,13 +60,13 @@ def save_json(path: Path, data):
 
 # ---------------------------------------------------------------- processes
 NO_WINDOW = 0x08000000 if paths.IS_WINDOWS else 0
-BREAKAWAY = 0x01000000   # CREATE_BREAKAWAY_FROM_JOB: for things that should outlive Reel Studio (a browser)
+BREAKAWAY = 0x01000000   # CREATE_BREAKAWAY_FROM_JOB: for things that should outlive Chimpanzee (a browser)
 _JOB = None
 
 
 def tie_children_to_app():
-    """Windows: put Reel Studio in a job that closes all its helper processes (ffmpeg, speech engines...)
-    when Reel Studio closes - even if it crashes - so none are left running in the background."""
+    """Windows: put Chimpanzee in a job that closes all its helper processes (ffmpeg, speech engines...)
+    when Chimpanzee closes - even if it crashes - so none are left running in the background."""
     global _JOB
     if not paths.IS_WINDOWS or _JOB:
         return

@@ -111,7 +111,7 @@ class PostDialog:
     def go(self):
         ids = [k for k, v in self.vars.items() if v.get()]
         if not ids:
-            messagebox.showinfo("Reel Studio", "Tick at least one account.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Tick at least one account.", parent=self.win)
             return
         overrides = None
         if self.title is not None:
@@ -126,9 +126,9 @@ class PostDialog:
         self.win.destroy()
         self.app.post(self.pids, ids, bool(self.review.get()), overrides)
         if self.review.get():
-            messagebox.showinfo("Reel Studio", "A browser window will open for each account with everything filled "
+            messagebox.showinfo("Chimpanzee", "A browser window will open for each account with everything filled "
                                                "in. Check it, then click Post / Share / Publish there.\n\n"
-                                               "Reel Studio spots when it's posted and moves on to the next one.")
+                                               "Chimpanzee spots when it's posted and moves on to the next one.")
 
 
 class AddAccountDialog:
@@ -192,7 +192,7 @@ class AddAccountDialog:
         try:
             port = self.sess.start(ub.PLATFORMS[acc["platform"]]["login"])
         except Exception as e:
-            messagebox.showerror("Reel Studio", str(e), parent=self.win)
+            messagebox.showerror("Chimpanzee", str(e), parent=self.win)
             return
         self.open_btn.configure(state="disabled")
         self.state.configure(text="Waiting for you to sign in…")
@@ -224,7 +224,7 @@ class AddAccountDialog:
             self.app.accounts_tab.refresh()
             self.app.accounts_changed()
             self.state.configure(text="Signed in ✓  You can close the browser window (or leave it — "
-                                      "Reel Studio closes it for you).", style="Ok.TLabel")
+                                      "Chimpanzee closes it for you).", style="Ok.TLabel")
             self.done_btn.configure(text="Done")
             self.polling = False
             return

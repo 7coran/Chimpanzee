@@ -4,12 +4,12 @@
 #endif
 [Setup]
 AppId={{8C3B7E2A-5D41-4F0B-9A6E-5EE1570D1001}
-AppName=Reel Studio
+AppName=Chimpanzee
 AppVersion={#Version}
 AppPublisher=7coran
 AppPublisherURL=https://github.com/7coran/reel-studio
 DefaultDirName={localappdata}\Programs\Reel Studio
-DefaultGroupName=Reel Studio
+DefaultGroupName=Chimpanzee
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=Output
@@ -35,15 +35,15 @@ Source: "app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs creat
 Type: filesandordirs; Name: "{app}\app\reelstudio"
 
 [Icons]
-Name: "{group}\Reel Studio"; Filename: "{app}\Reel Studio.exe"
+Name: "{group}\Chimpanzee"; Filename: "{app}\Reel Studio.exe"
 Name: "{group}\How to use"; Filename: "{app}\How to use.txt"
 Name: "{group}\Quick start"; Filename: "{app}\Quick start.txt"
-Name: "{userdesktop}\Reel Studio"; Filename: "{app}\Reel Studio.exe"; Tasks: desktopicon
+Name: "{userdesktop}\Chimpanzee"; Filename: "{app}\Reel Studio.exe"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Desktop shortcut"
 
 [Run]
-Filename: "{app}\Reel Studio.exe"; Description: "Start Reel Studio"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Reel Studio.exe"; Description: "Start Chimpanzee"; Flags: nowait postinstall skipifsilent
 ; an update from inside Reel Studio runs silently: start it again afterwards
 Filename: "{app}\Reel Studio.exe"; Flags: nowait; Check: WizardSilent

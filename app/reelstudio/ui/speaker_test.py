@@ -229,7 +229,7 @@ class SpeakerTest:
         people = self._people()
         todo = [v for v in speaker_test.variants(people) if envs.is_installed(group_of(v[1]))]
         if not todo:
-            messagebox.showinfo("Reel Studio", "No who's-talking detector is installed yet "
+            messagebox.showinfo("Chimpanzee", "No who's-talking detector is installed yet "
                                                "(Settings → Speech engines).", parent=self.win)
             return
         self.run_btn.state(["disabled"])
@@ -261,7 +261,7 @@ class SpeakerTest:
                 self.run_btn.state(["!disabled"])
                 self.msg.configure(text=f"✗ {str(e)[:120]}")
 
-        self.msg.configure(text="Running - the bar at the top of Reel Studio shows how far along.")
+        self.msg.configure(text="Running - the bar at the top of Chimpanzee shows how far along.")
         self.app.jobs.submit("speech", f"Who's-talking test on {p['name']}", work, p["id"], done, fail)
 
     def watch(self):
@@ -270,12 +270,12 @@ class SpeakerTest:
             return
         res = self._results(p)
         if not res:
-            messagebox.showinfo("Reel Studio", "Run them first.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Run them first.", parent=self.win)
             return
         if (p.get("status") or {}).get("captions") != "done":
-            messagebox.showinfo("Reel Studio", "This clip's captions aren't finished yet.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "This clip's captions aren't finished yet.", parent=self.win)
             return
-        if not messagebox.askyesno("Reel Studio", f"🎬 Render the clip {len(res) + 1} times (once per guess) "
+        if not messagebox.askyesno("Chimpanzee", f"🎬 Render the clip {len(res) + 1} times (once per guess) "
                                                   "into one side-by-side video? A minute or two.", parent=self.win):
             return
         names = {tid: name for n in (0, 2, 3, 4, 5) for tid, _e, _t, name in speaker_test.variants(n)}
@@ -296,12 +296,12 @@ class SpeakerTest:
         self.app.settings.set("diar_engine", eid)
         if th:
             self.app.settings.set("diar_threshold", float(th))
-        if people and messagebox.askyesno("Reel Studio", f"Always tell it there are {people} people in new "
+        if people and messagebox.askyesno("Chimpanzee", f"Always tell it there are {people} people in new "
                                                           "clips?\n\nOnly say yes if that's nearly always true "
                                                           "(you can change it in Settings).", parent=self.win):
             self.app.settings.set("num_speakers", int(people))
         name = {t: n for k in (0, 2, 3, 4, 5) for t, _e, _t, n in speaker_test.variants(k)}.get(tid, tid)
-        if messagebox.askyesno("Reel Studio", f"{name} is now used for new clips.\n\nPut its guess on this clip "
+        if messagebox.askyesno("Chimpanzee", f"{name} is now used for new clips.\n\nPut its guess on this clip "
                                               "too (and make its reel again)?", parent=self.win):
             p["transcript"] = speaker_test.with_labels(p, r["labels"])
             p["speakers_checked"] = False

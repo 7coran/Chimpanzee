@@ -232,21 +232,21 @@ class StylesTab:
         from tkinter import filedialog
         mine = [x for x in self.app.styles if not x.get("builtin")]
         which = [self.cur] if self.cur else mine
-        if self.cur and mine and messagebox.askyesno("Reel Studio", f"Export all {len(mine)} of your own styles?"
+        if self.cur and mine and messagebox.askyesno("Chimpanzee", f"Export all {len(mine)} of your own styles?"
                                                                     f"\n\nNo = just '{self.cur['name']}'."):
             which = mine
         if not which:
             return
         out = filedialog.asksaveasfilename(title="Export caption styles", defaultextension=".json",
                                            initialfile=(which[0]["name"] if len(which) == 1 else
-                                                        "Reel Studio caption styles") + ".json",
+                                                        "Chimpanzee caption styles") + ".json",
                                            filetypes=[("Caption styles", "*.json")])
         if not out:
             return
         clean = [{k: v for k, v in x.items() if k not in ("builtin",)} for x in which]
         with open(out, "w", encoding="utf-8") as f:
             json.dump({"reel_studio_caption_styles": 1, "styles": clean}, f, indent=1)
-        messagebox.showinfo("Reel Studio", f"Exported {len(clean)} style(s).")
+        messagebox.showinfo("Chimpanzee", f"Exported {len(clean)} style(s).")
 
     def _import(self):
         import json
@@ -275,16 +275,16 @@ class StylesTab:
                 self.app.styles.append(st)
                 got.append(st)
         except Exception as e:
-            messagebox.showerror("Reel Studio", f"That file isn't a caption style: {e}")
+            messagebox.showerror("Chimpanzee", f"That file isn't a caption style: {e}")
             return
         save_user_styles(self.app.styles)
         self.refresh_list(got[0]["id"] if got else None)
-        messagebox.showinfo("Reel Studio", f"Imported {len(got)} style(s).")
+        messagebox.showinfo("Chimpanzee", f"Imported {len(got)} style(s).")
 
     def _delete(self):
         if not self.cur or self.cur.get("builtin"):
             return
-        if messagebox.askyesno("Reel Studio", f"Delete the style '{self.cur['name']}'?"):
+        if messagebox.askyesno("Chimpanzee", f"Delete the style '{self.cur['name']}'?"):
             sid = self.cur["id"]
             self.app.styles.remove(self.cur)
             save_user_styles(self.app.styles)
@@ -303,7 +303,7 @@ class StylesTab:
             self.refresh_list(self.cur["id"])
 
     def _apply_all(self):
-        if self.cur and messagebox.askyesno("Reel Studio", f"Use '{self.cur['name']}' for every clip in the list?"):
+        if self.cur and messagebox.askyesno("Chimpanzee", f"Use '{self.cur['name']}' for every clip in the list?"):
             for p in self.app.projects.values():
                 p["style_id"] = self.cur["id"]
                 self.app.project_changed(p["id"])

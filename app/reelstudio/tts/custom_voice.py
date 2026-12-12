@@ -94,7 +94,7 @@ class CustomVoices:
             return
         ff = find_ffmpeg(self.app)
         if not ff:
-            messagebox.showinfo("Custom voice", "This needs FFmpeg - Reel Studio's Settings tab can download it.",
+            messagebox.showinfo("Custom voice", "This needs FFmpeg - Chimpanzee's Settings tab can download it.",
                                 parent=self.win)
             return
         self.state.set("Cleaning up the recording…")

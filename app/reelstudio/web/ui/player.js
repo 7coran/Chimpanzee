@@ -1,4 +1,4 @@
-// Reel Studio's player: real video playback (the graphics card decodes it), smooth seeking, frame steps,
+// Chimpanzee's player: real video playback (the graphics card decodes it), smooth seeking, frame steps,
 // speed, loop, volume, fullscreen, and the reel side by side with the original clip, kept in step.
 const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 const fmt = (t) => {

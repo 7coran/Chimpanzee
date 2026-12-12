@@ -54,7 +54,7 @@ def _crash_hook(exc_type, exc, tb):
         pass
 
 
-if __name__ == "__main__":  # inside Reel Studio, Reel Studio handles crashes
+if __name__ == "__main__":  # inside Chimpanzee, Chimpanzee handles crashes
     sys.excepthook = _crash_hook
 # Without a console window (pythonw) there's nowhere to print to - give libraries somewhere harmless.
 for _name in ("stdout", "stderr"):
@@ -131,7 +131,7 @@ VOICES_DIR = os.path.join(DATA_DIR, "voices")
 
 
 def bring_over_standalone():
-    """Inside Reel Studio: if the separate Chat TTS app's settings never made it to the settings folder
+    """Inside Chimpanzee: if the separate Chat TTS app's settings never made it to the settings folder
     (very old versions kept them next to the app), copy them over once - voices, viewers and all."""
     if os.path.exists(DATA_FILE):
         return
@@ -282,7 +282,7 @@ DEFAULT_SETTINGS = {
     "x_speedup": False,      # talk faster when lots of messages are waiting
     "x_dedupe": False,       # skip a message that was just read
     "x_name_once": False,    # don't repeat the name if the same viewer talks twice in a row
-    "x_log": True,           # remember what was read (Reel Studio captions it in clips)
+    "x_log": True,           # remember what was read (Chimpanzee captions it in clips)
     "even_volume": True,     # same loudness for every voice, and no dead air before/after
     "hotkeys": {"skip": ["Ctrl", "Alt", "S"], "pause": ["Ctrl", "Alt", "P"], "clear": []},
     # Subs, bits and donations read out (off until switched on)
@@ -2015,7 +2015,7 @@ class SetupWizard(tk.Toplevel):
 
 class App:
     def __init__(self, root, parent=None, host=None):
-        """On its own: App(tk.Tk()).  Inside Reel Studio: App(root, notebook_page, host=reel_studio_app)."""
+        """On its own: App(tk.Tk()).  Inside Chimpanzee: App(root, notebook_page, host=reel_studio_app)."""
         self.root = root
         self.host = host
         self.embedded = host is not None
@@ -2055,7 +2055,7 @@ class App:
         self.fix_default_voice()
         self.refresh_pack()
         self.refresh_viewers()
-        self.log(("Chat TTS is now part of Reel Studio. " if self.embedded else "") +
+        self.log(("Chat TTS is now part of Chimpanzee. " if self.embedded else "") +
                  "Welcome! Viewers pick a voice with !voice <number> or !voice <name>. "
                  "Hover over anything for a quick explanation.", "sys")
 
@@ -2094,7 +2094,7 @@ class App:
             return False
 
     def apply_theme(self):
-        if self.embedded:  # Reel Studio sets the look; just match the bits ttk doesn't cover
+        if self.embedded:  # Chimpanzee sets the look; just match the bits ttk doesn't cover
             self.dark = bool(self.host.is_dark())
             for w in (getattr(self, "library_win", None), getattr(self, "setup_win", None)):
                 if w is not None and w.winfo_exists():
@@ -2685,7 +2685,7 @@ class App:
         field(who, "blocked_words", "Skip messages containing", 7, tip="Comma separated")
 
         app = section("App", 1, 0)
-        if not self.embedded:  # inside Reel Studio, its own Appearance setting covers this
+        if not self.embedded:  # inside Chimpanzee, its own Appearance setting covers this
             field(app, "theme", "Appearance", 0, width=10, choices=["System", "Light", "Dark"])
         check(app, "auto_connect", "Connect automatically when the app opens", 1)
         check(app, "auto_update", "Keep the online voices up to date", 2)
@@ -2726,7 +2726,7 @@ class App:
                              "emote walls)", 3)
         check(x, "x_name_once", "Don't repeat the name when the same viewer sends messages back to back", 4,
               tip="Only matters with \"Say the viewer's name first\" on")
-        check(x, "x_log", "Remember what was read, so Reel Studio can caption chat voices in clips", 5,
+        check(x, "x_log", "Remember what was read, so Chimpanzee can caption chat voices in clips", 5,
               tip="Helps when a clip has no Twitch chat replay (e.g. a local recording). Kept in "
                   "spoken_log.jsonl in the settings folder")
         ttk.Label(xtab, foreground="#8a8a8a", text="Changes save automatically.").pack(anchor="w", pady=(8, 0))
@@ -2754,12 +2754,12 @@ class App:
     def maybe_run_setup(self):
         if self.embedded and not self.s.get("channel"):
             ch = (self.host.settings.get("twitch_channel") or "").strip()
-            if ch:  # same channel Reel Studio gets clips from
+            if ch:  # same channel Chimpanzee gets clips from
                 self.s["channel"] = ch
                 self.channel_var.set(ch)
                 self.save()
         if not self.s.get("setup_done") and not self.s.get("channel"):
-            if self.embedded:  # don't pop a wizard over Reel Studio's own first-run steps
+            if self.embedded:  # don't pop a wizard over Chimpanzee's own first-run steps
                 self.log("New here? Type the Twitch channel above and press Connect, or Settings → "
                          "Run the first-time setup.", "sys")
                 return
@@ -3282,7 +3282,7 @@ class App:
                 if vi.get("muted_until") == -1:
                     vi.pop("muted_until", None)
             self.save()
-            if self.embedded:   # often the end of a stream: Reel Studio looks for its clips once
+            if self.embedded:   # often the end of a stream: Chimpanzee looks for its clips once
                 try:
                     self.host.stream_watch.disconnected()
                 except Exception:
@@ -3324,7 +3324,7 @@ class App:
             self.start_streamlabs()
         except Exception as e:
             self.log(f"Streamlabs: {e}", "sys")
-        if self.embedded:  # Reel Studio gathers the clips viewers make, for review when the stream ends
+        if self.embedded:  # Chimpanzee gathers the clips viewers make, for review when the stream ends
             try:
                 self.host.stream_watch.watch(ch)
             except Exception:
@@ -3881,9 +3881,9 @@ class App:
             if then:
                 then()
             return
-        if key == "hq":   # an engine install, done by Reel Studio (shows on its progress bar)
+        if key == "hq":   # an engine install, done by Chimpanzee (shows on its progress bar)
             if not self.embedded:
-                messagebox.showinfo(APP_NAME, "High-quality voices are installed from Reel Studio.")
+                messagebox.showinfo(APP_NAME, "High-quality voices are installed from Chimpanzee.")
                 return
             if messagebox.askyesno(APP_NAME, hq.WARNING + "\n\nInstall them now (about 4.5 GB)?"):
                 self.host.install_group(hq.GROUP, then=lambda: (self.refresh_library(), then() if then else None))
@@ -4300,7 +4300,7 @@ class App:
 
     def test_voices(self, write=None):
         """Try one voice of each kind and show exactly what happens - handy when something's not working.
-        write: where each line goes (Reel Studio's window shows them in Live chat); otherwise a small window."""
+        write: where each line goes (Chimpanzee's window shows them in Live chat); otherwise a small window."""
         if write is not None:
             return self._test_voices(write)
         win = tk.Toplevel(self.root)

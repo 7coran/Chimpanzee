@@ -1,4 +1,4 @@
-"""Checking GitHub for a newer Reel Studio, and updating when you say so (never by itself).
+"""Checking GitHub for a newer Chimpanzee, and updating when you say so (never by itself).
 Settings, clips, looks and voices live outside the app folder, so an update keeps all of them."""
 import json
 import os
@@ -62,7 +62,7 @@ def download(info, progress=None, cancel=None):
                 f.write(b)
                 got += len(b)
                 if progress and total:
-                    progress(got / total, f"Downloading Reel Studio {info['version']} "
+                    progress(got / total, f"Downloading Chimpanzee {info['version']} "
                                           f"({got // 1_000_000} of {total // 1_000_000} MB)")
     os.replace(tmp, dst)
     return dst
@@ -70,8 +70,8 @@ def download(info, progress=None, cancel=None):
 
 def run_installer(setup):
     """Start the installer (it shows its own progress, replaces the app and starts it again), detached so it
-    keeps going when Reel Studio closes."""
+    keeps going when Chimpanzee closes."""
     from .util import BREAKAWAY
-    flags = 0x00000008 | BREAKAWAY   # DETACHED_PROCESS, out of Reel Studio's job
+    flags = 0x00000008 | BREAKAWAY   # DETACHED_PROCESS, out of Chimpanzee's job
     subprocess.Popen([str(setup), "/SILENT", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS"], creationflags=flags,
                      close_fds=True)

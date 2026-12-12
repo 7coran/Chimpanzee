@@ -1,4 +1,4 @@
-"""Moments keeps its scans inside Reel Studio's folders."""
+"""Moments keeps its scans inside Chimpanzee's folders."""
 from pathlib import Path
 
 from .. import paths as rs

@@ -80,7 +80,7 @@ def signin_start(app, bridge, a):
                     app.accounts_tab.refresh()
                     app.accounts_changed()
                 app.jobs.call(mark)
-                S.update(state="Signed in ✓ - you can close the browser window (or leave it: Reel Studio closes it).",
+                S.update(state="Signed in ✓ - you can close the browser window (or leave it: Chimpanzee closes it).",
                          done=True, ok=True)
                 bridge.bump()
                 return

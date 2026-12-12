@@ -50,7 +50,7 @@ SECTIONS = [
         ("ev_tpl_dono", "text", "Donation says", "{name} {amount} {message}"),
     ]),
     ("App", [
-        ("auto_connect", "check", "Connect automatically when Reel Studio opens", None),
+        ("auto_connect", "check", "Connect automatically when Chimpanzee opens", None),
         ("auto_update", "check", "Keep the online voices up to date", None),
         ("show_badges", "check", "Show viewers' chat badges (mod, VIP, sub) on the Viewers page", None),
     ]),
@@ -63,7 +63,7 @@ SECTIONS = [
          "Normal speed up to 3 waiting; each extra message adds 6%, never more than 40% faster"),
         ("x_dedupe", "check", "Skip a message if the same thing was read in the last 20 seconds (copypasta)", None),
         ("x_name_once", "check", "Don't repeat the name when the same viewer sends messages back to back", None),
-        ("x_log", "check", "Remember what was read, so Reel Studio can caption chat voices in clips",
+        ("x_log", "check", "Remember what was read, so Chimpanzee can caption chat voices in clips",
          "Helps when a clip has no Twitch chat replay. Kept in spoken_log.jsonl in the settings folder"),
     ]),
 ]

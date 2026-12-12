@@ -207,7 +207,7 @@ class HomeTab:
         cb = ttk.Combobox(go2, textvariable=self.auto, state="readonly", width=12, values=[n for n, _ in AUTO])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", self._auto_changed)
-        tip(cb, "While Reel Studio is open, run 'Import and post' by itself this often.")
+        tip(cb, "While Chimpanzee is open, run 'Import and post' by itself this often.")
         self.next_lbl = ttk.Label(go2, style="Muted.TLabel")
         self.next_lbl.pack(side="left", padx=8)
 
@@ -331,7 +331,7 @@ class HomeTab:
         ids = self.ticked_ids() if post else []
         if post and not ids:
             from tkinter import messagebox
-            messagebox.showinfo("Reel Studio", "Tick at least one account to post to (or press Import only).")
+            messagebox.showinfo("Chimpanzee", "Tick at least one account to post to (or press Import only).")
             return
         s = self.app.settings
         self._tidy_channel()
@@ -350,7 +350,7 @@ class HomeTab:
             opts["source"] = "twitch"
         elif opts["source"] != "scanned" and not opts["channel"]:
             from tkinter import messagebox
-            messagebox.showinfo("Reel Studio", "Type the Twitch channel to get clips from.")
+            messagebox.showinfo("Chimpanzee", "Type the Twitch channel to get clips from.")
             return
         if auto or opts["auto"]:
             s.set("last_auto_check", time.time())
@@ -381,7 +381,7 @@ class HomeTab:
         self._tidy_channel()
         if not self.channel.get().strip():
             from tkinter import messagebox
-            messagebox.showinfo("Reel Studio", "Type the Twitch channel to look at first.")
+            messagebox.showinfo("Chimpanzee", "Type the Twitch channel to look at first.")
             return
         from .clip_finder import ClipFinder
         ClipFinder(self.app, self.channel.get().strip(), self.hours(),

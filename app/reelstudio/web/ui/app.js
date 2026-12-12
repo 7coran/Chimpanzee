@@ -1,4 +1,4 @@
-// Reel Studio's new window. Data and actions come from the engine (Python) through /api; nothing here edits files.
+// Chimpanzee's new window. Data and actions come from the engine (Python) through /api; nothing here edits files.
 import { Player, fmt, store } from "./player.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -165,7 +165,7 @@ async function poll() {
       u.classList.toggle("hidden", !snap.update);
       u.textContent = snap.update ? `Update ${snap.update}` : "";
       if (snap.update_checked) drawGhDot({ version: snap.update, current: snap.version });
-      $("#statusText").textContent = snap.status && snap.status !== "Ready" ? snap.status : `Reel Studio ${snap.version} · ${snap.projects.length} clip${snap.projects.length === 1 ? "" : "s"}`;
+      $("#statusText").textContent = snap.status && snap.status !== "Ready" ? snap.status : `Chimpanzee ${snap.version} · ${snap.projects.length} clip${snap.projects.length === 1 ? "" : "s"}`;
       if (snap.nav && S.navN !== null && snap.nav.n !== S.navN) {
         const A = snap.nav.args || {};
         if (A.modal === "post") postModal(A.pids || []);
@@ -179,7 +179,7 @@ async function poll() {
       if (snap.nav) S.navN = snap.nav.n; else if (S.navN === null) S.navN = 0;
       for (const f of listeners) f(snap);
     } catch (e) {
-      $("#statusText").textContent = "Lost touch with Reel Studio - retrying…";
+      $("#statusText").textContent = "Lost touch with Chimpanzee - retrying…";
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
@@ -358,7 +358,7 @@ PAGES.home = (el) => {
       h("button", { class: view === k ? "on" : "", onclick: () => { view = k; store.set("clipsView", k); drawRows(S.snap); } }, l)));
     const since = snap.session_start ? new Date(snap.session_start * 1000) : null;
     fill(sessNote, view === "session"
-      ? [`Clips added since ${since ? since.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "you opened Reel Studio"}. Older ones move to History. `,
+      ? [`Clips added since ${since ? since.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "you opened Chimpanzee"}. Older ones move to History. `,
         h("a", { onclick: async () => { if (await ask("Start a new session?", "The clips here move to History. Nothing is deleted.", "Start new session")) act("home.new_session"); } }, "Start a new session")]
       : "Every clip from before this session, newest first.");
     const rows = snap.projects.filter((p) => (view === "session") === inSession(p, snap) && (!q || (p.title + " " + p.by + " " + p.game).toLowerCase().includes(q)));
@@ -1035,7 +1035,7 @@ PAGES.tts = (el) => {
       const tog = h("input", { type: "checkbox" }); tog.checked = T.collect; tog.onchange = () => tact("tts.collect", { on: tog.checked });
       fill(body, bar, h("div", { class: "card livecard" }, logBox,
         h("div", { class: "row" }, h("span", { class: "muted" }, "Try it:"), user, msg, h("button", { class: "btn primary", onclick: send }, "Send")),
-        h("div", { class: "row muted small" }, h("label", { class: "toggle" }, tog, h("span", { class: "sw" }), "Gather the clips viewers make after each stream", h("span", { class: "muted", title: "Checked when Chat TTS disconnects and when Reel Studio opens - not every few minutes. A stream that crashed and restarted counts as one." }, " ⓘ")),
+        h("div", { class: "row muted small" }, h("label", { class: "toggle" }, tog, h("span", { class: "sw" }), "Gather the clips viewers make after each stream", h("span", { class: "muted", title: "Checked when Chat TTS disconnects and when Chimpanzee opens - not every few minutes. A stream that crashed and restarted counts as one." }, " ⓘ")),
           h("button", { class: "ghost small", onclick: () => { tact("tts.review"); toast("Looking at your recent streams…"); } }, "Gather & review now…"))));
       logBox.scrollTop = logBox.scrollHeight;
     } else if (tab === "voices") {
@@ -1194,7 +1194,7 @@ PAGES.tests = (el) => {
           metric("CPU making", r.cpu != null ? `${r.cpu}% · peak ${r.cpu_peak}%` : null, (r.cpu || 0) / 100, "% of the whole processor while a message is being made."),
           metric("Memory", r.ram != null ? `${r.ram} MB` : null, (r.ram || 0) / 2000, "Extra memory the voice takes once loaded."),
           metric("GPU", r.gpu != null ? `${r.gpu}% · ${r.vram} GB` : r.no_gpu ? "no NVIDIA card" : null, (r.gpu || 0) / 100, "Graphics card use while making speech."),
-          metric("First load", `${r.load} s`, r.load / 10, "How long the voice takes to load the first time after Reel Studio starts."))
+          metric("First load", `${r.load} s`, r.load / 10, "How long the voice takes to load the first time after Chimpanzee starts."))
           : null);
     });
     fill(main,
@@ -1544,7 +1544,7 @@ PAGES.review = (el) => {
         fill(left, h("section", { class: "esec", style: { paddingTop: 0 } }, h("div", { class: "esec-h" }, h("span", {}, "Pick a stream"), h("span", { class: "muted small" }, "recent ones from your channel")), streamCards()));
         fill(right, h("h3", {}, "How it works"),
           h("ol", { class: "howto" },
-            h("li", {}, "Reel Studio listens to the whole stream's sound once (the video isn't downloaded) and reads its chat replay."),
+            h("li", {}, "Chimpanzee listens to the whole stream's sound once (the video isn't downloaded) and reads its chat replay."),
             h("li", {}, "Laughing, screaming, sudden loud moments, chat bursts and emotes point to the likely moments."),
             h("li", {}, "The best ones get their words written down, and an AI rates which would make good clips (free - no key; skipped when offline)."),
             h("li", {}, "Watch any of them here, then make them into reels or one long video.")));
@@ -1650,7 +1650,7 @@ PAGES.upload = (el) => {
       const menu = h("select", { class: "small", title: "More for this account", onchange: async (e) => {
         const v = e.target.value; e.target.value = "";
         if (v === "rename") { const n = await promptText("Rename account", "Name for this account:", a.label); if (n) upd("account.rename", { id: a.id, label: n }); }
-        else if (v === "remove") { if (await ask("Remove this account?", `"${a.label}" is removed and its saved browser profile here is deleted (you're only signed out in Reel Studio).`, "Remove")) upd("account.remove", { id: a.id }); }
+        else if (v === "remove") { if (await ask("Remove this account?", `"${a.label}" is removed and its saved browser profile here is deleted (you're only signed out in Chimpanzee).`, "Remove")) upd("account.remove", { id: a.id }); }
         else if (v === "signin") signinModal(a);
         else if (v === "own") stickyModal(a.id, load);
         else if (v) { await act("account." + v, { id: a.id }); if (v === "check") toast("Checking it's still signed in…"); }
@@ -1926,9 +1926,9 @@ function showNotices(list) {
     if (n.id <= S.noticeSeen) continue;
     S.noticeSeen = n.id;
     if (n.answered) continue;
-    let title = n.title || "Reel Studio", msg = n.msg || "";
-    if (title === "Reel Studio" && msg.includes("\n\n")) { const i = msg.indexOf("\n\n"); title = msg.slice(0, i); msg = msg.slice(i + 2); }
-    if (n.kind === "info" && msg.length < 120 && !msg.includes("\n")) { toast((title !== "Reel Studio" ? title + ": " : "") + msg, 5000); continue; }
+    let title = n.title || "Chimpanzee", msg = n.msg || "";
+    if (title === "Chimpanzee" && msg.includes("\n\n")) { const i = msg.indexOf("\n\n"); title = msg.slice(0, i); msg = msg.slice(i + 2); }
+    if (n.kind === "info" && msg.length < 120 && !msg.includes("\n")) { toast((title !== "Chimpanzee" ? title + ": " : "") + msg, 5000); continue; }
     if (n.kind === "info" || n.kind === "warn" || n.kind === "error") { ask((n.kind === "error" ? "⚠ " : "") + title, msg, "OK", null); continue; }
     if (n.kind === "text") { promptText(title, msg, n.default || "").then((v) => act("notice.answer", { id: n.id, value: v === "" ? "\x00cancel" : v })); continue; }
     ask(title, msg, n.yes || "Yes", n.no || "No").then((v) => act("notice.answer", { id: n.id, value: v ? "yes" : "no" }));
@@ -1987,7 +1987,7 @@ PAGES["settings.general"] = (el) => {
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("auto_pipeline", "Make reels automatically", "New clips get captions and a reel straight away")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Saved in"), h("span", { class: "muted small", style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis" } }, ST.output_dir || ""),
           h("button", { class: "ghost", onclick: () => act("app.folder", { which: "output_dir" }) }, "Open"))),
-      h("div", { class: "card" }, h("h3", {}, "Reel Studio"),
+      h("div", { class: "card" }, h("h3", {}, "Chimpanzee"),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Version"), ST.version, h("a", { onclick: () => act("app.github"), style: { marginLeft: "auto" } }, "GitHub")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("update_check", "Tell me when there's an update")),
         h("div", { class: "row", style: { marginTop: "12px" } },
@@ -2365,7 +2365,7 @@ async function abQuickModal(pid) {
       h("div", { class: "muted small" }, "Makes 2 versions of one clip that differ in one thing, posts them, and reminds you to enter the results after 48 hours."),
       h("div", { class: "frow" }, h("label", {}, "Clip"), h("select", { onchange: (e) => { cur = e.target.value; } }, I.clips.map((c) => h("option", { value: c.id, selected: c.id === cur }, c.name + (c.tested ? "  (tested before)" : ""))))),
       h("div", { class: "frow" }, h("label", {}, "What to test"), h("div", { class: "stylegrid two" }, I.presets.map((x) => h("button", { class: x.key === preset ? "on" : "", onclick: () => { preset = x.key; draw(); } }, x.name + (x.suggested ? " ★" : ""))))),
-      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, (P && P.why) || "", P && P.suggested ? " ★ = Reel Studio's suggestion (not tested yet)." : "")),
+      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, (P && P.why) || "", P && P.suggested ? " ★ = Chimpanzee's suggestion (not tested yet)." : "")),
       h("div", { class: "frow" }, h("label", {}, "Post to"), I.accounts.length ? h("div", {}, I.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = accs.has(a.id); c.onchange = () => c.checked ? accs.add(a.id) : accs.delete(a.id);
         return h("label", { class: "toggle", style: { display: "flex", margin: "3px 0" } }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}`); })) : h("span", { class: "muted" }, "No accounts yet - add them on Upload. You can post the versions later.")),
       h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, "2+ accounts: each gets a different version at the same time (fairest). 1 account: every version goes there - as Instagram Trial Reels together, or a day apart elsewhere.")),
@@ -2391,7 +2391,7 @@ async function abStepModal(id) {
         h("tbody", {}, T.accounts.map((a) => h("tr", {}, h("td", {}, `${a.site} - ${a.label}`), T.variants.map((v) => { const c = h("input", { type: "checkbox" }); const k = a.id + "|" + v.id; c.checked = grid.has(k); c.onchange = () => c.checked ? grid.add(k) : grid.delete(k); return h("td", { style: { textAlign: "center" } }, c); }))))),
       h("label", { class: "toggle", style: { marginTop: "10px" } }, trial, h("span", { class: "sw" }), "Post to Instagram as Trial Reels (shown to non-followers first)"),
       h("div", { class: "row" }, "Hours between versions on the same account", gap),
-      h("div", { class: "muted small" }, "0 = post everything now. Later posts wait in a queue and go out when they're due (Reel Studio has to be open then). Trial Reels can all go out at once."),
+      h("div", { class: "muted small" }, "0 = post everything now. Later posts wait in a queue and go out when they're due (Chimpanzee has to be open then). Trial Reels can all go out at once."),
       h("label", { class: "toggle", style: { marginTop: "8px" } }, rv, h("span", { class: "sw" }), "Let me check each post before it goes live"));
     fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
       h("button", { class: "btn primary", onclick: async () => { const r = await act("ab.post_versions", { id, grid: [...grid].map((k) => k.split("|")), trial: trial.checked, gap: +gap.value, review: rv.checked }); if (r) { m.close(); toast("Posting - see the activity bar"); } } }, "Post"));
@@ -2443,7 +2443,7 @@ async function postModal(pids) {
     h("button", { class: "btn primary", onclick: async () => {
       const r = await act("post.go", { pids: I.pids, accounts: [...picked], review: rv.checked, title: I.title != null ? title.value : null, caption: cap.value });
       if (!r) return; m.close();
-      if (r.review) ask("Check each post", "A browser window opens for each account with everything filled in. Check it, then click Post / Share / Publish there.\n\nReel Studio spots when it's posted and moves on to the next one.", "OK", null);
+      if (r.review) ask("Check each post", "A browser window opens for each account with everything filled in. Check it, then click Post / Share / Publish there.\n\nChimpanzee spots when it's posted and moves on to the next one.", "OK", null);
       else toast("Posting - it shows in the activity bar");
     } }, "📤 Post"));
 }
@@ -2578,14 +2578,14 @@ PAGES["settings.upkeep"] = (el) => {
           h("span", { class: "lbl" }, "Graphics card"), h("span", {}, U.ff.nvenc ? "✓ NVIDIA encoding works (fast renders)" : "Not used - renders run on the processor"), h("span"),
           h("span", { class: "lbl" }, "HEVC clips"), h("span", {}, U.ff.hevc ? "✓ can read them" : "can't read them - update FFmpeg"), h("span")),
         h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.ffmpeg") }, U.ffmpeg ? "⬇ Update FFmpeg" : "⬇ Download FFmpeg"),
-          h("span", { class: "muted small" }, "Gets the latest full build (gyan.dev, about 90 MB). Reel Studio uses its own copy, so other programs aren't affected."))),
+          h("span", { class: "muted small" }, "Gets the latest full build (gyan.dev, about 90 MB). Chimpanzee uses its own copy, so other programs aren't affected."))),
       h("div", { class: "card" }, h("h3", {}, "📦 Backup", h("span", { class: "muted small" }, "import and export")),
         h("div", { class: "muted small" }, "One file with every setting, look, caption style, account name and Chat TTS voice - for a second PC, reinstalling, or sharing your setup. Keys, tokens and sign-ins are never included, so it's safe to share."),
         h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { const r = await act("app.backup"); if (r && r.path) toast(`Exported ${r.n} files`); } }, "⬆ Export…"),
-          h("button", { class: "btn", onclick: async () => { if (await ask("Import settings?", "Your settings, looks, accounts list and Chat TTS voices are replaced by the ones in the file. Your own keys and sign-ins stay.\n\nReel Studio restarts afterwards.", "Pick the file…")) act("app.restore"); } }, "⬇ Import…"))),
-      h("div", { class: "card" }, h("h3", {}, "Imported clips"), h("div", { class: "muted small" }, `Reel Studio remembers ${U.imported} clip(s) it has imported so it never imports them twice.`),
+          h("button", { class: "btn", onclick: async () => { if (await ask("Import settings?", "Your settings, looks, accounts list and Chat TTS voices are replaced by the ones in the file. Your own keys and sign-ins stay.\n\nChimpanzee restarts afterwards.", "Pick the file…")) act("app.restore"); } }, "⬇ Import…"))),
+      h("div", { class: "card" }, h("h3", {}, "Imported clips"), h("div", { class: "muted small" }, `Chimpanzee remembers ${U.imported} clip(s) it has imported so it never imports them twice.`),
         h("div", { class: "row" }, h("button", { class: "btn", disabled: !U.imported, onclick: async () => { if (await ask("Forget them all?", "The next import could bring the same clips in again.", "Forget")) uact("up.forget"); } }, "Forget which clips were imported…"))),
-      h("div", { class: "card" }, h("h3", {}, "Help"), h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.help") }, "How to use"), updBtn(), h("button", { class: "ghost", onclick: () => act("app.github") }, "Reel Studio on GitHub"))));
+      h("div", { class: "card" }, h("h3", {}, "Help"), h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.help") }, "How to use"), updBtn(), h("button", { class: "ghost", onclick: () => act("app.github") }, "Chimpanzee on GitHub"))));
   }
   load();
 };
@@ -2597,7 +2597,7 @@ function updBtn() {
     b.disabled = true; fill(note, h("span", { class: "spinner" }), " Checking…");
     const r = await act("app.check_update", { quiet: true }).catch(() => null);
     b.disabled = false;
-    fill(note, !r ? "Couldn't check - try again in a moment." : r.version ? h("a", { onclick: () => $("#updateNote").click() }, `Reel Studio ${r.version} is out - update…`) : `✓ You have the latest (${r.current}).`);
+    fill(note, !r ? "Couldn't check - try again in a moment." : r.version ? h("a", { onclick: () => $("#updateNote").click() }, `Chimpanzee ${r.version} is out - update…`) : `✓ You have the latest (${r.current}).`);
     drawGhDot(r);
   } }, "Check for updates now");
   return h("span", { style: { display: "inline-flex", alignItems: "center", gap: "8px" } }, b, note);
@@ -2605,14 +2605,14 @@ function updBtn() {
 function drawGhDot(r) {
   const gh = $("#ghLink"); if (!gh) return;
   gh.classList.toggle("dot-ok", !!r && !r.version); gh.classList.toggle("dot-new", !!r && !!r.version);
-  gh.title = !r ? "Reel Studio on GitHub" : r.version ? `Reel Studio ${r.version} is out (you have ${r.current})` : `Up to date (${r.current}) - Reel Studio on GitHub`;
+  gh.title = !r ? "Chimpanzee on GitHub" : r.version ? `Chimpanzee ${r.version} is out (you have ${r.current})` : `Up to date (${r.current}) - Chimpanzee on GitHub`;
 }
 
 // ------------------------------------------------------------------------------------------- start
 $("#ghLink").onclick = () => act("app.github");
 $("#updateNote").onclick = async () => {
   const I = await act("app.update_info"); if (!I || !I.version) return;
-  const m = modal(`Reel Studio ${I.version} is out`);
+  const m = modal(`Chimpanzee ${I.version} is out`);
   const off = h("input", { type: "checkbox" });
   fill(m.body, h("div", { class: "muted small" }, "Your settings, looks, accounts and voices are kept."),
     I.notes ? h("pre", { class: "notes" }, I.notes) : null,
@@ -2620,7 +2620,7 @@ $("#updateNote").onclick = async () => {
     I.installed ? null : h("div", { class: "warn small", style: { marginTop: "6px" } }, "This copy wasn't installed with the installer, so Update now opens the download page."));
   fill(m.foot, h("button", { class: "ghost", onclick: async () => { await act("app.update_skip", { off: off.checked }); m.close(); } }, "Skip this version"),
     h("button", { class: "btn", onclick: async () => { if (off.checked) await act("app.update_skip", { off: true }); m.close(); } }, "Not now"),
-    h("button", { class: "btn primary", onclick: async () => { if (off.checked) await act("app.update_skip", { off: true }); m.close(); act("app.update_now"); toast("Updating - Reel Studio restarts by itself"); } }, "Update now"));
+    h("button", { class: "btn primary", onclick: async () => { if (off.checked) await act("app.update_skip", { off: true }); m.close(); act("app.update_now"); toast("Updating - Chimpanzee restarts by itself"); } }, "Update now"));
 };
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,textarea")) e.preventDefault(); });
 drawTabs();

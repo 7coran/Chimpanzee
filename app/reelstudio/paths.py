@@ -1,4 +1,4 @@
-"""Where Reel Studio keeps its files.
+"""Where Chimpanzee keeps its files.
 
 Settings, projects and accounts list live in %APPDATA%\\Reel Studio (small, roams).
 Big things (speech engines, models, FFmpeg, browser profiles, temp renders) live in

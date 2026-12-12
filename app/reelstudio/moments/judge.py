@@ -43,7 +43,7 @@ def chat_excerpt(chat, start, end, limit=10):
 
 
 def _ask(prompt):
-    from .. import ai_text                    # Reel Studio's free AI (no key)
+    from .. import ai_text                    # Chimpanzee's free AI (no key)
     return ai_text._ask(prompt, json_mode=True, timeout=60)[0]
 
 

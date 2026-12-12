@@ -1,4 +1,4 @@
-"""Every speech engine Reel Studio knows about (metadata only — no heavy imports).
+"""Every speech engine Chimpanzee knows about (metadata only — no heavy imports).
 
 Local engines each live in their own Python environment (installed on demand
 with uv), so their library versions can't clash. Cloud engines run inside the

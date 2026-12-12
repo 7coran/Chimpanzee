@@ -1,4 +1,4 @@
-// Reel Studio's window. It opens at once with a "Starting…" screen (--splash) and moves to Reel Studio's local page
+// Chimpanzee's window. It opens at once with a "Starting…" screen (--splash) and moves to Chimpanzee's local page
 // (--url) as soon as the engine (Python) answers. Size, position and maximised state are remembered between runs.
 // Anything that goes wrong is written to %LOCALAPPDATA%\Reel Studio\logs\window.log (--log overrides).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -52,7 +52,7 @@ fn main() {
                 let mut tries = 0;
                 loop {
                     let r = WebviewWindowBuilder::new(app, "main", target.clone())
-                        .title("Reel Studio")
+                        .title("Chimpanzee")
                         .inner_size(1400.0, 880.0)
                         .min_inner_size(980.0, 620.0)
                         .initialization_script(&init)

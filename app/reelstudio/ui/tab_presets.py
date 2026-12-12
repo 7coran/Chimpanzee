@@ -87,7 +87,7 @@ class PresetsTab:
     def _sel(self):
         sel = self.tree.selection()
         if not sel:
-            messagebox.showinfo("Reel Studio", "Select a preset first.")
+            messagebox.showinfo("Chimpanzee", "Select a preset first.")
             return None
         return presets.get(sel[0])
 
@@ -131,7 +131,7 @@ class PresetsTab:
         try:
             p = presets.new(items)
         except RuntimeError as e:
-            messagebox.showinfo("Reel Studio", str(e))
+            messagebox.showinfo("Chimpanzee", str(e))
             return
         self.refresh(p["letter"])
         StickyDialog(self.app, preset=p, on_save=lambda: self.app.presets_changed(p["letter"]))
@@ -150,7 +150,7 @@ class PresetsTab:
         try:
             q = presets.new(items, f"{p['name']} (copy)", p.get("settings"))
         except RuntimeError as e:
-            messagebox.showinfo("Reel Studio", str(e))
+            messagebox.showinfo("Chimpanzee", str(e))
             return
         self.app.presets_changed(q["letter"])
         from .sticky_dialog import StickyDialog
@@ -165,7 +165,7 @@ class PresetsTab:
         if users:
             msg += "\n\nThese accounts use it and will go back to each clip's own settings:\n" + \
                    "\n".join(a["label"] for a in users)
-        if not messagebox.askyesno("Reel Studio", msg):
+        if not messagebox.askyesno("Chimpanzee", msg):
             return
         presets.save([x for x in presets.load() if x["letter"] != p["letter"]])
         for a in users:
@@ -179,7 +179,7 @@ class PresetsTab:
             return
         users = [a for a in self.app.accounts if a.get("preset") == p["letter"]]
         if not users:
-            messagebox.showinfo("Reel Studio", "No account uses this preset yet.")
+            messagebox.showinfo("Chimpanzee", "No account uses this preset yet.")
             return
         from .tab_ab import AccountResultsDialog
         if len(users) == 1:

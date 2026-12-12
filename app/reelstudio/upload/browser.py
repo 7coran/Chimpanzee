@@ -2,7 +2,7 @@
 
 Each account gets its own Edge/Chrome profile folder. The browser is started as a
 normal program (so Google/TikTok/Instagram/Facebook see an ordinary browser and
-you sign in the usual way), with a local debugging port that Reel Studio connects
+you sign in the usual way), with a local debugging port that Chimpanzee connects
 to with Playwright to fill in the upload pages."""
 import os
 import shutil
@@ -118,7 +118,7 @@ class BrowserSession:
         log.info("Starting browser for %s: %s", self.account["label"], exe)
         from ..util import BREAKAWAY
         flags = BREAKAWAY if os.name == "nt" else 0
-        try:   # the posting browser stays open if Reel Studio closes
+        try:   # the posting browser stays open if Chimpanzee closes
             proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         except OSError:
             proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

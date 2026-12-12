@@ -233,7 +233,7 @@ def _ff_info(ff):
     except Exception:
         pass
     low = ff.lower()
-    out["source"] = ("Reel Studio's own copy" if str(ffmpeg_tools.FFMPEG_DIR).lower() in low else
+    out["source"] = ("Chimpanzee's own copy" if str(ffmpeg_tools.FFMPEG_DIR).lower() in low else
                      "Chocolatey (installed on this PC)" if "chocolatey" in low else "Installed on this PC") + f" - {ff}"
     try:
         out["nvenc"] = ffmpeg_tools.encoder_works("h264_nvenc")

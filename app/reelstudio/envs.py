@@ -24,7 +24,7 @@ def uv_exe():
     found = shutil.which("uv")
     if found:
         return found
-    raise RuntimeError("uv (the installer Reel Studio uses for engines) is missing from the app folder.")
+    raise RuntimeError("uv (the installer Chimpanzee uses for engines) is missing from the app folder.")
 
 
 def env_dir(group):

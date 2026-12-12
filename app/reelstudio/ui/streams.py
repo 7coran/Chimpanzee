@@ -131,7 +131,7 @@ class StreamsPanel:
         sel = self.tree.selection()
         v = next((x for x in self.vods if sel and x["id"] == sel[0]), None)
         if not v:
-            messagebox.showinfo("Reel Studio", "Pick a stream first.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Pick a stream first.", parent=self.win)
         return v
 
     def confirm_listen(self, v, what):
@@ -140,7 +140,7 @@ class StreamsPanel:
             return True
         hrs = (v.get("duration") or 0) / 3600
         return messagebox.askyesno(
-            "Reel Studio", f"{what} needs to listen to the whole stream first.\n\n"
+            "Chimpanzee", f"{what} needs to listen to the whole stream first.\n\n"
                            f"\"{v['title'][:60]}\" is {_hm(v.get('duration') or 0)} long, so that's about "
                            f"{max(10, int(hrs * 75))} MB of sound to download and a few minutes of listening "
                            "(the video isn't downloaded). It only happens once per stream.\n\nGo ahead?",
@@ -160,7 +160,7 @@ class StreamsPanel:
         post = bool(self.post.get())
         ids = h.ticked_ids() if post else []
         if post and not ids:
-            messagebox.showinfo("Reel Studio", "Tick at least one account under Clips → Upload first.",
+            messagebox.showinfo("Chimpanzee", "Tick at least one account under Clips → Upload first.",
                                 parent=self.win)
             return
         self.app.settings.set("vodscout_top", n)
@@ -177,7 +177,7 @@ class StreamsPanel:
         if self.app.guard("that"):
             return
         hrs = (v.get("duration") or 0) / 3600
-        if not messagebox.askyesno("Reel Studio", f"Download the whole stream ({_hm(v.get('duration') or 0)}, "
+        if not messagebox.askyesno("Chimpanzee", f"Download the whole stream ({_hm(v.get('duration') or 0)}, "
                                                   f"roughly {max(1, round(hrs * 2.5))} GB at 1080p)? It opens in "
                                                   "Find moments when it's done.", parent=self.win):
             return
@@ -192,7 +192,7 @@ class StreamsPanel:
 
         self.app.jobs.submit("import", f"Downloading the stream \"{v['title'][:40]}\"", work, None, done,
                              lambda job, e: self.app.error("Downloading the stream failed", e))
-        self.msg.configure(text="Downloading - see the bar at the top of Reel Studio")
+        self.msg.configure(text="Downloading - see the bar at the top of Chimpanzee")
 
     def highlights(self):
         v = self._sel()
@@ -243,7 +243,7 @@ class StreamsWindow:
 
     def __init__(self, app, channel, vods=None):
         win = tk.Toplevel(app.root)
-        win.title("Past streams - Reel Studio")
+        win.title("Past streams - Chimpanzee")
         win.geometry("980x520")
         self.panel = StreamsPanel(win, app, channel, vods, embedded=False)
         self.panel.frame.pack(fill="both", expand=True)

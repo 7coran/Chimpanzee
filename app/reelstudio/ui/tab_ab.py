@@ -127,7 +127,7 @@ class ABTab:
         due = [t for t in self.tests if ab.next_step(t)[0] in ("results", "winner")]
         self.banner.configure(text=(f"{len(due)} test{'s are' if len(due) != 1 else ' is'} ready for results - "
                                     "double-click it, or press Next step." if due else
-                                    "Quick test: pick a clip and accounts, Reel Studio does the rest."))
+                                    "Quick test: pick a clip and accounts, Chimpanzee does the rest."))
         self.show()
 
     def _rendering(self, t):
@@ -205,13 +205,13 @@ class ABTab:
 
     def quick_test(self, pid=None):
         if not self.app.projects:
-            messagebox.showinfo("Reel Studio", "Add a clip first.")
+            messagebox.showinfo("Chimpanzee", "Add a clip first.")
             return
         QuickTestDialog(self, pid)
 
     def new_test(self, pid=None):
         if not self.app.projects:
-            messagebox.showinfo("Reel Studio", "Add a clip first.")
+            messagebox.showinfo("Chimpanzee", "Add a clip first.")
             return
         NewTestDialog(self, pid)
 
@@ -220,7 +220,7 @@ class ABTab:
         if not t:
             return
         if t["pid"] not in self.app.projects:
-            messagebox.showwarning("Reel Studio", "The clip for this test has been removed from the list.")
+            messagebox.showwarning("Chimpanzee", "The clip for this test has been removed from the list.")
             return
         for v in t["variants"]:
             self.app.render_variant(t, v)
@@ -231,10 +231,10 @@ class ABTab:
         if not t:
             return
         if not all(v.get("output") for v in t["variants"]):
-            messagebox.showinfo("Reel Studio", "Render the versions first.")
+            messagebox.showinfo("Chimpanzee", "Render the versions first.")
             return
         if not self.app.accounts:
-            messagebox.showinfo("Reel Studio", "Add your accounts under Clips → Upload first.")
+            messagebox.showinfo("Chimpanzee", "Add your accounts under Clips → Upload first.")
             return
         PostTestDialog(self, t)
 
@@ -252,7 +252,7 @@ class ABTab:
 
     def delete(self):
         t = self.current()
-        if t and messagebox.askyesno("Reel Studio", f"Delete the test '{t['name']}'?\n\nRendered videos are kept."):
+        if t and messagebox.askyesno("Chimpanzee", f"Delete the test '{t['name']}'?\n\nRendered videos are kept."):
             self.tests.remove(t)
             self.save()
             self.refresh()
@@ -280,7 +280,7 @@ class ABTab:
             try:
                 ub.BrowserSession(acc, self.app.settings.get("browser", "auto")).start(url)
             except Exception as e:
-                messagebox.showerror("Reel Studio", str(e))
+                messagebox.showerror("Chimpanzee", str(e))
 
 
 # ---------------------------------------------------------------------- dialogs
@@ -314,7 +314,7 @@ class QuickTestDialog:
             row=0, column=1, sticky="w", padx=6)
         ttk.Label(f, text="What to test").grid(row=1, column=0, sticky="w", pady=(10, 0))
         sug = ab.suggest_preset(tab.tests)
-        self.choices = {f"Let Reel Studio choose ({ab.PRESETS[sug]['name']})": sug}
+        self.choices = {f"Let Chimpanzee choose ({ab.PRESETS[sug]['name']})": sug}
         self.choices.update({pr["name"]: k for k, pr in ab.PRESETS.items() if k != "custom"})
         self.what = tk.StringVar(value=next(iter(self.choices)))
         cb = ttk.Combobox(f, textvariable=self.what, values=list(self.choices), state="readonly", width=52)
@@ -362,9 +362,9 @@ class QuickTestDialog:
         except Exception as e:
             if preset != "hook_text":  # e.g. no stand-out moment - fall back to something that always works
                 t = ab.make_test(p, "hook_text", app.styles, hook_text=(p.get("title") or p["name"])[:60])
-                messagebox.showinfo("Reel Studio", f"{e}\n\nTesting a hook title instead.", parent=self.win)
+                messagebox.showinfo("Chimpanzee", f"{e}\n\nTesting a hook title instead.", parent=self.win)
             else:
-                messagebox.showerror("Reel Studio", str(e), parent=self.win)
+                messagebox.showerror("Chimpanzee", str(e), parent=self.win)
                 return
         if accounts:
             ab.plan_posts(t, accounts, review=bool(self.review.get()))
@@ -430,10 +430,10 @@ class NewTestDialog:
             t = ab.make_test(p, self.preset.get(), app.styles, hook_text=self.hook.get().strip(), alt_style=alt,
                              third=self.third.get())
         except Exception as e:
-            messagebox.showerror("Reel Studio", str(e), parent=self.win)
+            messagebox.showerror("Chimpanzee", str(e), parent=self.win)
             return
         if not (p.get("transcript") or {}).get("words") and self.preset.get() in ("dead_air", "max_retention"):
-            messagebox.showwarning("Reel Studio", "This clip has no captions yet, so the silences can't be found. "
+            messagebox.showwarning("Chimpanzee", "This clip has no captions yet, so the silences can't be found. "
                                                   "Make captions first for the best result.", parent=self.win)
         self.tab.tests.append(t)
         self.tab.save()
@@ -451,7 +451,7 @@ class VersionDialog:
         app = tab.app
         p = app.projects.get(test["pid"])
         if not p:
-            messagebox.showwarning("Reel Studio", "The clip for this test has been removed.")
+            messagebox.showwarning("Chimpanzee", "The clip for this test has been removed.")
             return
         self.base = ab.apply(p, var["changes"])
         ed = self.base.get("edit") or {}
@@ -522,7 +522,7 @@ class VersionDialog:
             try:
                 ch["edit.cold_open"] = [float(self.cs.get()), float(self.ce.get())]
             except ValueError:
-                messagebox.showerror("Reel Studio", "The cold open times need to be numbers.", parent=self.win)
+                messagebox.showerror("Chimpanzee", "The cold open times need to be numbers.", parent=self.win)
                 return
         elif base_ed.get("cold_open"):
             ch["edit.cold_open"] = None
@@ -578,7 +578,7 @@ class PostTestDialog:
                                                                              pady=(6, 0))
         ttk.Label(f, wraplength=520, justify="left", style="Muted.TLabel",
                   text="0 = post everything now. Later posts wait in a queue and go out when they're due "
-                       "(Reel Studio has to be open then). Trial Reels can all go out at once.").grid(
+                       "(Chimpanzee has to be open then). Trial Reels can all go out at once.").grid(
             row=r + 2, column=0, columnspan=6, sticky="w")
         self.review = tk.BooleanVar(value=bool(app.settings.get("review_before_post", True)))
         ttk.Checkbutton(f, text="Let me check each post before it goes live", variable=self.review).grid(
@@ -609,7 +609,7 @@ class PostTestDialog:
                                                   "review": bool(self.review.get())})
                 any_ = True
         if not any_:
-            messagebox.showinfo("Reel Studio", "Tick at least one box.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Tick at least one box.", parent=self.win)
             return
         self.test["status"] = "posted"
         self.tab.save()
@@ -763,7 +763,7 @@ class AccountTests:
     def _sel(self):
         sel = self.tree.selection()
         if not sel:
-            messagebox.showinfo("Reel Studio", "Select an account first.")
+            messagebox.showinfo("Chimpanzee", "Select an account first.")
             return None
         return next((a for a in self.app.accounts if a["id"] == sel[0]), None)
 
@@ -869,7 +869,7 @@ class AccountResultsDialog:
         win, f = _dialog(app.root, f"Results — {account['label']}")
         self.win = win
         if not posts:
-            ttk.Label(f, text="Nothing has been posted to this account from Reel Studio yet.").pack()
+            ttk.Label(f, text="Nothing has been posted to this account from Chimpanzee yet.").pack()
             ttk.Button(f, text="Close", command=win.destroy).pack(pady=8)
             _center(win, app.root)
             return

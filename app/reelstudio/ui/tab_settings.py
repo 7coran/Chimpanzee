@@ -81,7 +81,7 @@ class SettingsTab:
                         command=lambda: s.set("save_srt", self.srt.get())).grid(row=7, column=1, sticky="w")
 
         # ---- the app
-        a = box("Reel Studio", 0, 1)
+        a = box("Chimpanzee", 0, 1)
         line(a, 0, "Look")
         self.theme = tk.StringVar(value=names.get(s.get("theme"), names["system"]))
         cb = ttk.Combobox(a, textvariable=self.theme, values=list(names.values()), state="readonly", width=22)
@@ -127,7 +127,7 @@ class SettingsTab:
         ttk.Button(b, text="Engines", command=lambda: open_path(paths.LOCAL_DIR)).pack(side="left", padx=6)
         ttk.Button(b, text="Logs", command=lambda: open_path(paths.LOG_DIR)).pack(side="left")
         line(a, 6, "Version")
-        ttk.Label(a, text=f"Reel Studio {VERSION}").grid(row=6, column=1, sticky="w")
+        ttk.Label(a, text=f"Chimpanzee {VERSION}").grid(row=6, column=1, sticky="w")
 
         # ---- captions
         from .speech_picker import SpeechPicker
@@ -138,7 +138,7 @@ class SettingsTab:
                                     "(where they go: Clips → Look)", variable=self.chat_tts,
                             command=lambda: s.set("chat_tts", bool(self.chat_tts.get())))
         c.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        tip(c, "For Twitch clips and stream moments, Reel Studio gets the chat replay and finds the messages a "
+        tip(c, "For Twitch clips and stream moments, Chimpanzee gets the chat replay and finds the messages a "
                "text-to-speech app read out. Those words are replaced with what the viewer actually typed (TTS "
                "voices often mispronounce things) and shown in a chat card with the viewer's name and colour.")
         self.refresh()

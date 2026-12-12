@@ -1,4 +1,4 @@
-"""Open Reel Studio's window at once, before the engine has loaded.
+"""Open Chimpanzee's window at once, before the engine has loaded.
 
 run.pyw calls start() first thing (only light imports here). The window shows a "Starting…" screen and switches
 to the real page as soon as the engine's local server answers. The engine then adopts the window (launch.py)."""
@@ -42,7 +42,7 @@ def start():
             note("starting screen skipped (classic window chosen, or the window program is missing)")
             return
         from ..util import tie_children_to_app
-        tie_children_to_app()            # the window closes with Reel Studio, even after a crash
+        tie_children_to_app()            # the window closes with Chimpanzee, even after a crash
         with socket.socket() as so:
             so.bind(("127.0.0.1", 0))
             port = so.getsockname()[1]

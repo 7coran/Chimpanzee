@@ -431,10 +431,10 @@ class EditTab:
         try:
             hl = edit_mod.find_highlight(self.proj)
         except Exception as e:
-            messagebox.showerror("Reel Studio", str(e))
+            messagebox.showerror("Chimpanzee", str(e))
             return
         if not hl:
-            messagebox.showinfo("Reel Studio", "Couldn't find a stand-out moment (the clip may be too short).")
+            messagebox.showinfo("Chimpanzee", "Couldn't find a stand-out moment (the clip may be too short).")
             return
         self.cold_s.set(f"{hl[0]:.2f}")
         self.cold_e.set(f"{hl[1]:.2f}")
@@ -1326,7 +1326,7 @@ class EditTab:
     def _retranscribe(self):
         if self.proj:
             if (self.proj.get("transcript") or {}).get("words") and not messagebox.askyesno(
-                    "Reel Studio", "Make the captions again? Any edits you made to the transcript will be replaced."):
+                    "Chimpanzee", "Make the captions again? Any edits you made to the transcript will be replaced."):
                 return
             self.app.transcribe(self.pid)
 

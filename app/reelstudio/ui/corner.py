@@ -25,7 +25,7 @@ class Corner:
         self.gh.pack(side="right", padx=(8, 2))
         self.gh.bind("<Button-1>", lambda e: webbrowser.open(updates.PAGE))
         from .tooltip import tip
-        tip(self.gh, f"Reel Studio {VERSION} on GitHub")
+        tip(self.gh, f"Chimpanzee {VERSION} on GitHub")
         self.retheme()
         if app.settings.get("update_check", True):
             app.root.after(8000, self.check)
@@ -66,7 +66,7 @@ class Corner:
         else:
             self.upd.pack_forget()
             if not quiet:
-                messagebox.showinfo("Reel Studio", f"You have the newest version ({VERSION})." if info else
+                messagebox.showinfo("Chimpanzee", f"You have the newest version ({VERSION})." if info else
                                     "Couldn't reach GitHub to check - try again later.")
 
     # ------------------------------------------------------------------ the popup
@@ -80,7 +80,7 @@ class Corner:
         w.resizable(False, False)
         f = ttk.Frame(w, padding=16)
         f.pack(fill="both", expand=True)
-        ttk.Label(f, text=f"Reel Studio {info['version']} is out", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(f, text=f"Chimpanzee {info['version']} is out", style="Title.TLabel").pack(anchor="w")
         ttk.Label(f, style="Muted.TLabel", text=f"You have {VERSION}. Your settings, looks, clips and voices are "
                                                 "kept.").pack(anchor="w", pady=(2, 8))
         raw = info.get("notes", "")
@@ -123,7 +123,7 @@ class Corner:
         app = self.app
         running = [j for j in app.jobs.active() if j.status == "running"]
         if running and not messagebox.askyesno(
-                "Reel Studio", f"{len(running)} job(s) are still running and will stop when Reel Studio restarts "
+                "Chimpanzee", f"{len(running)} job(s) are still running and will stop when Chimpanzee restarts "
                                "for the update. Update anyway?"):
             return
 

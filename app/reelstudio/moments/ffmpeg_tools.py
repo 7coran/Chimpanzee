@@ -21,7 +21,7 @@ _found = {}
 
 
 def _candidates(name):
-    # Reel Studio's own FFmpeg first
+    # Chimpanzee's own FFmpeg first
     from .. import ffmpeg_tools as rsff
     ff, fp = rsff.find_ffmpeg()
     for p in (ff, fp):

@@ -14,7 +14,7 @@ from .dialogs import _center
 
 class StreamWatcher:
     """Gathers the clips viewers made during your last stream - when you ask (the button), and once when
-    Chat TTS disconnects or Reel Studio opens after a stream. No checking every few minutes.
+    Chat TTS disconnects or Chimpanzee opens after a stream. No checking every few minutes.
 
     A stream is found from the channel's recent VODs. VODs that follow each other closely (say the stream
     crashed and came back) count as one stream, so every part's clips are gathered together."""
@@ -175,7 +175,7 @@ class StreamReview:
         self.app = app
         sessions = app.settings.get("stream_sessions") or []
         if not sessions:
-            messagebox.showinfo("Reel Studio", "No streams yet. While Chat TTS is connected, the clips viewers "
+            messagebox.showinfo("Chimpanzee", "No streams yet. While Chat TTS is connected, the clips viewers "
                                                "make are gathered here when the stream ends.")
             return
         self.sess = next((s for s in sessions if s["id"] == sid), None) or latest_unreviewed(app) or sessions[-1]
@@ -185,7 +185,7 @@ class StreamReview:
         self.loaded = None
         win = tk.Toplevel(app.root)
         self.win = win
-        win.title("Clips from your stream - Reel Studio")
+        win.title("Clips from your stream - Chimpanzee")
         try:
             k = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
         except Exception:
@@ -312,7 +312,7 @@ class StreamReview:
         self._fill_clippers()
 
     def _fill_clippers(self):
-        """Clips got before Reel Studio kept who clipped them: ask Twitch, once, in the background."""
+        """Clips got before Chimpanzee kept who clipped them: ask Twitch, once, in the background."""
         need = [p for p in self._rows() if not (p.get("origin") or {}).get("by") and (p.get("twitch") or {}).get("slug")]
         if not need:
             return
@@ -560,10 +560,10 @@ class StreamReview:
         accs = [a for a in self.app.accounts if self.acc.get(a["id"]) and self.acc[a["id"]].get()]
         pids = [p for p in self.sess["pids"] if p in self.ticked and p in self.app.projects]
         if not pids:
-            messagebox.showinfo("Reel Studio", "Keep at least one clip (K).", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Keep at least one clip (K).", parent=self.win)
             return
         if not accs:
-            messagebox.showinfo("Reel Studio", "Tick at least one account to post to.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Tick at least one account to post to.", parent=self.win)
             return
         from .tab_home import GAPS
         h = self.app.home
@@ -585,10 +585,10 @@ class StreamReview:
     def remove_unticked(self):
         gone = [p for p in self.sess["pids"] if p in self.skipped and p in self.app.projects]
         if not gone:
-            messagebox.showinfo("Reel Studio", "Nothing skipped yet - press X on the ones you don't want.",
+            messagebox.showinfo("Chimpanzee", "Nothing skipped yet - press X on the ones you don't want.",
                                 parent=self.win)
             return
-        if not messagebox.askyesno("Reel Studio", f"Remove the {len(gone)} skipped clip(s) from your clip list?\n\n"
+        if not messagebox.askyesno("Chimpanzee", f"Remove the {len(gone)} skipped clip(s) from your clip list?\n\n"
                                                   "The downloaded files stay in the Imported clips folder.",
                                    parent=self.win):
             return

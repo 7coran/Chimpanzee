@@ -118,7 +118,7 @@ class SpamFilter:
 class SpokenLog:
     """What was read out and when (wall clock), one JSON line each.
 
-    Reel Studio uses it to caption chat TTS in local recordings that have no Twitch VOD/chat replay."""
+    Chimpanzee uses it to caption chat TTS in local recordings that have no Twitch VOD/chat replay."""
 
     def __init__(self, path):
         self.path = path

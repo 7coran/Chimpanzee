@@ -415,7 +415,7 @@ class LookTab:
         if not p:
             return
         if self.saved.cget("text") == "Changes not saved yet." and messagebox.askyesno(
-                "Reel Studio", "Save your changes to this look first?"):
+                "Chimpanzee", "Save your changes to this look first?"):
             self.save()
         self.app.settings.set("default_preset", p["letter"])
         self._after_change(p["letter"], f"★ New reels now use {presets.label(p)}.")
@@ -441,7 +441,7 @@ class LookTab:
         if not p:
             return
         users = [a["label"] for a in self.app.accounts if a.get("preset") == p["letter"]]
-        if not messagebox.askyesno("Reel Studio", f"Remove the look {presets.label(p)}?" +
+        if not messagebox.askyesno("Chimpanzee", f"Remove the look {presets.label(p)}?" +
                                    (f"\n\nThese accounts use it and will go back to the default look: "
                                     f"{', '.join(users)}" if users else "")):
             return

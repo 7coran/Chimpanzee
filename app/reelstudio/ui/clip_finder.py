@@ -17,7 +17,7 @@ class ClipFinder:
         self.ticked = set()
         win = tk.Toplevel(app.root)
         self.win = win
-        win.title(f"Clips on {channel} - Reel Studio")
+        win.title(f"Clips on {channel} - Chimpanzee")
         try:
             f = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
         except Exception:
@@ -151,17 +151,17 @@ class ClipFinder:
     def go(self, post):
         items = [c for c in self.clips if c["key"] in self.ticked]
         if not items:
-            messagebox.showinfo("Reel Studio", "Tick at least one clip.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Tick at least one clip.", parent=self.win)
             return
         again = [c for c in items if c["imported"]]
-        if again and not messagebox.askyesno("Reel Studio", f"{len(again)} of these you already have. Get them again?",
+        if again and not messagebox.askyesno("Chimpanzee", f"{len(again)} of these you already have. Get them again?",
                                              parent=self.win):
             items = [c for c in items if not c["imported"]]
             if not items:
                 return
         home = self.app.home
         if home.running:
-            messagebox.showinfo("Reel Studio", "Another import is running - try again when it's done.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Another import is running - try again when it's done.", parent=self.win)
             return
         home.start(post, items=items)
         if home.running:

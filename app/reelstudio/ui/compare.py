@@ -31,7 +31,7 @@ class CompareWindow:
         except Exception:
             k = 1.0
         w = self.win = tk.Toplevel(app.root)
-        w.title("Compare on a clip - Reel Studio")
+        w.title("Compare on a clip - Chimpanzee")
         w.geometry(f"{int(1280 * k)}x{int(820 * k)}")
         f = ttk.Frame(w, padding=12)
         f.pack(fill="both", expand=True)
@@ -241,7 +241,7 @@ class CompareWindow:
     def use(self):
         tl = self.chosen
         if not tl:
-            messagebox.showinfo("Reel Studio", "Click one on the left first.", parent=self.win)
+            messagebox.showinfo("Chimpanzee", "Click one on the left first.", parent=self.win)
             return
         m = self.mode.get()
         look = self.app.look
@@ -265,7 +265,7 @@ class CompareWindow:
         if not p:
             return
         n = len(self.tiles)
-        if not messagebox.askyesno("Reel Studio", f"🎬 Render all {n} versions into one side-by-side video "
+        if not messagebox.askyesno("Chimpanzee", f"🎬 Render all {n} versions into one side-by-side video "
                                                   f"file? It takes a minute or two.", parent=self.win):
             return
         m = self.mode.get()

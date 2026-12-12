@@ -33,7 +33,7 @@ class Job:
 
 class App:
     """The Moments tab: open a long VOD, find the clippable moments, tick the good
-    ones and add them to Reel Studio's clips."""
+    ones and add them to Chimpanzee's clips."""
 
     def __init__(self, host, parent):
         setup_logging()
@@ -945,7 +945,7 @@ class App:
             except OSError:
                 pass
         if not ff.find("ffplay"):
-            messagebox.showinfo(APP_NAME, "Preview needs ffplay (it comes with the FFmpeg Reel Studio downloads). "
+            messagebox.showinfo(APP_NAME, "Preview needs ffplay (it comes with the FFmpeg Chimpanzee downloads). "
                                           "Opening the video in your normal player instead.")
         self._player = ff.play(self.scan.path, max(0.0, a), b, int(self.scan.meta.get("track") or 0),
                                title=f"{Path(self.scan.path).name} @ {hms(a)}")
@@ -1093,7 +1093,7 @@ class App:
                         "name": Path(path).stem, "views": 0}
                 importer.mark_imported(item["key"], {"title": item["title"], "path": str(f)})
                 self.host.add_imported(str(f), item, post=posting)
-            self.status.configure(text=f"Added {len(files)} clip(s) to Reel Studio"
+            self.status.configure(text=f"Added {len(files)} clip(s) to Chimpanzee"
                                        + (" — they'll be posted once they're ready." if posting else "."))
 
         self.run_job("Cutting the clips", work, done=finished)
@@ -1148,7 +1148,7 @@ class App:
         messagebox.showerror(APP_NAME, f"Something went wrong:\n\n{val}\n\nDetails are in the log (Help > Open the logs folder).")
 
     def close(self):
-        """Called when Reel Studio closes."""
+        """Called when Chimpanzee closes."""
         if self.job:
             self.job.cancel()
         if self._player and self._player.poll() is None:

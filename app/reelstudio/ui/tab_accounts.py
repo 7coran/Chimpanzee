@@ -171,7 +171,7 @@ class AccountsTab:
     def _sel(self):
         sel = self.tree.selection()
         if not sel:
-            messagebox.showinfo("Reel Studio", "Select an account first.")
+            messagebox.showinfo("Chimpanzee", "Select an account first.")
             return None
         return next((a for a in self.app.accounts if a["id"] == sel[0]), None)
 
@@ -230,7 +230,7 @@ class AccountsTab:
         try:
             ub.BrowserSession(a, self.app.settings.get("browser", "auto")).start(ub.PLATFORMS[a["platform"]]["home"])
         except Exception as e:
-            messagebox.showerror("Reel Studio", str(e))
+            messagebox.showerror("Chimpanzee", str(e))
 
     def check(self):
         a = self._sel()
@@ -252,7 +252,7 @@ class AccountsTab:
             ub.save_accounts(self.app.accounts)
             self.refresh()
             if err:
-                messagebox.showerror("Reel Studio", f"Couldn't check: {err}")
+                messagebox.showerror("Chimpanzee", f"Couldn't check: {err}")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -268,8 +268,8 @@ class AccountsTab:
 
     def remove(self):
         a = self._sel()
-        if a and messagebox.askyesno("Reel Studio", f"Remove '{a['label']}'?\n\nThis deletes its saved browser "
-                                                    "profile here (you'll be signed out in Reel Studio only)."):
+        if a and messagebox.askyesno("Chimpanzee", f"Remove '{a['label']}'?\n\nThis deletes its saved browser "
+                                                    "profile here (you'll be signed out in Chimpanzee only)."):
             ub.BrowserSession(a).close()
             ub.delete_profile(a)
             self.app.accounts.remove(a)

@@ -295,7 +295,7 @@ class App:
     def _tool_window(self, title, size):
         win = tk.Toplevel(self.root)
         win.withdraw()
-        win.title(f"{title} - Reel Studio")
+        win.title(f"{title} - Chimpanzee")
         w, h = size
         win.geometry(f"{min(w, self.root.winfo_screenwidth() - 60)}x{min(h, self.root.winfo_screenheight() - 100)}")
         win.protocol("WM_DELETE_WINDOW", win.withdraw)
@@ -392,7 +392,7 @@ class App:
         self._resume = []
         self.home.refresh()
         if not ffmpeg_tools.have_ffmpeg():
-            if messagebox.askyesno(APP_NAME, "Reel Studio needs FFmpeg to read and make videos (about 150 MB, "
+            if messagebox.askyesno(APP_NAME, "Chimpanzee needs FFmpeg to read and make videos (about 150 MB, "
                                              "downloaded once).\n\nDownload it now?"):
                 self.download_ffmpeg()
         self.clips.refresh()
@@ -454,12 +454,12 @@ class App:
         h = tk.Menu(m, tearoff=0)
         h.add_command(label="How to use", command=self._help)
         h.add_command(label="Check for updates now", command=lambda: self.corner.check(quiet=False))
-        h.add_command(label="Reel Studio on GitHub", command=lambda: open_path("https://github.com/7coran/reel-studio"))
+        h.add_command(label="Chimpanzee on GitHub", command=lambda: open_path("https://github.com/7coran/reel-studio"))
         h.add_separator()
         h.add_command(label="Back up all settings…", command=self.backup_settings)
         h.add_command(label="Restore settings from a backup…", command=self.restore_settings)
-        h.add_command(label="About Reel Studio", command=lambda: messagebox.showinfo(
-            "About Reel Studio", f"Reel Studio {__import__('reelstudio').VERSION}\n\nGaming clips in, reels out."))
+        h.add_command(label="About Chimpanzee", command=lambda: messagebox.showinfo(
+            "About Chimpanzee", f"Chimpanzee {__import__('reelstudio').VERSION}\n\nGaming clips in, reels out."))
         m.add_cascade(label="Help", menu=h, underline=0)
         self.root.configure(menu=m)
         self.menu = m
@@ -490,7 +490,7 @@ class App:
         if not n:
             messagebox.showinfo(APP_NAME, "Nothing has been imported yet.")
             return
-        if messagebox.askyesno(APP_NAME, f"Reel Studio remembers {n} clip(s) it has imported so it never imports "
+        if messagebox.askyesno(APP_NAME, f"Chimpanzee remembers {n} clip(s) it has imported so it never imports "
                                          "them twice.\n\nForget them all? The next import could bring the same "
                                          "clips in again."):
             importer.forget_imported(list(importer.load_imported()))
@@ -527,8 +527,8 @@ class App:
         import time as _t
         import zipfile
         from tkinter import filedialog
-        out = out or filedialog.asksaveasfilename(title="Export Reel Studio's settings", defaultextension=".zip",
-                                                  initialfile=f"Reel Studio settings {_t.strftime('%Y-%m-%d')}.zip",
+        out = out or filedialog.asksaveasfilename(title="Export Chimpanzee's settings", defaultextension=".zip",
+                                                  initialfile=f"Chimpanzee settings {_t.strftime('%Y-%m-%d')}.zip",
                                                   filetypes=[("Zip", "*.zip")])
         if not out:
             return None
@@ -563,7 +563,7 @@ class App:
         import json as _json
         import zipfile
         from tkinter import filedialog
-        src = src or filedialog.askopenfilename(title="Import Reel Studio's settings", filetypes=[("Zip", "*.zip")])
+        src = src or filedialog.askopenfilename(title="Import Chimpanzee's settings", filetypes=[("Zip", "*.zip")])
         if not src:
             return None
         from .. import paths as P
@@ -1586,7 +1586,7 @@ class App:
                     e["status"], e["due"] = "scheduled", 0
                     changed = True
                 elif e.get("status") == "posting":
-                    e["status"], e["error"] = "unconfirmed", "Reel Studio closed during the upload"
+                    e["status"], e["error"] = "unconfirmed", "Chimpanzee closed during the upload"
                     changed = True
             ap = p.get("autopost")
             if ap and not ap.get("started") and p["status"].get("captions") in ("running", "none", "done"):

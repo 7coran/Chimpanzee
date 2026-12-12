@@ -136,7 +136,7 @@ class Settings:
 
 def existing_hf_token():
     """A Hugging Face token already on this PC (HF_TOKEN, or from 'huggingface-cli login'
-    / 'hf auth login'). Reel Studio keeps its models in its own folder, so the engines
+    / 'hf auth login'). Chimpanzee keeps its models in its own folder, so the engines
     wouldn't find that login by themselves."""
     import os
     from pathlib import Path
