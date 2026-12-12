@@ -8,6 +8,7 @@
 
 **New in this version**
 
+- **New first start and a short tour:** add your channel (optional) and the tools, then 7 quick cards with pictures, where "Show me" points at the real buttons. Everyone sees it once after updating. Replay it from Settings → General.
 - **New logo:** a streamer chimp with a headset.
 - **Home:** a look picker next to Search lets you watch any clip in another look straight away, with no render.
 - **Looks:**
