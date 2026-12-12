@@ -47,14 +47,29 @@ fn main() {
     let r = b
         .setup(move |app| {
             let init = format!("window.__RS_TARGET = {:?}; window.__RS_THEME = {:?};", url, theme);
+            // the last window's WebView2 can take a few seconds to let go of its folder: keep trying for ~15 s
             let make = |target: WebviewUrl| {
-                WebviewWindowBuilder::new(app, "main", target)
-                    .title("Reel Studio")
-                    .inner_size(1400.0, 880.0)
-                    .min_inner_size(980.0, 620.0)
-                    .initialization_script(&init)
-                    .visible(false)
-                    .build()
+                let mut tries = 0;
+                loop {
+                    let r = WebviewWindowBuilder::new(app, "main", target.clone())
+                        .title("Reel Studio")
+                        .inner_size(1400.0, 880.0)
+                        .min_inner_size(980.0, 620.0)
+                        .initialization_script(&init)
+                        .visible(false)
+                        .build();
+                    match r {
+                        Ok(w) => break Ok(w),
+                        Err(e) if tries < 30 && format!("{e}").contains("in use") => {
+                            if tries == 0 {
+                                log("the last window is still closing; waiting for it");
+                            }
+                            tries += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(500));
+                        }
+                        Err(e) => break Err(e),
+                    }
+                }
             };
             let external = || WebviewUrl::External(url.parse().unwrap_or_else(|_| "http://127.0.0.1:1/".parse().unwrap()));
             let w = if splash {

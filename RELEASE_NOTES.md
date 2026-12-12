@@ -16,4 +16,5 @@
 - **Upload is a clear 1-2-3:** where new reels go, how they go up, then (optionally) test what works.
 - **Tests now help you choose and download:** every speech engine, who's-talking detector and voice kind has plain advice and a Download or "Use this" button. Who's talking explains briefly why it starts off.
 - **Faster:** light copies and seek-bar pictures of your newest clips are made in quiet moments, so Edit and "Original" open straight away.
+- Fixed: reopening Reel Studio straight after closing it could fall back to the classic window. The new window now waits for the old one to finish closing.
 - **Sharper and cleaner everywhere:** crisp graphs on scaled screens, thin scrollbars, slightly larger text, and players that fit narrow spaces.
