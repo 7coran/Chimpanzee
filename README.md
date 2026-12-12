@@ -17,6 +17,6 @@ Settings: `%APPDATA%\Reel Studio`, `%APPDATA%\Chat TTS`. Engines/models: `%LOCAL
 uv venv --python 3.12 .venv && uv pip install -r app/requirements-core.txt
 .venv\Scripts\python app\run.pyw
 ```
-Launcher: `launcher/launcher.c` (MinGW: `windres res.rc -o res.o && gcc -O2 -mwindows launcher.c res.o -o "Reel Studio.exe"`).
+Launcher: `launcher/launcher.c` (MinGW: `x86_64-w64-mingw32-windres res.rc -o res.o && x86_64-w64-mingw32-gcc -O2 -municode -mwindows launcher.c res.o -lshell32 -lole32 -o "Reel Studio.exe"`).
 
 Third-party models and libraries: see `Third-party notices.txt`.
