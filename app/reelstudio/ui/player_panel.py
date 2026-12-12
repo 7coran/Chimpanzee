@@ -66,6 +66,11 @@ class PlayerPanel:
         self._draw_empty()
 
     def _draw_empty(self):
+        try:
+            if not self.canvas.winfo_exists() or not self.time.winfo_exists():
+                return
+        except Exception:
+            return
         self.canvas.delete("all")
         w, h = self.player.size
         text = getattr(self, "_empty_text", "")

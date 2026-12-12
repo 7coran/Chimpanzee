@@ -6,7 +6,6 @@ window simply shows as before."""
 import os
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -46,9 +45,12 @@ def start(app):
         flags = 0
         return subprocess.Popen(args, cwd=str(INSTALL_DIR), creationflags=flags)
 
-    def watch(proc, t0):
-        code = proc.wait()
-        root.after(0, lambda: closed(code, time.time() - t0))
+    def watch(proc, t0):          # checked from the Tk side (Tk mustn't be called from other threads)
+        code = proc.poll()
+        if code is None:
+            root.after(400, watch, proc, t0)
+        else:
+            closed(code, time.time() - t0)
 
     def run():
         try:
@@ -56,7 +58,7 @@ def start(app):
         except OSError as e:
             log.warning("new window didn't start: %s", e)
             return classic()
-        threading.Thread(target=watch, args=(proc, time.time()), daemon=True).start()
+        root.after(400, watch, proc, time.time())
 
     def classic():
         root.protocol("WM_DELETE_WINDOW", lambda: app._on_close(ask=True))

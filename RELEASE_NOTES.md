@@ -14,4 +14,5 @@
   - **Preview** plays a reel straight away without making it.
   - **Look → Play it** plays a look with sound.
 - Keys: Space/K play, J/L ±5 s, arrows ±2 s (Shift ±10), F full screen, M mute, 0-9 jump. ↑/↓ change the volume in the player, or move through My clips; Delete removes.
+- Tidier Get clips on smaller screens; bigger player.
 - To go back to the classic window: Settings → "Use this new window" off (takes effect next start). If the new window can't open, the classic one opens by itself.

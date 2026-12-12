@@ -244,9 +244,9 @@ PAGES.home = (el) => {
           ["vods", "Best of full streams", "Listens to each stream and its chat to find the best moments, then downloads just those bits."],
           ["both", "Both", "Clips people made, plus the best moments nobody clipped."]], HS.source, (v) => set({ source: v }))),
       h("div", { class: "row" }, h("label", { class: "lbl" }, ""), toggle("Pick the best ones for me", HS.best, (v) => set({ best: v }))),
-      h("div", { class: "row" }, h("label", { class: "lbl" }, "Up to"), num(HS.limit, (v) => set({ limit: v })), "clips",
-        !vods ? [h("span", { class: "muted", style: { marginLeft: "10px" } }, "with at least"), num(HS.min_views, (v) => set({ min_views: v }), 5), "views"]
-          : [h("span", { class: "muted", style: { marginLeft: "10px" } }, "best"), num(HS.top, (v) => set({ top: v }), 3), "moments per stream"]),
+      h("div", { class: "row" }, h("label", { class: "lbl" }, "Up to"), num(HS.limit, (v) => set({ limit: v })), "new clips each time"),
+      !vods ? h("div", { class: "row" }, h("label", { class: "lbl" }, "At least"), num(HS.min_views, (v) => set({ min_views: v }), 5), "views")
+        : h("div", { class: "row" }, h("label", { class: "lbl" }, "Best"), num(HS.top, (v) => set({ top: v }), 3), "moments per stream"),
       h("div", { class: "row" }, h("label", { class: "lbl" }, "My Twitch name"),
         (() => { const i = h("input", { type: "text", value: HS.me, style: { width: "11em" } }); i.onchange = () => set({ me: i.value }); return i; })(),
         toggle("Only clips I made", HS.only_me, (v) => set({ only_me: v }))),
@@ -256,9 +256,8 @@ PAGES.home = (el) => {
         toggle("and post them", HS.and_post, (v) => set({ and_post: v }), "Post each new reel to the accounts ticked under Upload"),
         h("span", { class: "grow", style: { flex: 1 } }),
         h("button", { class: "ghost", onclick: () => act("home.look") }, "Look for clips…")),
-      h("div", { class: "row" },
-        h("button", { class: "ghost", onclick: () => act("home.stream_clips") }, "Clips from my stream…"),
-        h("span", { class: "muted", style: { marginLeft: "auto" } }, "Check by itself"),
+      h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => act("home.stream_clips") }, "Clips from my stream…")),
+      h("div", { class: "row" }, h("label", { class: "lbl" }, "Check by itself"),
         h("select", { onchange: (e) => set({ auto: e.target.value }) }, HS.autos.map((a) => h("option", { selected: a === HS.auto }, a)))),
       HS.detail ? h("div", { class: "muted small" }, HS.detail) : null);
   }

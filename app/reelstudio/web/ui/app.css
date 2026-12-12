@@ -83,9 +83,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .toggle input:checked + .sw::after { left: 18px; background: #fff; }
 
 /* ---------- home */
-.home { display: grid; grid-template-columns: minmax(360px, 34%) 1fr; gap: 12px; height: 100%; min-height: 0; }
+.home { display: grid; grid-template-columns: minmax(390px, 34%) 1fr; gap: 12px; height: 100%; min-height: 0; }
 .home .left { display: flex; flex-direction: column; gap: 12px; overflow: auto; min-height: 0; }
-.home .right { display: grid; grid-template-rows: minmax(160px, 1fr) minmax(280px, 1.15fr); gap: 12px; min-height: 0; }
+.home .right { display: grid; grid-template-rows: minmax(150px, 0.8fr) minmax(300px, 1.3fr); gap: 12px; min-height: 0; }
 .clips-card { display: flex; flex-direction: column; min-height: 0; }
 .table-wrap { overflow: auto; flex: 1; border: 1px solid var(--border); border-radius: 8px; }
 table { width: 100%; border-collapse: collapse; }
