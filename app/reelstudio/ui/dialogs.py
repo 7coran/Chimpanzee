@@ -182,7 +182,8 @@ class AddAccountDialog:
             label = self.label.get().strip() or f"{ub.PLATFORMS[pk]['name']} {n}"
             self.account = ub.new_account(pk, label)
             from .. import presets
-            self.account["preset"] = presets.suggest_for(self.account, self.app.accounts)
+            self.account["preset"] = presets.suggest_for(self.account, self.app.accounts,
+                                                            default=self.app.settings.get("default_preset"))
             self.app.accounts.append(self.account)
             ub.save_accounts(self.app.accounts)
             self.app.accounts_tab.refresh()

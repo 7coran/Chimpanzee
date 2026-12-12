@@ -402,6 +402,44 @@ def _style_line(name, font, size, primary, secondary, outline, back, bold, borde
             f"100,100,{spacing},0,{border_style},{bord},{shad},5,40,40,40,1")
 
 
+# the TTS chat window (chat read out by a TTS app, shown as a little chat card): how it looks
+CHAT_THEMES = {
+    "classic": "Classic dark",
+    "twitch": "Twitch purple",
+    "light": "Light bubble",
+    "minimal": "Just text",
+}
+CHAT_THEME_NOTES = {
+    "classic": "White text on a dark card, names in their colour",
+    "twitch": "Twitch's dark purple, names in their chat colour",
+    "light": "Dark text on a white card",
+    "minimal": "No card - white text with a black outline",
+}
+# font, size, text, text before it's read, card / outline colour, card see-through, border style, border, shadow
+_CHAT_LOOK = {
+    "classic": ("Poppins SemiBold", 60, "#FFFFFF", "#BFBFC6", "#18181B", 0.08, 4, 22, 0),
+    "twitch": ("Poppins SemiBold", 58, "#EFEFF1", "#A99BC4", "#2A1650", 0.04, 4, 22, 0),
+    "light": ("Poppins SemiBold", 58, "#18181B", "#9A9AA3", "#FFFFFF", 0.03, 4, 24, 0),
+    "minimal": ("Poppins Bold", 60, "#FFFFFF", "#C9C9CF", "#000000", 0.0, 1, 5, 2),
+}
+
+
+def _chat_style(theme):
+    font, size, text, dim, card, see, bs, bord, shad = _CHAT_LOOK.get(theme) or _CHAT_LOOK["classic"]
+    back = ass_color("#000000", 0.45) if bs == 1 else ass_color(card, see)
+    return _style_line("Chat", font, size, ass_color(text), ass_color(dim), ass_color(card, see), back,
+                       0, bs, bord, shad)
+
+
+def _chat_name_colour(col, theme):
+    """A viewer's name colour that reads on the theme's card (darker on the white one)."""
+    if theme != "light":
+        return col
+    r, g, b = (int(col.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    k = min(1.0, 0.45 / max(0.01, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255))
+    return "#%02X%02X%02X" % (int(r * k), int(g * k), int(b * k))
+
+
 HOOK_STYLES = {
     "box": "White box, black text",
     "bold": "Big text with outline",
@@ -451,8 +489,7 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        main, tag_style, _style_line("Chat", "Poppins SemiBold", 60, ass_color("#FFFFFF"), ass_color("#BFBFC6"),
-                                     ass_color("#18181B", 0.08), ass_color("#18181B", 0.08), 0, 4, 22, 0), "",
+        main, tag_style, _chat_style(st.get("chat_theme") or "classic"), "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
@@ -635,11 +672,11 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
             tag_text = (f"{{\\an5\\pos({x},{ty})\\1c{ass_color(sc)}\\fad(80,60)}}"
                         + _ass_escape(name.upper() if st.get("uppercase") else name))
             add(cs, ce, tag_text, layer=2, style_name="Tag")
-    events += _chat_events(chat_words, speakers, trim, st, x, y, size)
+    events += _chat_events(chat_words, speakers, trim, st, x, y, size, st.get("chat_theme") or "classic")
     return "\n".join(header + events) + "\n", chunks
 
 
-def _chat_events(words, speakers, trim, st, x, y, size):
+def _chat_events(words, speakers, trim, st, x, y, size, theme="classic"):
     """Chat messages read out by TTS, shown as a chat card: the viewer's name in their
     colour, then what they typed, filling in as the voice reads it."""
     if not words:
@@ -656,10 +693,11 @@ def _chat_events(words, speakers, trim, st, x, y, size):
     out = []
     from .layout import OUT_H
     cy = int(min(OUT_H - 260, y + size * 1.6))     # just under the captions, off the face
+    _f, _s, text_c, dim_c = (_CHAT_LOOK.get(theme) or _CHAT_LOOK["classic"])[:4]
     for gi, g in enumerate(groups):
         info = (speakers or {}).get(g[0]["spk"]) or {}
         name = _ass_escape(info.get("name") or "chat")
-        col = ass_color(info.get("color") or "#9146FF")
+        col = ass_color(_chat_name_colour(info.get("color") or "#9146FF", theme))
         start = max(0.0, g[0]["s"] - 0.15)
         end = g[-1]["e"] + 0.6
         if gi + 1 < len(groups):
@@ -679,7 +717,8 @@ def _chat_events(words, speakers, trim, st, x, y, size):
             line_len += len(txt) + 1
             t = max(t, w["e"])
         head = (f"{{\\an5\\pos({x},{cy})\\fad(110,140)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)}}"
-                f"{{\\1c{col}\\2c{col}\\b1}}{name}{{\\b0\\1c&HFFFFFF&\\2c&HC6BFBF&}}: ")
+                f"{{\\1c{col}\\2c{col}\\b1}}{name}{{\\b0\\1c{ass_color(text_c)}"
+                f"\\2c{ass_color(dim_c)}}}: ")
         out.append(f"Dialogue: 3,{_ts(start)},{_ts(end)},Chat,,0,0,0,,{head}{''.join(parts).rstrip()}")
     return out
 

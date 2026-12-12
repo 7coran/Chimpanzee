@@ -76,6 +76,10 @@ def boxes_state(app, pid):
     if not p:
         return {"none": True}
     st = p.get("status") or {}
+    from .. import chat as chatmod
+    if chatmod.scanned(p) is None:      # never looked for the stream chat (about a second, in the background)
+        from .server import scan_chat
+        scan_chat(app, pid)
     return dict(boxes.choices(p), pid=pid, looking=st.get("face") == "running", stale=bool(p.get("reel_stale")))
 
 

@@ -205,19 +205,35 @@ def find(src, info, debug=False):
 
 
 # ---------------------------------------------------------------------------- the project side
-_default = {"mtime": None, "on": True}
+_settings = {"mtime": None, "data": {}}
 
 
-def default_on():
-    """Settings → 'Show stream chat in reels' (read from the file, so renders and previews follow it straight away)."""
+def _saved_settings():
+    """settings.json (read from the file, so renders and previews follow a new ★ look straight away)."""
     try:
         mt = paths.SETTINGS_FILE.stat().st_mtime
     except OSError:
-        return True
-    if mt != _default["mtime"]:
-        _default["mtime"] = mt
-        _default["on"] = bool(load_json(paths.SETTINGS_FILE, {}).get("show_chat", True))
-    return _default["on"]
+        return {}
+    if mt != _settings["mtime"]:
+        _settings["mtime"] = mt
+        _settings["data"] = load_json(paths.SETTINGS_FILE, {}) or {}
+    return _settings["data"]
+
+
+def look_on(project):
+    """Whether the clip's look shows the stream chat (Look → Stream chat). Clips given a look carry it
+    (stream_chat); older ones follow the look they were given, else the ★ default look."""
+    v = project.get("stream_chat")
+    if isinstance(v, bool):
+        return v
+    from . import presets
+    try:
+        p = presets.get(project.get("look") or "") or presets.get(_saved_settings().get("default_preset") or "")
+    except Exception:
+        p = None
+    if p:
+        return (p.get("settings") or {}).get("stream_chat") != "off"
+    return _saved_settings().get("show_chat", True) is not False
 
 
 def scanned(project):
@@ -263,12 +279,13 @@ def visible(box):
 
 
 def state(project):
-    """(box in source px or None, on: shown in the reel, auto: on/off decided by itself)."""
+    """(box in source px or None, on: shown in the reel, auto: on / off as the clip's look says).
+    The clip's own choice (Edit, Review: layout.chat_on) wins over the look; no chat box = always off."""
     lay = project.get("layout") or {}
     found = (scanned(project) or {}).get("box")
     box = lay.get("chat_box") if lay.get("chat_manual") and lay.get("chat_box") else found
     on = lay.get("chat_on")
     auto = on is None
     if auto:
-        on = bool(found) and default_on()
+        on = bool(found) and look_on(project)
     return (list(box) if box else None), bool(on and box), auto

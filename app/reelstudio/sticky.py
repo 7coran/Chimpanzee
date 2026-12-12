@@ -24,6 +24,8 @@ DEFAULT = {
     "zoom": "",                # "" none / punch (zoom in on the loudest moments) / push (slow push-in)
     "progress": False,         # progress bar along the top
     "chat": "",                # "" keep / on / off: chat read out by TTS shown in a little window
+    "chat_theme": "",          # "" keep / classic / twitch / light / minimal: how that little window looks
+    "stream_chat": "",         # "" keep / on / off: the stream's own chat (found on screen) shown in the reel
     "sounds": "",              # "" keep / on / off: sounds as small captions, (laughing)
     "people": "",              # "" keep / on / off: each person talking in their own colour
     "speed": "",               # "" keep / "1.0" / "1.1" / "1.2" / "1.25": play the reel faster
@@ -106,6 +108,10 @@ def changes_for(account, project):
             pass
     if s.get("chat") in ("on", "off"):
         ch["chat_window"] = s["chat"] == "on"
+    if s.get("chat_theme"):
+        ch["chat_theme"] = s["chat_theme"]
+    if s.get("stream_chat") in ("on", "off"):      # a clip's own on / off (Edit, Review) still wins: chat.state
+        ch["stream_chat"] = s["stream_chat"] == "on"
     if s["hashtags"]:
         ch["hashtags"] = s["hashtags"]
     if s["max_len"]:
@@ -216,7 +222,11 @@ def render_key(project, changes):
     p = ab.apply(project, changes)
     keys = ("layout", "trim", "style_id", "style_overrides", "caption_pos", "captions_on", "edit",
             "cover_old_captions", "cover_rect")
-    blob = json.dumps({k: p.get(k) for k in keys}, sort_keys=True, default=str)
+    d = {k: p.get(k) for k in keys}
+    for k in ("chat_window", "chat_theme", "stream_chat"):    # only when set, so older fingerprints stay the same
+        if p.get(k) is not None:
+            d[k] = p[k]
+    blob = json.dumps(d, sort_keys=True, default=str)
     blob += json.dumps((p.get("transcript") or {}).get("words") or [], default=str)[:200000]
     blob += json.dumps((p.get("transcript") or {}).get("speakers") or {}, sort_keys=True)
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
@@ -271,6 +281,8 @@ def describe_lines(s, styles=None):
                                "push": "slowly pushes in over the clip"}[s["zoom"]]))
     if s["progress"]:
         out.append(("Progress bar", "fills along the top as it plays"))
+    if s.get("stream_chat") == "off":
+        out.append(("Stream chat", "left out"))
     if s["trial"]:
         out.append(("Instagram", "posted as a Trial Reel (non-followers first)"))
     return out

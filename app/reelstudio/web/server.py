@@ -236,8 +236,10 @@ def _look_values(s):
             v = min(opts, key=lambda k: abs(float(k) - float(v or 0.4)))
         elif key == "progress":
             v = "on" if v else "off"
-        elif key in ("chat", "sounds", "people"):
+        elif key in ("chat", "sounds", "people", "stream_chat"):
             v = "off" if v == "off" else "on"
+        elif key == "chat_theme":
+            v = v if v in mp else "classic"
         elif key == "hook":
             v = "off" if v in ("off", "", None, "clip") else "title"
         elif key == "speed":
@@ -263,7 +265,7 @@ def _look_settings(vals):
 
 
 SETTINGS_KEYS = {"theme", "quality", "fps", "encoder", "parallel_renders", "loudnorm", "save_srt", "update_check",
-                 "chat_tts", "auto_pipeline", "preview_volume", "web_ui", "show_chat"}
+                 "chat_tts", "auto_pipeline", "preview_volume", "web_ui"}
 
 
 def settings_state(app):
@@ -386,7 +388,7 @@ def _chat_info(p):
     panel = chat_panel(lay.get("type", "split_top"), float(lay.get("ratio", 0.4)), seen[2] / max(1, seen[3]),
                        p.get("caption_pos", "split"), lay.get("chat_place")) if box else None
     return {"box": box, "seen": seen, "on": on, "auto": auto, "found": found, "manual": manual, "scanning": scanning,
-            "msg": msg, "panel": panel, "placed": bool(lay.get("chat_place")), "default": chatmod.default_on()}
+            "msg": msg, "panel": panel, "placed": bool(lay.get("chat_place")), "default": chatmod.look_on(p)}
 
 
 def _live_style(app, p):
@@ -398,11 +400,12 @@ def _live_style(app, p):
     return st
 
 
-def edit_state(app, pid):
+def edit_state(app, pid, proj=None):
+    """proj: a copy of the clip to describe instead (a look tried on it: look_clip)."""
     from .. import edit as edit_mod, project as projmod
     from ..captions import HOOK_STYLES, STYLE_NOTES
     from ..layout import CAPTION_POSITIONS, GAME_MODES, LAYOUTS, SPLITS, panel_aspect
-    p = app.projects.get(pid)
+    p = proj or app.projects.get(pid)
     if not p:
         return None
     lay = p["layout"]
@@ -445,8 +448,9 @@ def edit_state(app, pid):
         "captions_on": bool(p.get("captions_on", True)),
         "engine": (f"Made with {eng_info(tr.get('engine')).get('name', tr.get('engine', '?'))}" +
                    (f" · language: {tr.get('language')}" if tr.get("language") else "")) if words else "No captions yet.",
-        "speakers": [{"id": k, "name": v.get("name", k), "color": v.get("color", "#FFFFFF"),
+        "speakers": [{"id": k, "name": v.get("name", k), "color": v.get("color", "#FFFFFF"), "chat": bool(v.get("chat")),
                       "n": sum(1 for w in words if w.get("spk") == k)} for k, v in spk.items()],
+        "chat_window": p.get("chat_window", True) is not False, "chat_theme": p.get("chat_theme") or "classic",
         "words": [{"s": round(float(w["s"]), 3), "e": round(float(w["e"]), 3), "w": w.get("w", ""), "spk": w.get("spk"),
                    "type": w.get("type", "word")} for w in words],
         "lines": lines, "segs": [[round(a, 3), round(b, 3)] for a, b in segs],
@@ -464,6 +468,19 @@ def edit_state(app, pid):
                     "positions": CAPTION_POSITIONS, "hook_styles": HOOK_STYLES,
                     "styles": [{"id": x["id"], "name": x["name"], "note": STYLE_NOTES.get(x["id"], "")} for x in app.styles]},
     }
+
+
+def look_clip(app, pid, vals):
+    """A clip with a look's settings (as the Look page has them, saved or not) tried on it, in the editor's
+    form: the Look page draws it live from the clip (ClipReel), so nothing is rendered."""
+    import copy
+    from .. import ab, sticky
+    p = app.projects.get(pid)
+    if not p:
+        return None
+    acc = {"platform": "youtube", "sticky": dict(_look_settings(vals), enabled=True)}
+    q = ab.apply(copy.deepcopy(p), sticky.changes_for(acc, p))
+    return edit_state(app, pid, q)
 
 
 def edit_set(app, pid, ch):
@@ -497,8 +514,8 @@ def edit_set(app, pid, ch):
             lay["game_manual"] = True
         elif k == "cover_rect":
             p["cover_rect"] = [int(round(x)) for x in v]
-        elif k == "chat_on":
-            lay["chat_on"] = bool(v)
+        elif k == "chat_on":          # None = as the clip's look says
+            lay["chat_on"] = None if v is None else bool(v)
         elif k == "chat_box":
             lay["chat_box"] = clamp_box(v, p["info"]["width"], p["info"]["height"])
             lay["chat_manual"] = True
@@ -671,7 +688,7 @@ def apply_next(app, pid, n, parts, boxes=True):
                 lay["chat_manual"] = True
         if "look" in parts:
             for key in ("style_id", "caption_pos", "captions_on", "style_overrides", "sound_tags", "speaker_tint",
-                        "chat_window"):
+                        "chat_window", "chat_theme", "stream_chat"):
                 if key in src:
                     p[key] = copy.deepcopy(src[key])
             for key in ("hook_style", "zoom", "progress"):
@@ -1803,6 +1820,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/edit":
                 pid = q.get("pid", [""])[0]
                 return self._send(200, s.bridge.call(lambda: edit_state(s.app, pid)) or {"none": True})
+            if path == "/api/lookclip":
+                pid = q.get("pid", [""])[0]
+                vals = json.loads(q.get("look", ["{}"])[0] or "{}")
+                return self._send(200, s.bridge.call(lambda: look_clip(s.app, pid, vals)) or {"none": True})
             if path == "/api/wave":
                 return self._wave(q.get("pid", [""])[0])
             if path == "/api/review/stream":

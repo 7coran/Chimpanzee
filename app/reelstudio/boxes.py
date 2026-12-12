@@ -2,9 +2,10 @@
 found - and quick ways to pick one or swap the two, for Review. Picking works the way Edit's controls do
 (face_index / game_region / manual boxes), so Edit shows the same choice afterwards."""
 import json
+import os
 import time
 
-from . import face as facemod, project as projmod
+from . import chat as chatmod, face as facemod, project as projmod
 from .layout import clamp_box, default_game_box, fit_aspect, panel_aspect
 
 KIND_WORDS = {"video": "Gameplay", "browser": "Web page", "image": "Picture", "panel": "Panel"}
@@ -83,7 +84,40 @@ def choices(p):
     return {"face": faces if fa or one else [], "game": games if ga or one else [],
             "face_on": face_on, "game_on": game_on,
             "swap": bool(fa and ga and lay.get("face_box") and lay.get("game_box")),
-            "swapped": bool(lay.get("swap_back")), "w": sw, "h": sh}
+            "swapped": bool(lay.get("swap_back")), "w": sw, "h": sh, "chat": chat_choice(p)}
+
+
+def chat_choice(p):
+    """The stream chat for Review: {"rect": the part of the clip shown, or None when there's no chat, "on",
+    "auto": following the clip's look, "look": what the look says, "manual": a box drawn by hand,
+    "scanned": looked for yet}."""
+    box, on, auto = chatmod.state(p)
+    lay = p.get("layout") or {}
+    return {"rect": chatmod.visible(box) if box else None, "on": on, "auto": auto, "look": chatmod.look_on(p),
+            "manual": bool(lay.get("chat_manual") and lay.get("chat_box")),
+            "scanned": chatmod.scanned(p) is not None}
+
+
+def _made(p):
+    """Which reel is there now (its file's time), to tell whether it was made again in the meantime."""
+    try:
+        return os.stat(p["output"]).st_mtime if p.get("output") else None
+    except OSError:
+        return None
+
+
+def toggle_chat(p, on=None):
+    """Chat in the reel on / off for this clip (C in Review). Back to what the look says = following the look
+    again. Returns the new on / off, or None when there's no chat to show."""
+    lay = p["layout"]
+    box, cur, _ = chatmod.state(p)
+    if not box:
+        return None
+    want = (not cur) if on is None else bool(on)
+    lay["chat_on"] = None                       # the look's own choice, if that's the one wanted
+    if chatmod.state(p)[1] != want:
+        lay["chat_on"] = want
+    return want
 
 
 def _sig(lay):
@@ -171,9 +205,14 @@ def swap(p):
 
 
 def apply(app, pid, op, which=None, key=None):
-    """Review's box buttons and keys: op 'pick' / 'next' / 'prev' / 'swap'. Saves the clip, and if its reel
+    """Review's box buttons and keys: op 'pick' / 'next' / 'prev' / 'swap', or 'chat' (on / off; which = True /
+    False / None to switch it). Saves the clip, and if its reel
     was already made, marks it out of date (posting makes it again; Review remakes it a moment later)."""
     p = app.projects[pid]
+    if op == "chat":
+        _chat(p, which)
+        app.project_changed(pid)
+        return choices(p)
     before = _sig(p["layout"]) + str(p["layout"].get("type"))
     if op == "pick":
         changed = choose(p, which, key)
@@ -188,6 +227,30 @@ def apply(app, pid, op, which=None, key=None):
             p["reel_stale"] = time.time()
         app.project_changed(pid)
     return choices(p)
+
+
+def _chat(p, on=None):
+    """Chat on / off, and whether the reel needs making again: switching straight back (nothing else changed,
+    the reel not made again in between) puts back how things were, as swapping back does."""
+    lay = p["layout"]
+    was = chatmod.state(p)[1]
+    now = toggle_chat(p, on)
+    if now is None or now == was:
+        return False
+    sig = _sig(lay) + str(lay.get("type"))
+    back = lay.get("chat_back")
+    busy = (p.get("status") or {}).get("render") in ("queued", "running")
+    if back and back.get("on") == now and back.get("sig") == sig and back.get("made") == _made(p) and not busy:
+        if back.get("stale"):
+            p["reel_stale"] = back["stale"]
+        else:
+            p.pop("reel_stale", None)       # back to what the reel was made with
+        lay.pop("chat_back", None)
+        return "back"
+    lay["chat_back"] = {"on": was, "sig": sig, "made": _made(p), "stale": p.get("reel_stale")}
+    if p.get("output"):
+        p["reel_stale"] = time.time()
+    return True
 
 
 def remake(app, pid):

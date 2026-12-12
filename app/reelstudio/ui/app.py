@@ -23,6 +23,11 @@ class App:
         setup_logging()
         paths.ensure_dirs()
         self.settings = Settings()
+        try:
+            from .. import presets
+            presets.ensure_my_style(self.settings)
+        except Exception as e:      # never stop the app starting over this
+            log.warning("couldn't add My Style: %s", e)
         self.styles = load_styles()
         self.projects = {p["id"]: p for p in projmod.load_all()}
         self.accounts = ub.load_accounts()

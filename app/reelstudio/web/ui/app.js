@@ -1116,7 +1116,8 @@ PAGES.edit = (el) => {
     const note = !C.box ? (C.scanning ? "Chimpanzee looks for a Twitch chat on screen when you open a clip." : "Didn't spot a chat on screen. Add a box and drag it over the chat if there is one.")
       : C.on ? "Drag the green box onto the chat. On the reel preview, drag the chat to move it, or its corner to resize."
         : "Left out of the reel. Turn it on to show it.";
-    const auto = C.auto ? (C.default ? "Turns on by itself when chat is found - you can switch that off for every clip in Settings." : "Off for new clips (Settings → Videos).") : "";
+    const auto = !C.box ? "" : C.auto ? `Follows the look (Stream chat: ${C.default ? "on" : "off"}).`
+      : h("span", {}, `Set for this clip (the look says ${C.default ? "on" : "off"}). `, h("a", { onclick: () => change({ chat_on: null }) }, "Follow the look"));
     return [
       h("div", { class: "row" }, tg("Show chat in the reel", C.on, (v) => (v && !C.box ? change({ chat_add: true }) : change({ chat_on: v })), "Puts the stream chat from the clip in a small panel on the reel", C.scanning && !C.box), pill),
       h("div", { class: "muted small hint" }, note, auto ? h("br") : null, auto),
@@ -1738,19 +1739,34 @@ PAGES.review = (el) => {
         player.pause();
         const at = t != null && isFinite(t) ? t : (R.rows.find((x) => x.id === id) || {}).trim0 || 0;
         still.querySelector("img").src = withT(`/api/still?pid=${id}&src=${(+at).toFixed(2)}&r=${Date.now()}`);
+        still.querySelector(".rstill-note").textContent = op === "chat" ? (r.chat.on ? "Chat on" : "Chat off") + " - the reel is being made again" : "New boxes - the reel is being made again";
         still.classList.remove("hidden");
         remakeSoon(id);
       }
       const nm = (list, k) => ((list || []).find((c) => c.key === k) || {}).label || "";
-      if (op === "swap") toast(r.swapped ? "Swapped the face and gameplay boxes" : "Swapped back");
+      if (op === "chat") toast((r.chat.on ? "Chat in the reel" : "Chat left out") + (r.chat.auto ? " (as the look says)" : ""));
+      else if (op === "swap") toast(r.swapped ? "Swapped the face and gameplay boxes" : "Swapped back");
       else if (op !== "pick") toast(which === "face" ? `Face: ${nm(r.face, r.face_on)}` : `Gameplay: ${nm(r.game, r.game_on)}`);
     }
     function chip(c, which, on) {
       const k = 30 / Math.max(1, c.rect[3]), w = Math.max(22, Math.min(58, Math.round(c.rect[2] * k)));
       const fx = (w - c.rect[2] * k) / 2;
-      return h("button", { class: "bchip " + which + (on ? " on" : ""), title: c.label + (on ? " (in use)" : " - click to use it"),
+      return h("button", { class: "bchip " + which + (on ? " on" : ""), title: which === "chat" ? c.label + (on ? " - in the reel (click to leave it out)" : " - left out (click to show it)") : c.label + (on ? " (in use)" : " - click to use it"),
         style: { width: w + "px", backgroundImage: `url("${frameUrl()}")`, backgroundSize: `${B.w * k}px ${B.h * k}px`, backgroundPosition: `${fx - c.rect[0] * k}px ${-c.rect[1] * k}px` },
-        onclick: (e) => { e.currentTarget.blur(); if (!on) boxAct("pick", which, c.key); } });
+        onclick: (e) => { e.currentTarget.blur(); if (which === "chat") boxAct("chat", !on); else if (!on) boxAct("pick", which, c.key); } });
+    }
+    // the stream chat: its cut-out, and a switch to put it in the reel or leave it out (C)
+    function chatGroup() {
+      const C = B.chat;
+      if (!C || !C.scanned) return null;
+      if (!C.rect) return h("div", { class: "bgroup nochat", title: "No stream chat found on screen in this clip (draw one in Edit if there is)" }, h("span", { class: "blbl chat" }, "Chat"), h("span", { class: "muted small" }, "no chat"));
+      const tip = (C.on ? "In the reel" : "Left out") + (C.auto ? " - as the look says" : " - your choice for this clip (the look says " + (C.look ? "on" : "off") + ")") + " (C)";
+      const sw = h("input", { type: "checkbox" }); sw.checked = !!C.on;
+      sw.onchange = () => boxAct("chat", sw.checked);
+      return h("div", { class: "bgroup" }, h("span", { class: "blbl chat", title: "The green box - the stream's chat" }, "Chat"),
+        chip({ rect: C.rect, label: "Stream chat" }, "chat", C.on),
+        h("label", { class: "toggle bsw", title: tip, onclick: (e) => e.currentTarget.blur() }, sw, h("span", { class: "sw" })),
+        h("kbd", { title: "C = chat in the reel on / off" }, "C"));
     }
     function frameUrl() {
       const p = R && R.rows.find((x) => x.id === sel);
@@ -1758,13 +1774,13 @@ PAGES.review = (el) => {
       return withT(`/api/frame?pid=${sel}&at=${at}`);
     }
     function drawBoxes() {
-      if (!B || B.none || B.pid !== sel || (!B.face.length && !B.game.length)) {
+      if (!B || B.none || B.pid !== sel || (!B.face.length && !B.game.length && !(B.chat && B.chat.rect))) {
         fill(boxBar, B && B.looking ? h("span", { class: "muted small" }, "Looking for the face and gameplay…") : null);
         return;
       }
       const group = (which, label, list) => list.length ? h("div", { class: "bgroup" }, h("span", { class: "blbl " + which, title: which === "face" ? "The yellow box - goes in the face part of the reel" : "The blue box - goes in the gameplay part of the reel" }, label),
         list.map((c) => chip(c, which, c.key === B[which + "_on"])), list.filter((c) => c.key !== "hand").length > 1 ? h("kbd", { title: `${which === "face" ? "B" : "G"} = next one, Shift+${which === "face" ? "B" : "G"} = the one before` }, which === "face" ? "B" : "G") : null) : null;
-      fill(boxBar, group("face", "Face", B.face), group("game", "Game", B.game), h("span", { class: "grow" }),
+      fill(boxBar, group("face", "Face", B.face), group("game", "Game", B.game), chatGroup(), h("span", { class: "grow" }),
         B.swap ? h("button", { class: "ghost small bswap" + (B.swapped ? " on" : ""), title: "Swap the face and gameplay boxes - for when they're the wrong way round (S)", onclick: (e) => { e.currentTarget.blur(); boxAct("swap"); } }, "⇅ Swap", h("kbd", {}, "S")) : null);
     }
     async function load() { R = await get("/api/review/stream?sid=" + (sid || "")).catch(() => null); if (R) { sid = R.sid; if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id)); draw(); } }
@@ -1822,7 +1838,7 @@ PAGES.review = (el) => {
         // the reel was made again (new boxes): play the new one
         if (waitReel === p.id && p.reel && !p.stale && !p.rendering) { waitReel = null; setTimeout(() => pick(p.id, false)); }
         else if (p.stale && !p.rendering && p.state === "ready" && remakePid !== p.id) remakeSoon(p.id, 800);
-        if (B && B.pid === p.id && B.looking && p.state !== "being made") loadBoxes(p.id);
+        if (B && B.pid === p.id && ((B.looking && p.state !== "being made") || (B.chat && !B.chat.scanned))) loadBoxes(p.id);
       }
       fill(info, p ? [
         h("div", { class: "row decide" },
@@ -1836,7 +1852,7 @@ PAGES.review = (el) => {
           h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 5, after: 0 }); toast("Getting a longer version from the stream…"); } }, "+5 s before"),
           h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 0, after: 10 }); toast("Getting a longer version from the stream…"); } }, "+10 s after"),
           h("span", { class: "muted small" }, "(from the saved stream, then the reel is made again)")),
-        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · B face box · G game box · S swap them")] : null);
+        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · B face box · G game box · S swap them · C chat on / off")] : null);
     }
     const keys = (e) => {
       if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
@@ -1846,6 +1862,7 @@ PAGES.review = (el) => {
       else if (e.key === "ArrowDown") { e.preventDefault(); step(1, true); } else if (e.key === "ArrowUp") { e.preventDefault(); step(-1, true); }
       else if (k === "b" || k === "g") { e.preventDefault(); if (!e.repeat) boxAct(e.shiftKey ? "prev" : "next", k === "b" ? "face" : "game"); }
       else if (k === "s") { e.preventDefault(); if (!e.repeat && B && B.swap) boxAct("swap"); }
+      else if (k === "c") { e.preventDefault(); if (!e.repeat && B && B.chat && B.chat.rect) boxAct("chat", null); }
       else player.key(e);
     };
     document.addEventListener("keydown", keys);
@@ -2208,7 +2225,7 @@ function stylesView(el) {
 // Look page = the look manager, or Compare (every look / caption style / speed on one clip)
 PAGES.look = (el) => {
   let mode = S.navArgs.compare ? "compare" : store.get("lookMode", "looks");
-  const cm0 = S.navArgs.compare; S.navArgs = {};
+  let cm0 = S.navArgs.compare; S.navArgs = {};
   const wrap = h("div", { class: "lookwrap" }); el.append(wrap);
   const bar = h("div", { class: "row", style: { margin: "0 0 10px" } }), body = h("div", { class: "lookbody" });
   wrap.append(bar, body);
@@ -2217,7 +2234,7 @@ PAGES.look = (el) => {
     fill(bar, h("div", { class: "itabs modetabs" }, [["looks", "🎨 Looks", "A look = caption style + layout + extras. Each account posts in its own look."], ["styles", "🔤 Caption styles", "Fonts, colours and highlights for captions."], ["compare", "⚖ Compare on a clip", "Every look, caption style or speed on one clip, side by side."]].map(([k, l, tip]) => h("button", { class: "tab" + (mode === k ? " on" : ""), title: tip, onclick: () => { mode = k; store.set("lookMode", k); show(); } }, l))),
       h("span", { class: "muted small" }, mode === "looks" ? "A look = caption style + layout + extras. Each account posts in its own look (Upload)." : mode === "styles" ? "How captions look: fonts, colours, highlights - change your own, duplicate a built-in one, or make one at random." : "Every look, caption style or speed on one of your clips, side by side - click one to watch it."));
     if (cleanup) cleanup(); fill(body);
-    cleanup = mode === "looks" ? lookEditor(body) : mode === "styles" ? stylesView(body) : compareView(body, cm0);
+    cleanup = mode === "looks" ? lookEditor(body, (pid) => { cm0 = { mode: "looks", pid }; mode = "compare"; store.set("lookMode", mode); show(); }) : mode === "styles" ? stylesView(body) : compareView(body, cm0);
   }
   show();
   return () => cleanup && cleanup();
@@ -2256,14 +2273,13 @@ function compareView(el, want) {
   return () => player.clear();
 }
 
-function lookEditor(el) {
+function lookEditor(el, goCompare) {
   const wrap = h("div", { class: "look" }); el.append(wrap);
   const listCard = h("div", { class: "card", style: { display: "flex", flexDirection: "column", gap: "8px", minHeight: 0 } });
   const optsCard = h("div", { class: "card opts" });
   const prevCard = h("div", { class: "card preview" });
   wrap.append(listCard, optsCard, prevCard);
   let L = null, cur = null, vals = {}, dirty = false;
-  const player = new Player(h("div"), {});
   async function load(pickLetter) {
     L = await get("/api/looks");
     cur = L.looks.find((x) => x.letter === (pickLetter || (cur && cur.letter))) || L.looks.find((x) => x.letter === L.default) || L.looks[0];
@@ -2272,8 +2288,8 @@ function lookEditor(el) {
   }
   function draw() {
     fill(listCard, h("h3", {}, "Looks", h("span", { class: "grow" }), h("button", { class: "btn small primary", onclick: newLook }, "+ New")),
-      h("div", { class: "looklist cards" }, L.looks.map((x) => h("button", {
-        class: "lookitem" + (cur && x.letter === cur.letter ? " on" : ""), title: x.why,
+      h("div", { class: "looklist cards" }, [...L.looks].sort((a, b) => (b.letter === L.default) - (a.letter === L.default)).map((x) => h("button", {
+        class: "lookitem" + (cur && x.letter === cur.letter ? " on" : "") + (x.letter === L.default ? " pinned" : ""), title: x.why,
         onclick: async () => { if (dirty && !(await ask("Leave without saving?", `Your changes to "${cur.name}" aren't saved.`, "Leave them"))) return; cur = x; vals = { ...x.settings }; dirty = false; draw(); still(); },
       }, h("span", { class: "badge" }, x.letter), h("span", { class: "li-main" }, h("span", { class: "li-n" }, x.name, x.letter === L.default ? h("span", { class: "star", title: "Default: used for new accounts and clips" }, " ★") : null),
         h("span", { class: "li-w" }, x.why || ""))))),
@@ -2293,11 +2309,16 @@ function lookEditor(el) {
       const box = h("section", { class: "esec" }, h("div", { class: "esec-h" }, h("span", {}, g.name)));
       for (const k of g.keys) {
         const f = fields[k]; if (!f) continue;
+        if (k === "chat_theme" && vals.chat !== "on") continue;      // only matters when the TTS chat window is on
         const cur2 = String(vals[k]);
         let ctl;
         if (f.options.length > 5) {
           const o = f.options.find((x) => String(x.value) === cur2);
+          const at = f.options.indexOf(o);
+          // ▲ ▼ flick through them (wraps round at the ends)
+          const flick = (d) => setv(k, f.options[((at < 0 ? 0 : at) + d + f.options.length) % f.options.length].value);
           ctl = [h("select", { onchange: (e) => setv(k, f.options[+e.target.value].value) }, f.options.map((x, i) => h("option", { value: i, selected: String(x.value) === cur2 }, x.short))),
+            k === "style_id" ? h("span", { class: "flick" }, h("button", { class: "ghost", title: "Previous caption style", onclick: () => flick(-1) }, "▲"), h("button", { class: "ghost", title: "Next caption style", onclick: () => flick(1) }, "▼")) : null,
             o && (o.long || o.note) ? h("div", { class: "muted small", style: { flexBasis: "100%" } }, [o.long !== o.short ? o.long : "", o.note].filter(Boolean).join(" - ")) : null];
         } else {
           ctl = h("div", { class: "seg" }, f.options.map((x) => h("button", { class: String(x.value) === cur2 ? "on" : "", title: x.long + (x.note ? " - " + x.note : ""), onclick: () => setv(k, x.value) }, x.short)));
@@ -2309,37 +2330,52 @@ function lookEditor(el) {
     optsCard.append(grid);
     drawPreview();
   }
-  // the preview: an example reel (made-up streamer and game) in this look, moving; or this look on your clip
-  let mode = "demo";
-  const img = h("img", { alt: "" });
-  const shot = h("div", { class: "shot demo-host" });
-  const demo = new DemoReel(shot);
-  const note = h("div", { class: "muted small" });
+  // the preview, playing by itself: an example reel (made-up streamer and game) in this look, or this look on one
+  // of your clips - drawn live from the clip in the browser (like Edit's reel preview), so a change shows at once
   const lookOf = (v) => ({ layout: v.layout, ratio: v.ratio, caption_pos: v.caption_pos, game_mode: v.game_mode, zoom: v.zoom,
-    progress: v.progress, hook: v.hook, hook_style: v.hook_style, sounds: v.sounds, people: v.people, speed: v.speed, chat: v.chat });
+    progress: v.progress, hook: v.hook, hook_style: v.hook_style, sounds: v.sounds, people: v.people, speed: v.speed, chat: v.chat,
+    chat_theme: v.chat_theme, stream_chat: v.stream_chat });
+  let mode = store.get("lookPrev", "demo") === "clip" ? "clip" : "demo";
+  const shot = h("div", { class: "shot demo-host" });
+  const demo = new DemoReel(h("div"));
+  const video = h("video", { class: "lookvid", muted: true, playsinline: true, preload: "auto" });
+  video.muted = true;
+  const reel = new ClipReel(h("div"), video);
+  const pick = h("select", { class: "lookpick", title: "The clip to show this look on", onchange: (e) => { store.set("lookPid", e.target.value); openClip(e.target.value); } });
+  const note = h("div", { class: "muted small" });
+  let CE = null, cpid = null, seq = 0;
+  const clips = () => (S.snap ? S.snap.projects : []).filter((x) => x.captions === "done");
   function drawPreview() {
     if (!prevCard.childElementCount) {
       prevCard.append(h("h3", {}, "Preview", h("span", { class: "grow" }),
-        h("div", { class: "seg" }, h("button", { class: "on", "data-m": "demo", title: "An example reel in this look - captions, layout and extras, moving", onclick: (e) => setMode("demo", e) }, "Example"),
-          h("button", { "data-m": "still", title: "A frame of one of your clips in this look", onclick: (e) => setMode("still", e) }, "My clip"),
-          h("button", { "data-m": "play", title: "One of your clips in this look, with sound", onclick: (e) => setMode("play", e) }, "Play it"))),
-        shot, note);
+        h("div", { class: "seg" }, h("button", { "data-m": "demo", title: "An example reel in this look - captions, layout and extras, moving", onclick: () => setMode("demo") }, "Example"),
+          h("button", { "data-m": "clip", title: "This look on one of your clips, playing (no sound)", onclick: () => setMode("clip") }, "My clip"))),
+        shot, pick, note);
+      setMode(mode, true);
     }
     still();
   }
-  function setMode(m, e) {
-    mode = m;
-    for (const b of e.target.parentElement.children) b.classList.toggle("on", b.dataset.m === m);
+  function setMode(m, first) {
+    if (m === mode && !first) return;
+    mode = m; store.set("lookPrev", m);
+    for (const b of prevCard.querySelectorAll(".seg button")) b.classList.toggle("on", b.dataset.m === m);
     fill(shot);
-    shot.classList.toggle("demo-host", m === "demo");
-    if (m === "demo") { shot.append(demo.root); player.clear(); still(); return; }
-    if (m === "still") { shot.append(img); player.clear(); still(); return; }
-    shot.append(player.root);
-    const p = S.snap && (S.snap.projects.find((x) => x.id === S.playing && x.captions === "done") || S.snap.projects.find((x) => x.captions === "done"));
-    if (!p) { player.clear("Needs a clip with captions"); return; }
-    player.load({ src: withT(`/live.mp4?pid=${p.id}&look=${encodeURIComponent(JSON.stringify(vals))}&r=${Date.now()}`), live: true, title: cur.name, sub: "on " + p.title }, true);
+    pick.classList.toggle("hidden", m !== "clip");
+    if (m === "demo") { video.pause(); shot.append(demo.root); demo.fit(); still(); return; }
+    shot.append(reel.root, video);
+    const list = clips();
+    if (!list.length) { fill(shot, h("div", { class: "empty-note" }, "Needs a clip with captions")); note.textContent = ""; return; }
+    const want = [cpid, S.playing, store.get("lookPid", "")].find((id) => list.some((x) => x.id === id)) || list[0].id;
+    fill(pick, list.map((x) => h("option", { value: x.id, selected: x.id === want }, x.title)));
+    reel.fit();
+    if (want !== cpid || !CE) openClip(want); else { still(); video.play().catch(() => { }); }
   }
-  let stillT = 0;
+  async function openClip(id) {
+    cpid = id; CE = null;
+    video.src = withT("/proxy.mp4?pid=" + id);
+    await still();
+  }
+  // the look on the clip: its settings tried on a copy of the clip (no render), then drawn from the video
   async function still() {
     if (mode === "demo") {
       const B = await stylebook(); if (!B) return;
@@ -2347,18 +2383,37 @@ function lookEditor(el) {
       note.textContent = "An example reel in this look (made-up streamer and game). \"My clip\" shows it on one of yours.";
       return;
     }
-    if (mode !== "still") { if (mode === "play") setMode("play", { target: prevCard.querySelector(".seg button") }); return; }
-    clearTimeout(stillT);
-    stillT = setTimeout(() => {
-      note.textContent = "Drawing…";
-      const pid = S.playing || "";
-      const url = withT(`/api/still?pid=${pid}&look=${encodeURIComponent(JSON.stringify(vals))}&r=${Date.now()}`);
-      const im = new Image();
-      im.onload = () => { img.src = url; note.textContent = "A frame of your clip in this look. \"Play it\" plays it with sound."; };
-      im.onerror = () => { note.textContent = "Couldn't draw the preview."; };
-      im.src = url;
-    }, 250);
+    if (!cpid) return;
+    const n = ++seq, id = cpid;
+    await stylebook();
+    const r = await get(`/api/lookclip?pid=${id}&look=${encodeURIComponent(JSON.stringify(vals))}`).catch(() => null);
+    if (n !== seq || id !== cpid || mode !== "clip") return;
+    if (!r || r.none) { note.textContent = "Couldn't show this clip."; return; }
+    const first = !CE; CE = r;
+    reel.setClip(r);
+    reel.E = r; reel.face = r.layout.face_box; reel.faceTrack = false;
+    video.playbackRate = +((r.edit || {}).speed) || 1;
+    if (first) { const go = () => { video.currentTime = reel.segs[0][0]; video.play().catch(() => { }); }; video.readyState >= 1 ? go() : video.addEventListener("loadedmetadata", go, { once: true }); }
+    reel.render(video.readyState >= 2 ? video.currentTime : reel.segs[0][0]);
+    note.textContent = (r.chat.found && !r.chat.auto ? `This clip has its own stream chat choice (${r.chat.on ? "on" : "off"}, set in Edit or Review), so Stream chat here doesn't change it. ` : "") +
+      "Your clip in this look, live (no sound). For the real reel with sound, use ";
+    note.append(h("a", { onclick: () => goCompare && goCompare(cpid) }, "⚖ Compare on a clip"), ".");
   }
+  // play the reel's pieces in a loop, drawing each frame
+  const tick = () => {
+    if (!el.isConnected) { video.pause(); video.removeAttribute("src"); return; }
+    if (mode === "clip" && CE && reel.segs && !video.paused) {
+      const t = video.currentTime, segs = reel.segs;
+      const i = segs.findIndex(([a, b]) => t >= a - 0.05 && t < b - 0.02);
+      if (i < 0) {                          // past a piece: on to the next one (or round again)
+        const nx = segs.find(([a]) => a > t);
+        video.currentTime = nx ? nx[0] : segs[0][0];
+      }
+      reel.render(video.currentTime);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
   async function save() { L = await act("look.save", { letter: cur.letter, values: vals }); cur = L.looks.find((x) => x.letter === cur.letter); vals = { ...cur.settings }; dirty = false; draw(); toast("Saved"); }
   async function newLook() {
     const name = await promptText("New look", "Name it (it starts as a copy of what's showing):", (cur ? cur.name + " copy" : "My look"));
@@ -2376,7 +2431,7 @@ function lookEditor(el) {
     L = await act("look.remove", { letter: cur.letter }); cur = null; await load();
   }
   load();
-  return () => player.clear();
+  return () => { video.pause(); video.removeAttribute("src"); video.load(); };
 };
 
 // message boxes and questions from the engine, shown here instead of separate Windows dialogs
@@ -2448,7 +2503,8 @@ PAGES["settings.general"] = (el) => {
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("loudnorm", "Even out the volume")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("save_srt", "Save a subtitle file too")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("auto_pipeline", "Make reels automatically", "New clips get captions and a reel straight away")),
-        h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("show_chat", "Show stream chat in reels", "When a clip has a Twitch chat on screen, it goes in the reel. Each clip can still turn it on or off in the editor (Layout).")),
+        h("div", { class: "row" }, h("label", { class: "lbl" }, "Stream chat"), h("span", { class: "muted small", style: { flex: 1 } }, "Shown or left out is set in each look now (Clips → Look → Stream chat). Each clip can still choose in Edit or Review."),
+          h("button", { class: "ghost", onclick: () => go("clips", "look") }, "Open Look")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Saved in"), h("span", { class: "muted small", style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis" } }, ST.output_dir || ""),
           h("button", { class: "ghost", onclick: () => act("app.folder", { which: "output_dir" }) }, "Open"))),
       h("div", { class: "card" }, h("h3", {}, "Chimpanzee"),

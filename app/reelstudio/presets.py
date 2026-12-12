@@ -1,4 +1,4 @@
-"""Presets A–P: named bundles of the settings that affect how a reel does
+"""Presets A–Z: named bundles of the settings that affect how a reel does
 (caption style, hook, cold open, pacing, face size, length, hashtags...).
 
 Each account is given one preset letter. Every clip posted to that account is
@@ -8,7 +8,8 @@ from . import ab, paths
 from .util import load_json, save_json
 
 FILE = paths.CONFIG_DIR / "presets.json"
-LETTERS = "ABCDEFGHIJKLMNOP"
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"   # A-P were the first 16; the rest came later (never renumbered)
+MY_STYLE = "My Style"   # everyone starts with one look of their own
 
 # Ready-made recipes, per site. Each one leans on what that site's feed rewards right now: people not
 # swiping away in the first 1-2 seconds, watching to the end (and replaying), and sending it on.
@@ -24,7 +25,8 @@ SITE_NAMES = {"all": "Any site", "youtube": "YouTube Shorts", "tiktok": "TikTok"
 def _p(style, **kw):
     """Every ready-made preset plays the clip as it happened (no title on screen unless you turn it on, no
     jumping to the best bit, no fast cutting); they differ in the captions AND the look around them."""
-    s = {"hook": "off", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style}
+    s = {"hook": "off", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style,
+         "stream_chat": "on", "chat_theme": "classic"}
     s.update(kw)
     return s
 
@@ -145,7 +147,7 @@ def load():
         for st in STARTERS:
             if st["name"] in have:
                 continue
-            letter = st["letter"] if st["letter"] not in used else next_letter(data)
+            letter = st["letter"] if st["letter"] not in used else next_letter(data, LETTERS[:16])
             if letter:   # a letter someone already uses for their own preset is left alone
                 data.append(dict(st, letter=letter, settings=dict(st["settings"]), rev=STARTERS_REV))
                 used.add(letter)
@@ -159,7 +161,52 @@ def load():
             if letter and st["name"] not in have:
                 data.append(dict(st, letter=letter, settings=dict(st["settings"])))
         save(data)
+    _fill_new_keys(data)
     return sorted([p for p in data if p.get("letter") in LETTERS], key=lambda p: p["letter"])
+
+
+def _fill_new_keys(data):
+    """Looks saved before 'Stream chat' was a look setting get it. It used to be one switch for every reel
+    (Settings → Videos → Show stream chat in reels): someone who'd turned that off gets it off in every look."""
+    todo = [p for p in data if "stream_chat" not in (p.get("settings") or {})]
+    if not todo:
+        return
+    off = load_json(paths.SETTINGS_FILE, {}).get("show_chat") is False
+    for p in todo:
+        p["settings"] = dict(p.get("settings") or {}, stream_chat="off" if off else "on")
+    save(data)
+
+
+def is_ready_made(p):
+    """One of the looks that come with Chimpanzee (under any name it's had)."""
+    return bool(p) and (p.get("name") in {x["name"] for x in STARTERS} or p.get("name") in RENAMED
+                        or p.get("name") in OLD_STARTERS)
+
+
+def ensure_my_style(settings):
+    """Everyone starts with one look of their own, "My Style". Runs once. A fresh install gets a copy of
+    the ★ ready-made look (A · Tall Yellow) and it becomes the ★ default; someone updating who has only
+    ready-made looks gets a copy of their ★ look (made the ★ one only if that was a ready-made look).
+    Anyone with a look of their own already is left as they are. Returns the new letter, or None."""
+    if settings.get("my_style_done"):
+        return None
+    items = load()
+    settings.set("my_style_done", True)
+    if any(not is_ready_made(p) for p in items):
+        return None
+    src = get(settings.get("default_preset") or "", items) or get("A", items) or (items[0] if items else None)
+    used = {p["letter"] for p in items}
+    # after the ready-made letters, so nothing an account or an old post points at changes meaning
+    after = max((LETTERS.index(x) for x in used if x in LETTERS), default=-1) + 1
+    letter = next((x for x in LETTERS[after:] if x not in used), None) or next_letter(items)
+    if not letter:
+        return None
+    items.append({"letter": letter, "name": MY_STYLE, "why": "Your own look. Change anything, then Save.",
+                  "settings": dict((src or {}).get("settings") or {}), "edited": True})
+    save(items)
+    if src is None or is_ready_made(src):
+        settings.set("default_preset", letter)
+    return letter
 
 
 def save(items):
@@ -170,15 +217,15 @@ def get(letter, items=None):
     return next((p for p in (items if items is not None else load()) if p["letter"] == letter), None)
 
 
-def next_letter(items):
+def next_letter(items, letters=LETTERS):
     used = {p["letter"] for p in items}
-    return next((x for x in LETTERS if x not in used), None)
+    return next((x for x in letters if x not in used), None)
 
 
 def new(items, name=None, settings=None):
     letter = next_letter(items)
     if not letter:
-        raise RuntimeError("There are already 16 presets (A to P).")
+        raise RuntimeError(f"There are already {len(LETTERS)} looks (A to Z).")
     p = {"letter": letter, "name": name or f"Preset {letter}", "settings": dict(settings or {})}
     items.append(p)
     save(items)
@@ -189,11 +236,14 @@ def label(p):
     return f"{p['letter']} · {p['name']}" if p else "No preset (clip's own settings)"
 
 
-def suggest_for(account, accounts, items=None):
-    """A new account gets the first preset not already used by another account on the
-    same site, so two YouTube accounts end up on A and B without any setup."""
+def suggest_for(account, accounts, items=None, default=None):
+    """A new account gets the ★ default look (My Style) unless another account on the same site already
+    uses it; then the first preset not already used by another account on the same site, so two YouTube
+    accounts end up on different looks without any setup."""
     items = items if items is not None else load()
     taken = {a.get("preset") for a in accounts if a is not account and a["platform"] == account["platform"]}
+    if default and default not in taken and get(default, items):
+        return default
     for want in ("site", "any"):   # this site's own recipes first, then the ones for any site
         for p in items:
             if p["letter"] in taken:

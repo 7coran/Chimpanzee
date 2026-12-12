@@ -44,7 +44,9 @@ DEFAULTS = {
     "stream_watch": {},
     "stream_sessions": [],
     "chat_tts": True,             # chat read out by a TTS app: label those lines from the chat replay
-    "show_chat": True,            # a stream chat found on screen goes in the reel (each clip can still say no)
+    "show_chat": True,            # old: stream chat on / off for every reel. Now each look has it (Stream chat);
+                                  # kept only so looks saved before that start the way this was set
+    "my_style_done": False,       # every user gets one look of their own, "My Style" (presets.ensure_my_style)
     "device": "auto",             # auto / cuda / cpu
     # posting
     "browser": "auto",            # auto / edge / chrome / path

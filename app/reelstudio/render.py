@@ -177,6 +177,7 @@ def build_graph(project, d, styles, offset=0.0, with_captions=True, fps=None, sr
         style = dict(style, **ov)
         style["show_sound_tags"] = bool(project.get("sound_tags", True))   # (laughing), (explosion)... small
         style["speaker_tint"] = bool(project.get("speaker_tint", True))   # each person their own colour
+        style["chat_theme"] = project.get("chat_theme") or "classic"      # the TTS chat window's look
         trim = project.get("trim") or [0, None]
         if words is None:
             src_words, trim_range = (project.get("transcript") or {}).get("words") or [], (float(trim[0] or 0), trim[1])

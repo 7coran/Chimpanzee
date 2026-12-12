@@ -8,7 +8,7 @@ from tkinter import messagebox, ttk
 from PIL import Image, ImageTk
 
 from .. import ab, ffmpeg_tools, paths, presets, project as projmod, render, sticky
-from ..captions import HOOK_STYLES, sample_words
+from ..captions import CHAT_THEMES, HOOK_STYLES, sample_words
 from ..layout import CAPTION_POSITIONS, OUT_H, OUT_W
 from ..util import log
 from . import theme
@@ -37,6 +37,9 @@ FIELDS = [
     ("speed", "Speed", {"1.0": "Normal", "1.1": "A bit faster (1.1×)", "1.2": "Faster (1.2×)",
                         "1.25": "Fast (1.25×)"}),
     ("chat", "Chat read out by TTS", {"on": "In a little chat window (second subtitles)", "off": "Hidden"}),
+    ("chat_theme", "TTS chat look", dict(CHAT_THEMES)),
+    ("stream_chat", "Stream chat", {"on": "The chat on the stream goes in the reel, when the clip has one",
+                                    "off": "Left out"}),
 ]
 
 
@@ -55,14 +58,16 @@ SHORT = {
     "people": {"off": "Same colour", "on": "Own colours"},
     "speed": {"1.0": "1×", "1.1": "1.1×", "1.2": "1.2×", "1.25": "1.25×"},
     "chat": {"off": "Off", "on": "On"},
+    "chat_theme": {"classic": "Classic", "twitch": "Twitch", "light": "Light", "minimal": "Just text"},
+    "stream_chat": {"off": "Off", "on": "On"},
 }
 GROUPS = [
-    ("Captions", ["style_id", "caption_pos", "sounds", "people", "chat"]),
-    ("Layout", ["layout", "ratio", "game_mode"]),
+    ("Captions", ["style_id", "caption_pos", "sounds", "people", "chat", "chat_theme"]),
+    ("Layout", ["layout", "ratio", "game_mode", "stream_chat"]),
     ("Extras", ["hook", "hook_style", "progress", "zoom"]),
     ("Timing", ["cut_pauses", "speed"]),
 ]
-LABEL = {"chat": "TTS chat window", "hook": "Title at the start", "hook_style": "Title look",
+LABEL = {"chat": "TTS chat window", "chat_theme": "TTS chat look", "stream_chat": "Stream chat", "hook": "Title at the start", "hook_style": "Title look",
          "people": "People talking", "style_id": "Caption style"}
 
 
@@ -260,8 +265,10 @@ class LookTab:
                 val = val if val in mp else "clip"
             elif key == "chat":
                 val = "off" if val == "off" else "on"
-            elif key in ("sounds", "people"):
+            elif key in ("sounds", "people", "stream_chat"):
                 val = "off" if val == "off" else "on"
+            elif key == "chat_theme":
+                val = val if val in mp else "classic"
             elif key == "speed":
                 val = val if val in mp else "1.0"
             elif key == "style_id":

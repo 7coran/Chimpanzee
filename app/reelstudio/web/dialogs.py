@@ -53,7 +53,7 @@ def signin_start(app, bridge, a):
         n = sum(1 for x in app.accounts if x["platform"] == pk) + 1
         label = (a.get("label") or "").strip() or f"{ub.PLATFORMS[pk]['name']} {n}"
         acc = ub.new_account(pk, label)
-        acc["preset"] = presets.suggest_for(acc, app.accounts)
+        acc["preset"] = presets.suggest_for(acc, app.accounts, default=app.settings.get("default_preset"))
         app.accounts.append(acc)
         ub.save_accounts(app.accounts)
         app.accounts_tab.refresh()
@@ -114,7 +114,7 @@ KEEP = "Keep the clip's own"
 
 
 def sticky_maps(app):
-    from ..captions import HOOK_STYLES
+    from ..captions import CHAT_THEMES, HOOK_STYLES
     from ..layout import CAPTION_POSITIONS
     styles = {"": KEEP}
     styles.update({x["id"]: x["name"] for x in app.styles})
@@ -136,6 +136,9 @@ def sticky_maps(app):
                             "1.25": "Fast (1.25×)"}),
         ("chat", "TTS chat", {"": KEEP, "on": "Chat read out by TTS in a little window",
                               "off": "Hide chat read out by TTS"}),
+        ("chat_theme", "TTS chat look", dict({"": KEEP}, **CHAT_THEMES)),
+        ("stream_chat", "Stream chat", {"": KEEP, "on": "Show the stream's chat when the clip has one",
+                                        "off": "Leave the stream's chat out"}),
         ("hook", "Title on the video", {"clip": "Keep the clip's own title text (if it has one)",
                                         "title": "Show the clip's title over the first seconds",
                                         "off": "No title on the video"}),
