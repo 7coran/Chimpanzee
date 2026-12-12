@@ -154,7 +154,9 @@ def encoder_args(encoder, quality="high", duration=None):
     if duration:  # long clips: keep the file under the smallest size limit
         mbit = min(mbit, max(4, int(TIKTOK_PHONE_LIMIT_MB * 8 * 0.9 / max(1.0, duration))))
     rate = [f"-maxrate", f"{mbit}M", "-bufsize", f"{mbit * 2}M"]
-    tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+    tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            # the graphics-card encoder drops some of those, so also write them straight into the stream
+            "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"]
     if encoder == "h264_nvenc":
         # the graphics card does the encoding, leaving the processor free; p5 + lookahead + AQ is close to
         # x264 'slow' quality at a fraction of the time

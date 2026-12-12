@@ -154,7 +154,11 @@ class StreamReview:
         win = tk.Toplevel(app.root)
         self.win = win
         win.title("Clips from your stream - Reel Studio")
-        win.geometry("980x600")
+        try:
+            f = max(1.0, float(app.root.tk.call("tk", "scaling")) / 1.3333)
+        except Exception:
+            f = 1.0
+        win.geometry(f"{int(980 * f)}x{int(620 * f)}")
         win.transient(app.root)
         f = ttk.Frame(win, padding=12)
         f.pack(fill="both", expand=True)

@@ -145,8 +145,10 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
         res = run_worker(asr_id, "asr", asr_audio, opts, work, sub(base), cancel, on_line, hf)
         base += span
         words = res.get("words") or []
-        if not words:
-            raise RuntimeError("No speech was found in this clip.")
+        if not words:  # e.g. only game sounds or a scream: the reel is made without captions
+            projmod.set_transcript(proj, [], res.get("language", ""), asr_id)
+            p(1.0, "No speech in this clip - no captions")
+            return proj
         for w in words:
             w.setdefault("type", "word")
         has_spk = any(w.get("spk") for w in words) and asr.get("speakers")
