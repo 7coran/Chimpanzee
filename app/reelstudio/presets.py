@@ -114,7 +114,8 @@ def fits(p, platform):
 RENAMED = {'Karaoke + bar': 'Karaoke', 'Calm subtitles': 'Subtitles', 'Face bubble': 'Face Bubble', "Who's talking": "Who's Talking", 'Slow push-in': 'Push-in', 'Punch-in zooms': 'Punch-in', 'Game on top': 'Game on Top', 'TikTok classic': 'TikTok', 'Neon bubble': 'Neon', 'Rainbow hype': 'Rainbow', 'Big words': 'Big Words', 'Story subtitles': 'Story'}
 
 
-STARTERS_REV = 3   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
+STARTERS_REV = 4   # bump when the ready-made recipes change; untouched ready-made presets get the new ones
+TITLE_OFF_REV = 4  # from this one on, no ready-made look puts a title over the first seconds (even one you changed)
 
 
 def load():
@@ -129,6 +130,8 @@ def load():
             if st and p.get("rev", 1) < STARTERS_REV and not p.get("edited"):
                 p["settings"] = dict(st["settings"])
                 p["why"] = st["why"]
+            elif st and p.get("rev", 1) < TITLE_OFF_REV:
+                p["settings"] = dict(p.get("settings") or {}, hook="off")
             p["rev"] = STARTERS_REV
         save(data)
     elif any(p.get("name") in RENAMED for p in data):

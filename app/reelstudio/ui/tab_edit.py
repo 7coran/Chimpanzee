@@ -512,7 +512,7 @@ class EditTab:
 
     # ------------------------------------------------------------------ undo / redo
     VOLATILE = ("status", "output", "posts", "rendered_at", "error", "account_renders", "autopost", "origin",
-                "info", "analysis")
+                "info", "analysis", "reel_stale")
 
     def _state(self):
         import copy

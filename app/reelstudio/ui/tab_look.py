@@ -253,7 +253,7 @@ class LookTab:
             elif key == "caption_pos":
                 val = val or "split"
             elif key == "hook":
-                val = "off" if val == "off" else "title"
+                val = "title" if val == "title" else "off"     # no title unless the look asks for one
             elif key == "hook_style":
                 val = val or "box"
             elif key == "cut_pauses":
