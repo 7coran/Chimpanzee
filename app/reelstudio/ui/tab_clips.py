@@ -50,7 +50,7 @@ class ClipsTab:
         wrap.pack(fill="both", expand=True, pady=(8, 0))
         self.tree = ttk.Treeview(wrap, columns=cols, show="tree headings", selectmode="extended")
         self.tree.heading("#0", text="Clip")
-        self.tree.column("#0", width=250, stretch=True)
+        self.tree.column("#0", width=220, stretch=True)
         for c, t, w in (("by", "Clipped by", 95), ("views", "Views", 48), ("len", "Length", 52),
                         ("made", "Made", 70), ("state", "Where it's at", 150), ("posted", "Posted to", 110)):
             self.tree.heading(c, text=t)

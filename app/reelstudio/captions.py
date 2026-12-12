@@ -416,7 +416,9 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
         if not w["ev"]:
             talk[w["spk"]] = talk.get(w["spk"], 0) + 1
     people = sorted(talk, key=lambda k: -talk[k])
-    tint_on = st.get("speaker_tint", True) and len(people) > 1 and st["speaker_colors"] == "none"
+    # one rule for every style: with two or more people, the main one keeps the style's colours and each other
+    # person's words are in their own colour (the highlight and outline stay the style's)
+    tint_on = st.get("speaker_tint", True) and len(people) > 1
 
     def _far(c1, c2):
         a, b = c1.lstrip("#"), c2.lstrip("#")
@@ -446,8 +448,9 @@ def build_ass(words, speakers, style, layout="split_top", ratio=0.4, position="s
         if box:
             text_c = st.get("box_text_color", "#FFFFFF") if not (use_spk and st["speaker_colors"] == "text") else sc
             outl_c = st.get("box_color", "#000000")   # a boxed caption's box is drawn in the outline colour
-        if tint_on and spk in tints and not chunk[0]["ev"]:
-            text_c = tints[spk]
+        if tint_on and not chunk[0]["ev"]:
+            text_c = tints.get(spk, st.get("box_text_color", "#FFFFFF") if box else base_c)
+            high_c, outl_c = hl_c, (st.get("box_color", "#000000") if box else out_c)
         nxt = chunks[ci + 1][0]["s"] if ci + 1 < len(chunks) else None
         cs = chunk[0]["s"]
         ce = chunk[-1]["e"] + float(st.get("linger", 0.25))

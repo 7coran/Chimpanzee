@@ -60,6 +60,50 @@ def save_json(path: Path, data):
 
 # ---------------------------------------------------------------- processes
 NO_WINDOW = 0x08000000 if paths.IS_WINDOWS else 0
+BREAKAWAY = 0x01000000   # CREATE_BREAKAWAY_FROM_JOB: for things that should outlive Reel Studio (a browser)
+_JOB = None
+
+
+def tie_children_to_app():
+    """Windows: put Reel Studio in a job that closes all its helper processes (ffmpeg, speech engines...)
+    when Reel Studio closes - even if it crashes - so none are left running in the background."""
+    global _JOB
+    if not paths.IS_WINDOWS or _JOB:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wt.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wt.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wt.DWORD), ("SchedulingClass", wt.DWORD)]
+
+        class Io(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class Ext(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("Io", Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wt.HANDLE
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wt.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD]
+        k.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
+        k.GetCurrentProcess.restype = wt.HANDLE
+        job = k.CreateJobObjectW(None, None)
+        info = Ext()
+        info.Basic.LimitFlags = 0x2000 | 0x800   # kill children when the job closes; let a browser break away
+        k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        if k.AssignProcessToJobObject(job, k.GetCurrentProcess()):
+            _JOB = job
+        else:
+            log.info("job object: couldn't assign (%s)", ctypes.get_last_error())
+    except Exception as e:
+        log.info("job object: %s", e)
 
 
 def popen(args, **kw):

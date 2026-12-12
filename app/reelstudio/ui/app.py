@@ -1507,5 +1507,7 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ReelStudio.App")
         except Exception:
             pass
+    from ..util import tie_children_to_app
+    tie_children_to_app()
     app = App()
     app.root.mainloop()

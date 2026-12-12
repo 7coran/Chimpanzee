@@ -26,6 +26,33 @@ def _mci(cmd):
     return buf.value
 
 
+def _put(q, item, proc):
+    """Queue a frame, waiting while the queue is full - but give up once the player has stopped (its
+    ffmpeg was killed), so no thread waits forever."""
+    while True:
+        try:
+            q.put(item, timeout=0.5)
+            return True
+        except queue.Full:
+            if proc.poll() is not None:
+                return False
+
+
+def _end(proc):
+    """Stop a decoder for good (and collect it, so nothing is left behind)."""
+    if proc is None:
+        return
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.stdout.close()
+    except Exception:
+        pass
+    threading.Thread(target=lambda: proc.wait(timeout=5), daemon=True).start()
+
+
 class Player:
     def __init__(self, canvas, size, on_time=None, on_end=None):
         self.canvas, self.size = canvas, size
@@ -115,9 +142,10 @@ class Player:
                 buf = proc.stdout.read(frame_bytes)
                 if len(buf) < frame_bytes:
                     break
-                q.put((t + i / FPS, buf))
+                if not _put(q, (t + i / FPS, buf), proc):
+                    return
                 i += 1
-            q.put(None)
+            _put(q, None, proc)
 
         threading.Thread(target=reader, daemon=True).start()
         self._start_t = t
@@ -198,10 +226,7 @@ class Player:
                 pass
             self._after = None
         if self._proc:
-            try:
-                self._proc.kill()
-            except Exception:
-                pass
+            _end(self._proc)
             self._proc = None
         if self._audio_open:
             try:
@@ -252,9 +277,10 @@ class SourceFeed:
                 buf = proc.stdout.read(nbytes)
                 if len(buf) < nbytes:
                     break
-                q.put((t + i / self.fps, buf))
+                if not _put(q, (t + i / self.fps, buf), proc):
+                    return
                 i += 1
-            q.put(None)
+            _put(q, None, proc)
 
         threading.Thread(target=reader, daemon=True).start()
         self._proc, self._q, self._pos = proc, q, t
@@ -279,9 +305,5 @@ class SourceFeed:
         return Image.frombuffer("RGB", (w, h), got[1], "raw", "RGB", 0, 1)
 
     def close(self):
-        if self._proc:
-            try:
-                self._proc.kill()
-            except Exception:
-                pass
+        _end(self._proc)
         self._proc, self._q, self._pos = None, None, None

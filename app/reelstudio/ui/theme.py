@@ -6,8 +6,8 @@ from tkinter import ttk
 LIGHT = {"bg": "#f0f0f0", "fg": "#000000", "field": "#ffffff", "muted": "#555555", "canvas": "#1e1e1e",
          "select": "#0078d7", "selectfg": "#ffffff", "border": "#adadad", "accent": "#0067c0",
          "ok": "#107c10", "warn": "#9d5d00", "bad": "#c42b1c", "trough": "#e6e6e6"}
-DARK = {"bg": "#202020", "fg": "#f2f2f2", "field": "#2b2b2b", "muted": "#a8a8a8", "canvas": "#111111",
-        "select": "#2f6fb0", "selectfg": "#ffffff", "border": "#4a4a4a", "accent": "#5aa9ff",
+DARK = {"bg": "#1d1e22", "fg": "#f2f2f4", "field": "#2a2c32", "muted": "#a9adb8", "canvas": "#111111",
+        "select": "#2f6fb0", "selectfg": "#ffffff", "border": "#3d4049", "accent": "#5aa9ff",
         "ok": "#6ccb5f", "warn": "#f0b429", "bad": "#ff6b5e", "trough": "#3a3a3a"}
 
 # Windows 98/2000 "Classic": silver panels, bevelled edges, navy selection
@@ -74,6 +74,20 @@ def is_dark(mode):
     return resolve(mode) in ("dark", "classic_dark")
 
 
+def _readable_fonts(root):
+    """One clear font a size up from Tk's default, used everywhere (lists, boxes, menus)."""
+    try:
+        import tkinter.font as tkfont
+        fam = "Segoe UI" if sys.platform == "win32" else None
+        for name, size, weight in (("TkDefaultFont", 10, "normal"), ("TkTextFont", 10, "normal"),
+                                   ("TkMenuFont", 10, "normal"), ("TkHeadingFont", 10, "bold"),
+                                   ("TkTooltipFont", 9, "normal")):
+            f = tkfont.nametofont(name, root=root)
+            f.configure(size=size, weight=weight, **({"family": fam} if fam else {}))
+    except Exception:
+        pass
+
+
 def apply(root, mode="system"):
     mode = resolve(mode)
     style = ttk.Style(root)
@@ -83,6 +97,7 @@ def apply(root, mode="system"):
     current.clear()
     current.update(pal)
     root.option_add("*Font", "TkDefaultFont")
+    _readable_fonts(root)
     style.configure("Status.TLabel", padding=(4, 1))
     if mode != "dark":
         if sys.platform == "win32" and "vista" in style.theme_names():
@@ -96,18 +111,29 @@ def apply(root, mode="system"):
     style.configure("Muted.TLabel", foreground=pal["muted"])
     _links(style, pal)
     style.configure("Empty.TLabel", foreground=pal["muted"], background=pal["field"])
-    style.configure("Bold.TLabel", font=("Segoe UI", 9, "bold") if sys.platform == "win32" else ("TkDefaultFont", 10, "bold"))
+    style.configure("Bold.TLabel", font=("Segoe UI", 10, "bold") if sys.platform == "win32" else ("TkDefaultFont", 10, "bold"))
     style.configure("Head.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32" else ("TkDefaultFont", 12, "bold"))
-    style.configure("Title.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 12, "bold"), padding=(0, 2))
+    style.configure("Title.TLabel", font=("Segoe UI", 13, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 13, "bold"), padding=(0, 2))
     style.configure("Big.TButton", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
                     else ("TkDefaultFont", 11, "bold"), padding=(16, 6))
     style.configure("Ok.TLabel", foreground=pal["ok"])
     style.configure("Warn.TLabel", foreground=pal["warn"])
     style.configure("Bad.TLabel", foreground=pal["bad"])
-    style.configure("Treeview", rowheight=24)
-    style.configure("Accent.TButton", font=("Segoe UI", 9, "bold") if sys.platform == "win32"
-                    else ("TkDefaultFont", 10, "bold"))
+    style.configure("Treeview", rowheight=28)
+    style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 10, "bold"), padding=(6, 5))
+    style.configure("TLabelframe.Label", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 10, "bold"), foreground=pal["fg"])
+    style.configure("TLabelframe", padding=(10, 6, 10, 8))
+    style.configure("TNotebook.Tab", padding=(14, 6))
+    style.configure("TButton", padding=(12, 5))
+    style.configure("Accent.TButton", font=("Segoe UI", 10, "bold") if sys.platform == "win32"
+                    else ("TkDefaultFont", 10, "bold"), padding=(12, 5))
+    if style.theme_use() == "clam":   # the main button on each screen stands out
+        style.configure("Accent.TButton", background=pal["select"], foreground="#ffffff")
+        style.map("Accent.TButton", background=[("active", pal["accent"]), ("disabled", pal["bg"])],
+                  foreground=[("disabled", pal["muted"])])
     style.configure("Tool.TButton", padding=(6, 2))
     root.configure(bg=pal["bg"])
     root.option_add("*TCombobox*Listbox.background", pal["field"])

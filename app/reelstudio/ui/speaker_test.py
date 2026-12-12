@@ -1,20 +1,17 @@
-"""Window: run every who's-talking detector on one clip and look at what each one did - its lines in
-colour, side by side, or as captions in one side-by-side video - then use the one you like."""
+"""Window: run the who's-talking detectors on one clip and compare what each decided, line by line - every
+line of the clip once, with who each detector says said it, in colour - then use the one you like."""
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .. import envs, speaker_test
+from .. import project as projmod
 from ..captions import SPEAKER_COLORS
-from ..engines.registry import ENGINES, group_of
+from ..engines.registry import group_of
 from ..util import fmt_time
 
-TIP = ("Pick a clip with a few people talking and press Run. Each detector's guess shows below - every person "
-       "in their own colour - so you can see which one got it right. \"Watch them side by side\" makes one "
-       "video with each guess as captions.")
-
-
-def _short(eid):
-    return ENGINES[eid]["name"].split(" (")[0]
+TIP = ("Pick a clip with a few people talking and press Run. Each line of the clip is shown once, with who each "
+       "detector thinks said it - same colour means same person. Chat read out by TTS is left out (those are "
+       "viewers, not people in the room).")
 
 
 class SpeakerTest:
@@ -27,12 +24,11 @@ class SpeakerTest:
         except Exception:
             k = 1.0
         self.k = k
-        win.geometry(f"{int(1100 * k)}x{int(700 * k)}")
-        # not tied on top of the main window, so the editor can be used next to it
-        f = ttk.Frame(win, padding=12)
+        win.geometry(f"{int(1180 * k)}x{int(720 * k)}")
+        f = ttk.Frame(win, padding=14)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="Who's talking: which detector gets it right?", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, text=TIP, style="Muted.TLabel", wraplength=int(980 * k), justify="left").pack(
+        ttk.Label(f, text=TIP, style="Muted.TLabel", wraplength=int(1080 * k), justify="left").pack(
             anchor="w", pady=(4, 10))
         row = ttk.Frame(f)
         row.pack(fill="x")
@@ -51,18 +47,24 @@ class SpeakerTest:
         self.msg = ttk.Label(b, style="Muted.TLabel")
         self.msg.pack(side="left")
         ttk.Button(b, text="Close", command=win.destroy).pack(side="right")
-        ttk.Button(b, text="🎬 Watch them side by side", command=self.watch).pack(side="right", padx=6)
+        ttk.Button(b, text="🎬 Watch them side by side…", command=self.watch).pack(side="right", padx=6)
         self.ok = tk.BooleanVar()
-        ttk.Checkbutton(b, text="This clip's own speakers are right - score the detectors against them",
-                        variable=self.ok, command=self._ok_changed).pack(side="left", padx=(16, 0))
+        ttk.Checkbutton(b, text="The clip's own speakers are right - score them", variable=self.ok,
+                        command=self._ok_changed).pack(side="left", padx=(16, 0))
 
-        self.cols = ttk.Frame(f)
-        self.cols.pack(fill="both", expand=True, pady=(10, 0))
+        self.use_row = ttk.Frame(f)
+        self.use_row.pack(side="bottom", fill="x", pady=(8, 0))
+        self.text = tk.Text(f, wrap="none", bg="#17181c", fg="#e8e8ee", relief="flat", padx=12, pady=10,
+                            font=("Segoe UI", 11), highlightthickness=0, spacing1=3, spacing3=3)
+        sb = ttk.Scrollbar(f, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=sb.set)
+        self.text.pack(side="left", fill="both", expand=True, pady=(10, 0))
+        self.text.bind("<Configure>", lambda e: self._refit())
+        sb.pack(side="left", fill="y", pady=(10, 0))
         self._fill()
 
     # ------------------------------------------------------------------ data
     def _clips(self):
-        """Clips with captions, the ones with the most people (then speaker changes) first."""
         out = []
         for p in self.app.projects.values():
             ws = speaker_test._words(p)
@@ -71,11 +73,14 @@ class SpeakerTest:
             n = len(speaker_test.real_speakers(p))
             changes = sum(1 for a, b in zip(ws, ws[1:]) if a.get("spk") != b.get("spk"))
             tested = " ✓ tested" if any(r.get("labels") for r in p.get("speaker_tests") or []) else ""
-            out.append((-(n * 100 + changes), f"{p['name'][:50]}  ({n} people found{tested})", p["id"]))
+            out.append((-(n * 100 + changes), f"{p['name'][:50]}  ({n} people{tested})", p["id"]))
         return {label: pid for _, label, pid in sorted(out)}
 
     def _proj(self):
         return self.app.projects.get(self.clips.get(self.clip.get(), ""))
+
+    def _results(self, p):
+        return {r["engine"]: r for r in (p.get("speaker_tests") or []) if r.get("labels")}
 
     def _ok_changed(self):
         p = self._proj()
@@ -95,74 +100,106 @@ class SpeakerTest:
             self.app.root.deiconify()
             self.app.root.lift()
 
-    def _results(self, p):
-        return {r["engine"]: r for r in (p.get("speaker_tests") or []) if r.get("labels")}
+    # ------------------------------------------------------------------ the table
+    def _in_use(self, key):
+        cur = self.app.settings.get("diar_engine")
+        th = float(self.app.settings.get("diar_threshold") or 0.75)
+        eid, _, kth = key.partition("@")
+        return eid == cur and (not kth or abs(float(kth) - th) < 0.01)
 
-    # ------------------------------------------------------------------ showing
     def _fill(self):
-        for c in self.cols.winfo_children():
+        t = self.text
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        for c in self.use_row.winfo_children():
             c.destroy()
         p = self._proj()
         if not p:
-            ttk.Label(self.cols, text="No clips with captions yet.").pack(anchor="w")
+            t.insert("end", "No clips with captions yet.")
+            t.configure(state="disabled")
             return
         self.ok.set(bool(p.get("speakers_checked")))
         res = self._results(p)
-        cur = self.app.settings.get("diar_engine")
-        shown = [("clip", "What the clip has now", None)] + \
-                [(eid, _short(eid), res.get(eid)) for eid in speaker_test.detectors()]
-        for i, (eid, name, r) in enumerate(shown):
-            self.cols.columnconfigure(i, weight=1, uniform="c")
-            box = ttk.LabelFrame(self.cols, text=f" {name}{'  (in use)' if eid == cur else ''} ", padding=6)
-            box.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
-            self.cols.rowconfigure(0, weight=1)
-            if eid == "clip":
-                tr = p.get("transcript") or {}
-                note = f"{len(speaker_test.real_speakers(p))} people" + \
-                       (" · checked by you" if p.get("speakers_checked") else "")
-            elif r:
-                tr = speaker_test.with_labels(p, r["labels"])
-                note = f"{r['found']} people · took {fmt_time(r['seconds'])}" + \
-                       (f" · {r['accuracy']}% right" if p.get("speakers_checked") else "")
+        cols = [("clip", "The clip now", None)]
+        for tid, eid, th, name in speaker_test.variants():
+            if tid in res:
+                cols.append((tid, name, res[tid]))
+        words = speaker_test._words(p)
+        lines = self._lines(p, words)
+        W_TIME, W_COL = 56, 160
+        W_WORDS = max(300, self.text.winfo_width() - 40 - W_TIME - W_COL * len(cols))
+        tabs = [W_TIME, W_TIME + W_WORDS] + [W_TIME + W_WORDS + W_COL * (i + 1) for i in range(len(cols))]
+        t.configure(tabs=tuple(str(x) for x in tabs))
+        t.tag_configure("head", font=("Segoe UI", 10, "bold"), foreground="#ffffff")
+        t.tag_configure("sub", font=("Segoe UI", 9), foreground="#9aa0ad")
+        t.tag_configure("time", foreground="#7f8592")
+        for i, c in enumerate(SPEAKER_COLORS * 2):
+            t.tag_configure(f"p{i}", foreground=c, font=("Segoe UI", 10, "bold"))
+        t.insert("end", "\tWhat was said\t", "head")
+        for key, name, r in cols:
+            t.insert("end", name[:22] + ("  ✓" if key != "clip" and self._in_use(key) else "") + "\t", "head")
+        t.insert("end", "\n\t\t", "sub")
+        for key, name, r in cols:
+            if key == "clip":
+                note = f"{len(speaker_test.real_speakers(p))} people"
             else:
-                inst = envs.is_installed(group_of(eid))
-                ttk.Label(box, style="Muted.TLabel", wraplength=int(300 * self.k), justify="left",
-                          text="Not run on this clip yet - press Run them." if inst else
-                          "Not installed (Settings → Speech engines).").pack(anchor="w")
-                continue
-            ttk.Label(box, text=note, style="Muted.TLabel").pack(anchor="w")
-            t = tk.Text(box, wrap="word", height=10, bg="#1b1c21", fg="#e8e8ee", relief="flat", padx=8, pady=6,
-                        font=("Segoe UI", 10), highlightthickness=0)
-            t.pack(fill="both", expand=True, pady=(4, 0))
-            self._write(t, tr)
-            if eid != "clip":
-                ttk.Button(box, text="Use this one", command=lambda e=eid: self.use(e)).pack(anchor="w", pady=(6, 0))
-
-    def _write(self, t, tr):
-        spk = tr.get("speakers") or {}
-        chat = {k for k, v in spk.items() if v.get("chat")}
-        order = [k for k in spk if k not in chat]
-        for i, sid in enumerate(order):
-            t.tag_configure(sid, foreground=SPEAKER_COLORS[i % len(SPEAKER_COLORS)])
-            t.tag_configure(sid + "b", foreground=SPEAKER_COLORS[i % len(SPEAKER_COLORS)],
-                            font=("Segoe UI", 10, "bold"))
-        cur, line = None, []
-
-        def flush():
-            if cur and line:
-                name = (spk.get(cur) or {}).get("name") or cur
-                t.insert("end", f"{name}: ", cur + "b")
-                t.insert("end", " ".join(line) + "\n", cur)
-
-        for w in tr.get("words") or []:
-            if w.get("spk") in chat or w.get("type", "word") != "word":
-                continue
-            if w.get("spk") != cur:
-                flush()
-                cur, line = w.get("spk"), []
-            line.append(str(w.get("w", "")).strip())
-        flush()
+                note = f"{r['found']} people · {fmt_time(r['seconds'])}" + \
+                       (f" · {r['accuracy']}% right" if p.get("speakers_checked") else "")
+            t.insert("end", note + "\t", "sub")
+        t.insert("end", "\n\n")
+        # each column's labels per word -> person numbers in the order they first talk
+        per = {}
+        for key, name, r in cols:
+            labs = [w.get("spk") or "?" for w in words] if key == "clip" else list(r["labels"])
+            order = []
+            for lab in labs:
+                if lab not in order:
+                    order.append(lab)
+            per[key] = [order.index(lab) for lab in labs]
+        spk_names = (p.get("transcript") or {}).get("speakers") or {}
+        for idxs in lines:
+            text = " ".join(str(words[i].get("w", "")).strip() for i in idxs)
+            t.insert("end", fmt_time(float(words[idxs[0]]["s"])) + "\t", "time")
+            n = max(20, int(W_WORDS / 8.2))
+            t.insert("end", (text if len(text) <= n else text[:n - 2] + "…") + "\t")
+            for key, name, r in cols:
+                nums = [per[key][i] for i in idxs if i < len(per[key])]
+                if not nums:
+                    t.insert("end", "-\t")
+                    continue
+                main = max(set(nums), key=nums.count)
+                if key == "clip":
+                    label = (spk_names.get(words[idxs[0]].get("spk")) or {}).get("name") or f"Person {main + 1}"
+                else:
+                    others = sorted(set(nums) - {main})
+                    label = f"Person {main + 1}" + (f" (+{', '.join(str(o + 1) for o in others)})" if others
+                                                    else "")
+                t.insert("end", label + "\t", (f"p{main}",))
+            t.insert("end", "\n")
         t.configure(state="disabled")
+        ttk.Label(self.use_row, text="Use for new clips:").pack(side="left")
+        for key, name, r in cols[1:]:
+            ttk.Button(self.use_row, text=("✓ " if self._in_use(key) else "") + name,
+                       command=lambda k=key: self.use(k)).pack(side="left", padx=(6, 0))
+        if len(cols) == 1:
+            ttk.Label(self.use_row, style="Muted.TLabel", text="  press Run them first").pack(side="left")
+
+    def _refit(self):
+        w = self.text.winfo_width()
+        if abs(w - getattr(self, "_w", 0)) > 30:
+            self._w = w
+            self._fill()
+
+    def _lines(self, p, words):
+        """The clip's lines as lists of indexes into words (speech only, chat left out)."""
+        ids = {id(w): i for i, w in enumerate(words)}
+        allw = (p.get("transcript") or {}).get("words") or []
+        out = []
+        for line in projmod.transcript_lines(p):
+            idxs = [ids[id(allw[i])] for i in line if id(allw[i]) in ids]
+            if idxs:
+                out.append(idxs)
+        return out
 
     # ------------------------------------------------------------------ actions
     def run(self):
@@ -171,7 +208,7 @@ class SpeakerTest:
             return
         if self.app.guard("the test"):
             return
-        todo = [e for e in speaker_test.detectors() if envs.is_installed(group_of(e))]
+        todo = [v for v in speaker_test.variants() if envs.is_installed(group_of(v[1]))]
         if not todo:
             messagebox.showinfo("Reel Studio", "No who's-talking detector is installed yet "
                                                "(Settings → Speech engines).", parent=self.win)
@@ -181,19 +218,22 @@ class SpeakerTest:
         results = []
 
         def work(job, progress):
-            for i, eid in enumerate(todo):
-                progress(i / len(todo), f"Running {_short(eid)}…")
-                results.append(speaker_test.run(p, settings, eid, cancel=job.cancel))
+            for i, (tid, eid, th, name) in enumerate(todo):
+                progress(i / len(todo), f"Running {name}…")
+                results.append(speaker_test.run(p, settings, eid, cancel=job.cancel, threshold=th, test_id=tid))
             return results
 
         def done(job):
             old = {r["engine"]: r for r in (p.get("speaker_tests") or [])}
+            old.pop("sherpa", None)   # the old single quick result
             old.update({r["engine"]: r for r in results})
             p["speaker_tests"] = list(old.values())
             self.app.save_project(p)
             if self.win.winfo_exists():
                 self.run_btn.state(["!disabled"])
-                self.msg.configure(text="Done - compare them below, or watch them side by side.")
+                quiet = results[0].get("chat_silenced") if results else 0
+                self.msg.configure(text="Done." + (f" {quiet} stretch(es) of TTS chat were left out." if quiet
+                                                   else ""))
                 self._fill()
 
         def fail(job, e):
@@ -215,21 +255,29 @@ class SpeakerTest:
         if (p.get("status") or {}).get("captions") != "done":
             messagebox.showinfo("Reel Studio", "This clip's captions aren't finished yet.", parent=self.win)
             return
+        if not messagebox.askyesno("Reel Studio", f"🎬 Render the clip {len(res) + 1} times (once per guess) "
+                                                  "into one side-by-side video? A minute or two.", parent=self.win):
+            return
+        names = {tid: name for tid, _e, _t, name in speaker_test.variants()}
         v = [("0", "The clip now", "its own speakers", {"speaker_tint": True})]
-        for i, (eid, r) in enumerate(res.items()):
-            v.append((str(i + 1), _short(eid), f"{r['found']} people",
+        for i, (tid, r) in enumerate(res.items()):
+            v.append((str(i + 1), names.get(tid, tid), f"{r['found']} people",
                       {"transcript": speaker_test.with_labels(p, r["labels"]), "speaker_tint": True}))
         self.app._render_variants(p["id"], v, "who's talking")
         self.msg.configure(text="Making the side-by-side video - it opens when it's done.")
 
-    def use(self, eid):
+    def use(self, tid):
         p = self._proj()
-        r = self._results(p).get(eid) if p else None
+        r = self._results(p).get(tid) if p else None
         if not r:
             return
+        eid, _, th = tid.partition("@")
         self.app.settings.set("diar_engine", eid)
-        if messagebox.askyesno("Reel Studio", f"{_short(eid)} is now used for new clips.\n\nPut its guess on "
-                                              f"this clip too (and make its reel again)?", parent=self.win):
+        if th:
+            self.app.settings.set("diar_threshold", float(th))
+        name = {t: n for t, _e, _t, n in speaker_test.variants()}.get(tid, tid)
+        if messagebox.askyesno("Reel Studio", f"{name} is now used for new clips.\n\nPut its guess on this clip "
+                                              "too (and make its reel again)?", parent=self.win):
             p["transcript"] = speaker_test.with_labels(p, r["labels"])
             p["speakers_checked"] = False
             self.app.project_changed(p["id"])

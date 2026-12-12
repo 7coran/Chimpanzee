@@ -84,7 +84,7 @@ class LookTab:
         # ---- left: the look manager
         man = ttk.LabelFrame(body, text=" Looks ", padding=8)
         man.grid(row=0, column=0, sticky="ns")
-        self.looks = ttk.Treeview(man, show="tree", selectmode="browse", height=16)
+        self.looks = ttk.Treeview(man, show="tree", selectmode="browse", height=10)
         self.looks.column("#0", width=210)
         self.looks.pack(fill="both", expand=True)
         self.looks.bind("<<TreeviewSelect>>", lambda e: self._look_picked())
@@ -505,12 +505,18 @@ class LookTab:
         return p
 
     def preview(self):
+        # one at a time: clicking through options quickly doesn't start a pile of ffmpegs
+        if getattr(self, "_busy", False):
+            self._again = True
+            return
+        self._busy, self._again = True, False
         self._tok += 1
         tok = self._tok
         try:
             base, what = self._base()
         except Exception as e:
             self.prev_note.configure(text=f"Couldn't make a sample: {e}")
+            self._busy = False
             return
         base = copy.deepcopy(base)
         acc = {"platform": "youtube", "sticky": dict(self.values(), enabled=True)}
@@ -534,8 +540,14 @@ class LookTab:
                 except OSError:
                     pass
             self.app.jobs.call(lambda: self._show(tok, img, what))
+            self.app.jobs.call(self._preview_done)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _preview_done(self):
+        self._busy = False
+        if self._again:
+            self.preview()
 
     def _show(self, tok, img, what):
         if tok != self._tok:

@@ -116,7 +116,12 @@ class BrowserSession:
             args.append("--start-minimized")
         args.append(url)
         log.info("Starting browser for %s: %s", self.account["label"], exe)
-        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        from ..util import BREAKAWAY
+        flags = BREAKAWAY if os.name == "nt" else 0
+        try:   # the posting browser stays open if Reel Studio closes
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        except OSError:
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port = None
         for _ in range(100):
             time.sleep(0.15)

@@ -78,7 +78,37 @@ def score(ref, pred):
     return best / len(ref)
 
 
-def run(proj, settings, eid, progress=None, cancel=None):
+# the quick detector, tried at three settings: how readily it decides a voice is someone new
+QUICK = [("sherpa@0.6", 0.6, "Quick · splits easily"), ("sherpa@0.75", 0.75, "Quick · normal"),
+         ("sherpa@0.9", 0.9, "Quick · keeps together")]
+
+
+def variants():
+    """(test id, engine id, threshold or None, name) for everything the test runs."""
+    out = []
+    for eid in detectors():
+        if eid == "sherpa":
+            out += [(tid, "sherpa", th, name) for tid, th, name in QUICK]
+        else:
+            out.append((eid, eid, None, ENGINES[eid]["name"].split(" (")[0].split(" Community")[0]))
+    return out
+
+
+def _chat_spans(proj):
+    """When chat read out by TTS was talking (those lines belong to viewers, not to anyone in the room)."""
+    chat = _chat_ids(proj)
+    spans = []
+    for w in (proj.get("transcript") or {}).get("words") or []:
+        if w.get("spk") in chat:
+            s, e = float(w["s"]) - 0.15, float(w["e"]) + 0.15
+            if spans and s <= spans[-1][1] + 0.3:
+                spans[-1][1] = max(spans[-1][1], e)
+            else:
+                spans.append([s, e])
+    return spans
+
+
+def run(proj, settings, eid, progress=None, cancel=None, threshold=None, test_id=None):
     from .transcribe import assign_speakers, run_worker
     words = _words(proj)
     if not words:
@@ -86,10 +116,20 @@ def run(proj, settings, eid, progress=None, cancel=None):
     hf = settings.api_key("huggingface")
     opts = {"device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": 0,
             "language": settings.get("language", "auto")}
+    if threshold is not None:
+        opts["threshold"] = threshold
     work = paths.WORK_DIR / f"spk-{proj['id']}-{uuid.uuid4().hex[:6]}"
     work.mkdir(parents=True, exist_ok=True)
     try:
         wav = ffmpeg_tools.extract_audio(proj["source"], work / "audio.wav")
+        spans = _chat_spans(proj)
+        if spans:   # TTS reading chat is silenced, so its voice isn't counted as someone in the room
+            vol = ",".join(f"volume=enable='between(t,{a:.2f},{b:.2f})':volume=0" for a, b in spans)
+            quiet = work / "audio-nochat.wav"
+            res = ffmpeg_tools.run([ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-i",
+                                    str(wav), "-af", vol, str(quiet)], timeout=120)
+            if res.returncode == 0:
+                wav = quiet
         t0 = time.time()
         res = run_worker(eid, "diar", wav, opts, work, progress or (lambda f, m: None), cancel, None, hf)
         took = time.time() - t0
@@ -97,8 +137,8 @@ def run(proj, settings, eid, progress=None, cancel=None):
         got = assign_speakers(bare, res.get("turns") or [])
         pred = [w.get("spk") or "?" for w in got]
         ref = [w.get("spk") or "?" for w in words]
-        return {"engine": eid, "accuracy": round(score(ref, pred) * 100, 1), "found": len(set(pred)),
+        return {"engine": test_id or eid, "accuracy": round(score(ref, pred) * 100, 1), "found": len(set(pred)),
                 "real": len(set(ref)), "seconds": round(took, 1), "clip": proj["name"], "time": time.time(),
-                "labels": pred}
+                "labels": pred, "chat_silenced": len(spans)}
     finally:
         shutil.rmtree(work, ignore_errors=True)

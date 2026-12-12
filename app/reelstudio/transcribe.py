@@ -111,7 +111,8 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
     n_spk = int(settings.get("num_speakers") or 0)
     opts = {"model": (settings.get("asr_model") or {}).get(asr_id) or asr.get("default_model"),
             "language": settings.get("language", "auto"), "vocabulary": settings.get("vocabulary", ""),
-            "device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": n_spk}
+            "device": settings.get("device", "auto"), "hf_token": hf, "num_speakers": n_spk,
+            "threshold": float(settings.get("diar_threshold") or 0.75)}   # quick detector: how easily it splits
     sep_id = settings.get("separator", "none")
     diar_id = settings.get("diar_engine", "sherpa")
     if diar_id not in ("none", "") and ENGINES.get(diar_id, {}).get("group") and \

@@ -27,6 +27,7 @@ DEFAULTS = {
     "asr_engine": "cohere2",
     "asr_model": {},              # engine id -> model choice
     "diar_engine": "sherpa",
+    "diar_threshold": 0.75,       # quick detector: higher = fewer, steadier people
     "separator": "none",
     "aligner": "none",
     "language": "auto",
