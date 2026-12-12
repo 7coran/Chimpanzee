@@ -24,6 +24,11 @@ def _crash(text):
 
 
 try:
+    try:
+        from reelstudio.web import early      # opens the window straight away, with a "Starting…" screen
+        early.start()
+    except Exception:
+        pass
     from reelstudio.ui.app import main
     main()
     # background threads (chat, voice engines, downloads) must not keep Reel Studio running after the window

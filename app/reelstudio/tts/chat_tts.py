@@ -3491,7 +3491,7 @@ class App:
         missing = [n for n, e in self.data["pack"].items() if not self.voice_available(e["voice"])]
         if missing:
             self.log("These viewer voices aren't available any more: " + ", ".join(sorted(missing)) +
-                     ". Swap them in the Viewer voices tab.", "sys")
+                     ". Swap them in Chat TTS → Voices.", "sys")
         self.download_pack_voices()
         self.warm_voices()
 

@@ -33,6 +33,8 @@ class App:
             self.dnd = True
         except Exception:
             self.root = tk.Tk()
+        if os.environ.get("REELSTUDIO_WEB_EARLY"):
+            self.root.withdraw()           # the new window is already up: never flash the classic one
         self.root.title(f"{APP_NAME}")
         self.root.minsize(1000, 620)
         geo = self.settings.get("geometry")
@@ -569,7 +571,7 @@ class App:
                 self.tts.close()
         except Exception:
             pass
-        if not getattr(self, "_restored", False):   # (a restore has just replaced the settings file)
+        if not getattr(self, "_restored", False) and not getattr(self, "web", None):
             try:
                 self.settings.set("zoomed", self.root.state() == "zoomed", save=False)
                 self.settings.set("geometry", self.root.geometry())
@@ -671,6 +673,8 @@ class App:
 
     def _fit_screen(self):
         """If the window is taller or wider than the screen (bits hidden under the taskbar), maximise it."""
+        if getattr(self, "web", None) or os.environ.get("REELSTUDIO_WEB_EARLY"):
+            return          # the new window looks after its own size
         try:
             self.root.update_idletasks()
             sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()

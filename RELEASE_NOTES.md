@@ -8,11 +8,10 @@
 
 **New in this version**
 
-- **Everything is in the new window now.**
-  - **Chat TTS:** connect, pause, skip, volume and the live chat. Voices: hear, default, switch off. Viewers: pick a voice, mute, spotlight.
-  - **Edit:** the clip plays right in the editor. Drag the face and gameplay boxes over it; trim on a timeline with the sound wave and every word. The reel preview updates as you go, or plays with sound.
-  - **Upload:** tick accounts, pick a look per account, posting options and A/B tests.
-- **The original looks are back.** Light, Dark and Windows 98 look like the old app: square corners, real tick boxes, and bevelled buttons in 98. Neon, Purple, Paper and Terminal keep the new style, each with its own touches.
-- Any clip plays and scrubs smoothly, including Twitch's HEVC clips: a light copy is made the first time you open it.
-- Dialogs (add account, post, A/B, stream review) open on their own without the classic window behind them.
-- Small things: double-click a clip in My clips to edit it; the Edit button opens the new editor; speech engines can be tested and installed from Settings.
+- **Starts faster.** A "Starting…" screen shows straight away, and the window opens where and how big you left it. The classic window no longer flashes up.
+- **New Tests section** (top bar → Tests): voice speed, caption engines and "who's talking" tests on one page, with clearer results, play buttons and "Use this" for the winner. Nothing from the old test windows is lost.
+- **Fewer pop-ups.** Stream review, whole-stream review, compare, posting, adding an account, an account's own look, Chat TTS settings, word swaps, hotkeys and the voice library now open inside the window.
+- **Settings got two new pages:** Speech engines, and Folders & tools (FFmpeg, backup, where things are kept).
+- **Look → Caption styles** and **Look → Compare on a clip** are now in the Look section.
+- **Better player.** Hover over the seek bar to see a thumbnail of that moment. You can skip anywhere in a preview, even before it has finished making. In Edit, drag the orange "plays first" part on the timeline to move or resize it.
+- The classic window is gone. It only comes back if the new window can't start.

@@ -1,1 +1,37 @@
-<!doctype html><html><body style="background:#141414;color:#ddd;font-family:Segoe UI,sans-serif">Starting Reel Studio…</body></html>
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Reel Studio</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16171b; color: #e9e9ee; font: 15px "Segoe UI", system-ui, sans-serif; }
+  body.light { background: #f3f3f3; color: #222; }
+  body.w98 { background: #c0c0c0; color: #000; font-family: Tahoma, sans-serif; }
+  .c { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+  img { width: 84px; height: 84px; border-radius: 18px; animation: b 1.6s ease-in-out infinite; }
+  @keyframes b { 50% { transform: scale(1.06); } }
+  .t { font-size: 22px; font-weight: 700; letter-spacing: .3px; }
+  .bar { width: 220px; height: 4px; border-radius: 9px; background: rgba(128,128,128,.25); overflow: hidden; }
+  .bar div { width: 35%; height: 100%; background: #f5c400; border-radius: 9px; animation: m 1.1s ease-in-out infinite; }
+  @keyframes m { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  .s { opacity: .65; font-size: 13px; min-height: 18px; text-align: center; max-width: 420px; }
+</style></head>
+<body><div class="c"><img src="logo.png" alt=""><div class="t">Reel Studio</div><div class="bar"><div></div></div>
+<div class="s" id="s">Starting…</div></div>
+<script>
+  const target = window.__RS_TARGET || "";
+  const theme = window.__RS_THEME || "";
+  if (/^classic/.test(theme)) document.body.className = "w98";
+  else if (theme === "light" || theme === "paper") document.body.className = "light";
+  const base = target.split("?")[0];
+  const t0 = Date.now();
+  const s = document.getElementById("s");
+  async function wait() {
+    for (;;) {
+      try { await fetch(base + "ping", { mode: "no-cors", cache: "no-store" }); location.replace(target); return; } catch (e) {}
+      const sec = (Date.now() - t0) / 1000;
+      if (sec > 120) s.textContent = "This is taking unusually long. If nothing happens, close this window and check the logs (Reel Studio's folder in %LOCALAPPDATA%).";
+      else if (sec > 25) s.textContent = "Still starting… (the first start after an update takes longer)";
+      else if (sec > 8) s.textContent = "Loading the speech and video engines…";
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  if (target) wait();
+</script></body></html>

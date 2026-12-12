@@ -59,7 +59,7 @@ function ask(title, text, ok = "OK", cancel = "Cancel") {
 }
 
 // ------------------------------------------------------------------------------------------- state + theme
-const S = { snap: null, v: -1, page: store.get("page", "clips"), sub: store.get("sub", "home"), ssub: "general", sel: new Set(), last: null, playing: null };
+const S = { navArgs: {}, navN: null, snap: null, v: -1, page: store.get("page", "clips"), sub: store.get("sub", "home"), ssub: "general", sel: new Set(), last: null, playing: null };
 
 const SKIN = { light: "native", dark: "native", classic: "w98", classic_dark: "w98" };
 function applyTheme(pal, name) {
@@ -76,8 +76,8 @@ function applyTheme(pal, name) {
 }
 
 // ------------------------------------------------------------------------------------------- tabs
-const MAIN = [["tts", "Chat TTS"], ["clips", "Clips"], ["settings", "Settings"]];
-const SUBS = { clips: [["look", "Look"], ["home", "Home"], ["edit", "Edit"], ["upload", "Upload"]], settings: [["general", "General"], ["engines", "Speech engines"]] };
+const MAIN = [["tts", "Chat TTS"], ["clips", "Clips"], ["tests", "Tests"], ["settings", "Settings"]];
+const SUBS = { clips: [["look", "Look"], ["home", "Home"], ["review", "Review"], ["edit", "Edit"], ["upload", "Upload"]], settings: [["general", "General"], ["engines", "Speech engines"], ["upkeep", "Folders & tools"]] };
 
 function drawTabs() {
   const m = $("#mainTabs"); fill(m);
@@ -160,7 +160,14 @@ async function poll() {
       const u = $("#updateNote");
       u.classList.toggle("hidden", !snap.update);
       u.textContent = snap.update ? `Update ${snap.update}` : "";
-      $("#statusText").textContent = `Reel Studio ${snap.version} · ${snap.projects.length} clip${snap.projects.length === 1 ? "" : "s"}`;
+      $("#statusText").textContent = snap.status && snap.status !== "Ready" ? snap.status : `Reel Studio ${snap.version} · ${snap.projects.length} clip${snap.projects.length === 1 ? "" : "s"}`;
+      if (snap.nav && S.navN !== null && snap.nav.n !== S.navN) {
+        const A = snap.nav.args || {};
+        if (A.modal === "post") postModal(A.pids || []);
+        else if (A.modal === "signin") signinModal(A.account || null);
+        else { S.navArgs = A; if (A.lookmode) store.set("lookMode", A.lookmode); if (snap.nav.page) go(snap.nav.page, snap.nav.sub); }
+      }
+      if (snap.nav) S.navN = snap.nav.n; else if (S.navN === null) S.navN = 0;
       for (const f of listeners) f(snap);
     } catch (e) {
       $("#statusText").textContent = "Lost touch with Reel Studio - retrying…";
@@ -194,11 +201,14 @@ function playClip(player, p, opts = {}) {
   const sub = [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
   const m = reelMap(p);
   if (p.reel && !opts.live) {
-    player.load({ src: media(p.reel) + "&v=" + (p.added || 0), alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Reel · " + sub, ...m });
+    player.load({ src: media(p.reel) + "&v=" + (p.added || 0), alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Reel · " + sub, ...m,
+      thumbs: withT(`/api/thumbs?pid=${p.id}&kind=reel&v=${p.added || 0}`), thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
   } else if (opts.live) {
-    player.load({ src: withT(`/live.mp4?pid=${p.id}&r=${Date.now()}`), alt: withT("/proxy.mp4?pid=" + p.id), live: true, title: p.title, sub: "Preview (not saved) · " + sub, ...m });
+    const len = p.segs && p.segs.length ? p.segs.reduce((a, [x, y]) => a + (y - x), 0) / (p.speed || 1) : p.dur;
+    player.load({ src: withT(`/live.mp4?pid=${p.id}&r=${Date.now()}`), alt: withT("/proxy.mp4?pid=" + p.id), live: true, title: p.title, sub: "Preview (not saved) · " + sub, ...m,
+      duration: len, liveFrom: (t) => withT(`/live.mp4?pid=${p.id}&from=${t.toFixed(2)}&r=${Date.now()}`), thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
   } else {
-    player.load({ src: "", alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Original - the reel isn't made yet · " + sub });
+    player.load({ src: "", alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Original - the reel isn't made yet · " + sub, thumbsAlt: withT(`/api/thumbs?pid=${p.id}&kind=src`) });
   }
 }
 
@@ -214,7 +224,7 @@ PAGES.home = (el) => {
   const link = h("input", { type: "text", placeholder: "Paste a clip, stream (VOD) or channel link", style: { flex: 1 } });
   const goLink = () => { if (link.value.trim()) { act("home.link", { link: link.value.trim() }); link.value = ""; toast("Getting it - it appears in My clips"); } };
   link.addEventListener("keydown", (e) => e.key === "Enter" && goLink());
-  left.append(h("div", { class: "card" }, h("h3", {}, "Paste a link"),
+  left.append(h("div", { class: "card" }, h("h3", {}, "Paste a link", h("span", { class: "grow" }), h("button", { class: "ghost small", title: "Add video files from this PC (Ctrl+O)", onclick: () => act("home.files") }, "📁 Add video files…")),
     h("div", { class: "row" }, link, h("button", { class: "btn primary", onclick: goLink }, "Get it"))));
 
   // ---- get clips
@@ -369,8 +379,8 @@ PAGES.home = (el) => {
       b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act("clip.render", { pid: p.id }), "Make (or remake) the reel with its look", "btn primary"),
       b("👁 Preview", () => playClip(player, p, { live: true }), "Watch the reel straight away without saving it (lower quality)"),
       b("✏ Edit", () => { store.set("editPid", p.id); act("clip.edit", { pid: p.id }); go("clips", "edit"); }, "Trim it, move the crop boxes, fix the captions"),
-      b("📤 Post…", () => act("clip.post", { pid: p.id })),
-      b("⇆ Compare", () => act("clip.compare", { pid: p.id, mode: "looks" }), "See it in every look side by side"),
+      b("📤 Post…", () => postModal([p.id])),
+      b("⇆ Compare", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "See it in every look side by side"),
       b("📁", () => act("clip.folder", { pid: p.id }), "Show in folder", "ghost"),
       h("span", { style: { flex: 1 } }),
       h("span", { class: "muted small" }, ps.length > 1 ? `${ps.length} picked` : ""),
@@ -426,7 +436,7 @@ PAGES.edit = (el) => {
   video.addEventListener("error", () => { prep.textContent = "Couldn't load the clip."; });
   const tl = h("canvas", { class: "timeline", height: 84 });
   const transport = h("div", { class: "row transport" });
-  const keysHelp = "Keys: Space play · ←/→ one frame (Shift = 1 s) · I / O set start / end · Ctrl+Z / Ctrl+Y undo / redo.\nDrag the yellow handles on the timeline to trim; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
+  const keysHelp = "Keys: Space play · ←/→ one frame (Shift = 1 s) · I / O set start / end · Ctrl+Z / Ctrl+Y undo / redo.\nDrag the yellow handles on the timeline to trim; drag the orange 'plays first' part to move or resize it; double-click a word to fix it; double-click a window in the clip to put it in the bottom pane.";
   fill(srcCard, h("h3", {}, "Source clip", h("span", { class: "muted small" }, "drag the yellow box onto the face, the blue box over the gameplay"), h("span", { class: "grow" }), h("span", { class: "pill", title: keysHelp }, "⌨ keys")), box, tl, transport);
   new ResizeObserver(() => fit()).observe(box);
   function fit() {
@@ -451,7 +461,8 @@ PAGES.edit = (el) => {
     if (reelPlaying) {
       video.pause();
       fill(pbox, player.root);
-      player.load({ src: withT(`/live.mp4?pid=${E.id}&r=${Date.now()}`), live: true, title: "", sub: "" }, true);
+      player.load({ src: withT(`/live.mp4?pid=${E.id}&r=${Date.now()}`), live: true, title: "", sub: "", duration: E.reel_len,
+        liveFrom: (t) => withT(`/live.mp4?pid=${E.id}&from=${t.toFixed(2)}&r=${Date.now()}`) }, true);
       pnote.textContent = "The whole reel with sound - captions, cuts and all (not saved).";
     } else { player.clear(); fill(pbox, still); stillNow(); }
   }
@@ -498,7 +509,7 @@ PAGES.edit = (el) => {
     fill(head, h("div", { class: "row", style: { margin: 0 } }, h("b", {}, "Editing"), sel, u, r, h("span", { class: "grow" }),
       h("button", { class: "btn", disabled: !E, title: "Make 5 seconds from the playhead to check it", onclick: () => act("edit.test_render", { pid: E.id, t }) }, "Test render (5 s)"),
       h("button", { class: "btn", disabled: !E, onclick: () => act("edit.ab", { pid: E.id }) }, "A/B test…"),
-      h("button", { class: "btn", disabled: !E, onclick: () => act("edit.post", { pid: E.id }) }, "Post…"),
+      h("button", { class: "btn", disabled: !E, onclick: () => postModal([E.id]) }, "Post…"),
       h("button", { class: "btn primary", disabled: !E, onclick: () => { act("clip.render", { pid: E.id }); toast("Making the reel - it shows in the activity bar"); } }, "🎬 Make the reel")));
   }
   async function undo(a) { const r = await act(a, { pid: E.id }); if (r) { E = r; drawAll(); stillNow(); } }
@@ -617,6 +628,14 @@ PAGES.edit = (el) => {
       c.fillStyle = col[w.spk] || "#ddd"; c.globalAlpha = .85; c.fillRect(x0, 54, x1 - x0, 22); c.globalAlpha = 1;
       if (x1 - x0 > 22) { c.fillStyle = "#000"; c.save(); c.beginPath(); c.rect(x0, 54, x1 - x0, 22); c.clip(); c.fillText(w.w, x0 + 3, 69); c.restore(); }
     });
+    // the "best bit first" part
+    const co = E.edit.cold_open;
+    if (co) {
+      const x0 = tx(co[0]), x1 = tx(co[1]);
+      c.fillStyle = "rgba(255,140,40,.28)"; c.fillRect(x0, 0, x1 - x0, 50);
+      c.fillStyle = "#ff8c28"; c.fillRect(x0 - 1, 0, 3, 50); c.fillRect(x1 - 1, 0, 3, 50);
+      c.font = "bold 10px " + css("--font"); c.fillText("PLAYS FIRST", x0 + 4, 11);
+    }
     // outside the trim
     c.fillStyle = "rgba(0,0,0,.62)";
     c.fillRect(0, 0, tx(t0), H); c.fillRect(tx(t1), 0, W - tx(t1), H);
@@ -624,23 +643,38 @@ PAGES.edit = (el) => {
     // playhead
     c.fillStyle = "#ff4d4d"; c.fillRect(tx(t) - 1, 0, 2, H);
   }
-  let tlDrag = null;
+  let tlDrag = null, tlDrag0 = null;
   tl.addEventListener("pointerdown", (e) => {
     if (!E) return;
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left;
     const near = (s) => Math.abs(tx(s) - x) < 8;
-    if (near(E.trim[0])) tlDrag = "start"; else if (near(E.trim[1] || E.dur)) tlDrag = "end"; else { tlDrag = "seek"; seek(ts(x)); }
+    const co = E.edit.cold_open, y = e.clientY - r.top;
+    if (near(E.trim[0])) tlDrag = "start"; else if (near(E.trim[1] || E.dur)) tlDrag = "end";
+    else if (co && y < 50 && near(co[0])) tlDrag = "co_s"; else if (co && y < 50 && near(co[1])) tlDrag = "co_e";
+    else if (co && y < 50 && x > tx(co[0]) && x < tx(co[1])) { tlDrag = "co_move"; tlDrag0 = { x: ts(x), co: [...co] }; }
+    else { tlDrag = "seek"; seek(ts(x)); }
     tl.setPointerCapture(e.pointerId);
   });
   tl.addEventListener("pointermove", (e) => {
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left;
-    if (E && !tlDrag) tl.style.cursor = (Math.abs(tx(E.trim[0]) - x) < 8 || Math.abs(tx(E.trim[1] || E.dur) - x) < 8) ? "ew-resize" : "pointer";
+    if (E && !tlDrag) {
+      const co = E.edit.cold_open, y = e.clientY - r.top;
+      const edge = Math.abs(tx(E.trim[0]) - x) < 8 || Math.abs(tx(E.trim[1] || E.dur) - x) < 8 || (co && y < 50 && (Math.abs(tx(co[0]) - x) < 8 || Math.abs(tx(co[1]) - x) < 8));
+      tl.style.cursor = edge ? "ew-resize" : co && y < 50 && x > tx(co[0]) && x < tx(co[1]) ? "grab" : "pointer";
+    }
     if (!tlDrag || !E) return;
     if (tlDrag === "seek") seek(ts(x));
+    else if (tlDrag === "co_s") { E.edit.cold_open[0] = Math.min(ts(x), E.edit.cold_open[1] - 0.5); drawTimeline(); }
+    else if (tlDrag === "co_e") { E.edit.cold_open[1] = Math.max(ts(x), E.edit.cold_open[0] + 0.5); drawTimeline(); }
+    else if (tlDrag === "co_move") { const d = ts(x) - tlDrag0.x, len = tlDrag0.co[1] - tlDrag0.co[0]; const a = Math.max(0, Math.min(E.dur - len, tlDrag0.co[0] + d)); E.edit.cold_open = [a, a + len]; drawTimeline(); }
     else if (tlDrag === "start") { E.trim[0] = Math.min(ts(x), (E.trim[1] || E.dur) - 0.5); drawTimeline(); }
     else { E.trim[1] = Math.max(ts(x), E.trim[0] + 0.5); drawTimeline(); }
   });
-  tl.addEventListener("pointerup", () => { if (tlDrag === "start" || tlDrag === "end") change({ trim: E.trim }); tlDrag = null; });
+  tl.addEventListener("pointerup", () => {
+    if (tlDrag === "start" || tlDrag === "end") change({ trim: E.trim });
+    else if (tlDrag && tlDrag.startsWith("co_")) change({ cold_open: E.edit.cold_open.map((v) => Math.round(v * 100) / 100) });
+    tlDrag = null;
+  });
   tl.addEventListener("dblclick", async (e) => {
     if (!E) return;
     const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
@@ -826,6 +860,7 @@ PAGES.tts = (el) => {
     since = r.log_n;
     draw();
   }
+  async function poll1() { try { const r = await get("/api/tts?since=" + since); if (!r.none) { drawnTab = null; take(r); } } catch { } }
   async function poll() {
     while (alive) {
       try { const r = await get("/api/tts?since=" + since); if (r.none) { fill(wrap, h("div", { class: "classic card" }, h("h2", {}, "Chat TTS couldn't start"), h("p", { class: "muted" }, "Details are in the log."))); return; } take(r); } catch { }
@@ -863,9 +898,9 @@ PAGES.tts = (el) => {
     drawBody();
   }
   function drawBody() {
-    const TABS = [["live", "Live chat"], ["voices", `Voices (${T.pack.length})`], ["viewers", `Viewers (${T.viewers.length})`]];
-    const bar = h("div", { class: "itabs" }, TABS.map(([k, l]) => h("button", { class: "tab" + (tab === k ? " on" : ""), onclick: () => { tab = k; store.set("ttsTab", k); drawnTab = null; drawBody(); } }, l)),
-      h("span", { class: "grow" }), h("button", { class: "ghost small", onclick: () => tact("tts.classic", { tab: 3 }) }, "Chat TTS settings…"));
+    const TABS = [["live", "Live chat"], ["voices", `Voices (${T.pack.length})`], ["viewers", `Viewers (${T.viewers.length})`], ["settings", "Settings"]];
+    const bar = h("div", { class: "itabs" }, TABS.map(([k, l]) => h("button", { class: "tab" + (tab === k ? " on" : ""), onclick: () => { tab = k; store.set("ttsTab", k); drawnTab = null; drawBody(); } }, l)));
+    if (tab === "settings") { if (drawnTab !== "settings") { fill(body, bar); ttsSettingsView(body); drawnTab = "settings"; } return; }
     if (tab === "live") {
       // keep the log element (and its scroll) between updates
       const atEnd = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
@@ -891,18 +926,28 @@ PAGES.tts = (el) => {
       const rows = T.pack.filter((v) => !q || `${v.num} ${v.name} ${v.label} ${v.kind}`.toLowerCase().includes(q.toLowerCase()));
       fill(body, bar, h("div", { class: "card" },
         h("div", { class: "row" }, h("span", { class: "muted" }, "Viewers pick one by typing  !voice 3  or  !voice heart"), h("span", { class: "grow" }), search,
-          h("button", { class: "btn primary", onclick: () => tact("tts.library") }, "+ Add voices…"),
-          h("button", { class: "ghost", onclick: () => tact("tts.custom") }, "My own voices…"),
-          h("button", { class: "ghost", onclick: () => tact("tts.swaps") }, "Word swaps…"),
-          h("button", { class: "ghost", onclick: () => tact("tts.classic", { tab: 1 }) }, "More…")),
+          h("button", { class: "btn primary", onclick: () => libraryModal(() => { drawnTab = null; poll1(); }) }, "+ Add voices…"),
+          h("button", { class: "ghost", onclick: () => act("ttstool.custom") }, "My own voices…"),
+          h("select", { class: "ghost", onchange: async (e) => { const v = e.target.value; e.target.value = "";
+            if (v === "copy") { await act("pack.copy"); toast("Copied - paste it in chat or a panel"); }
+            else if (v === "export") act("pack.export");
+            else if (v === "similar") { store.set("testsWhich", "similar"); go("tests"); }
+            else if (v === "reset" && await ask("Reset to the starter voices?", "Your list goes back to the starter voices. Viewers keep their voice if it's still there.", "Reset")) { await act("pack.reset"); poll1(); } } },
+            h("option", { value: "" }, "More ▾"), h("option", { value: "copy" }, "Copy list for viewers"), h("option", { value: "export" }, "Export list…"),
+            h("option", { value: "similar" }, "Find voices that sound the same…"), h("option", { value: "reset" }, "Reset to the starter voices…"))),
         h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 330px)" } }, h("table", {},
           h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Voice"), h("th", {}, "Type"), h("th", {}, ""), h("th", {}, ""))),
           h("tbody", {}, rows.map((v) => h("tr", { class: v.disabled ? "off" : "" },
             h("td", { class: "muted" }, v.num), h("td", {}, h("b", {}, v.name), v.default ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "★ default") : null, v.backup ? h("span", { class: "pill", style: { marginLeft: "6px" } }, "backup") : null),
             h("td", { title: v.label }, v.label), h("td", { class: "muted" }, v.kind),
             h("td", { class: "muted small", title: v.notes.join(" · ") }, v.disabled ? "switched off" : v.notes.join(" · ")),
-            h("td", { style: { textAlign: "right" } },
+            h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
               h("button", { class: "ghost small", title: "Hear it", onclick: () => tact("tts.preview", { name: v.name }) }, "▶"),
+              h("button", { class: "ghost small", title: "Edit name, speed, pitch, who can use it", onclick: () => editVoiceModal({ name: v.name }, () => poll1()) }, "✏"),
+              h("button", { class: "ghost small", title: "Move up", onclick: async () => { await act("pack.move", { name: v.name, d: -1 }); poll1(); } }, "▲"),
+              h("button", { class: "ghost small", title: "Move down", onclick: async () => { await act("pack.move", { name: v.name, d: 1 }); poll1(); } }, "▼"),
+              h("button", { class: "ghost small", disabled: v.backup, title: "Make it the backup voice (used when a voice fails)", onclick: async () => { await act("pack.backup", { name: v.name }); poll1(); } }, "B"),
+              h("button", { class: "ghost small", title: "Delete for good", onclick: async () => { if (await ask("Delete for good?", `'${v.name}' is removed from your list. Viewers using it go back to the default.`, "Delete")) { await act("pack.delete", { name: v.name }); poll1(); } } }, "🗑"),
               h("button", { class: "ghost small", disabled: v.default, title: "The voice everyone gets until they pick one", onclick: () => tact("tts.default", { name: v.name }) }, "★"),
               h("button", { class: "ghost small", title: v.disabled ? "Switch it back on" : "Switch it off (viewers can't pick it)", onclick: () => tact("tts.disable", { name: v.name }) }, v.disabled ? "On" : "Off")))))))));
     } else {
@@ -923,6 +968,420 @@ PAGES.tts = (el) => {
   }
   poll();
   return () => { alive = false; };
+};
+
+// ------------------------------------------------------------------------------------------- Tests
+const TESTS = [
+  ["bench", "⚡", "Voice speed", "How fast each kind of Chat TTS voice is on this PC, and what it costs while you game."],
+  ["asr", "💬", "Speech engines", "Run every caption engine on one clip and read what each one heard."],
+  ["spk", "👥", "Who's talking", "Compare the who's-talking detectors line by line on a clip."],
+  ["similar", "🎭", "Look-alike voices", "Find voices in your Chat TTS list that sound like the same person."],
+];
+PAGES.tests = (el) => {
+  let which = store.get("testsWhich", "bench"), D = null, SUM = {}, pid = store.get("testsPid", ""), people = 0, same = 0.82, alive = true;
+  const wrap = h("div", { class: "tests" }); el.append(wrap);
+  const nav = h("div", { class: "tnav" }), main = h("div", { class: "card tmain" });
+  wrap.append(nav, main);
+  async function load() {
+    const q = new URLSearchParams({ which, pid, people, same });
+    const r = await get("/api/tests?" + q).catch(() => null);
+    if (!r) return;
+    D = r[which]; SUM = r.summary || {};
+    if (D && D.pid) pid = D.pid;
+    draw();
+  }
+  async function tact(a, args = {}) { const r = await act(a, { which, pid, people, same, ...args }); if (r) { D = r[which] || D; draw(); } return r; }
+  function drawNav() {
+    fill(nav, h("div", { class: "muted small", style: { margin: "2px 4px 8px" } }, "Tests"), TESTS.map(([k, icon, name, desc]) =>
+      h("div", { class: "tcard" + (k === which ? " on" : ""), onclick: () => { which = k; store.set("testsWhich", k); D = null; drawNav(); fill(main, h("div", { class: "empty-note" }, "Loading…")); load(); } },
+        h("div", { class: "ticon" }, icon), h("div", {}, h("div", { class: "t" }, name), h("div", { class: "m" }, desc),
+          SUM[k] ? h("div", { class: "s" }, SUM[k]) : null))));
+  }
+  function draw() { drawNav(); if (!D) return; ({ bench: drawBench, asr: drawAsr, spk: drawSpk, similar: drawSimilar })[which](); }
+  const ago = (ts) => { if (!ts) return ""; const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const metric = (label, val, frac, tip, tone) => h("div", { class: "metric", title: tip },
+    h("div", { class: "ml" }, label), h("div", { class: "mv" }, val ?? "—"),
+    h("div", { class: "mbar" }, h("div", { class: tone || "", style: { width: Math.max(0, Math.min(1, frac || 0)) * 100 + "%" } })));
+
+  // ---- voice speed
+  function drawBench() {
+    const B = D;
+    const rows = B.rows.map((r) => {
+      const has = r.latency != null;
+      const tone = (v, good, ok) => v == null ? "" : v <= good ? "good" : v <= ok ? "ok" : "bad";
+      return h("div", { class: "brow" + (r.testing ? " testing" : "") },
+        h("div", { class: "bhead" }, h("div", {}, h("div", { class: "t" }, r.kind), h("div", { class: "m" }, r.voice)),
+          r.testing ? h("span", { class: "pill warn" }, "testing…") : r.verdict ? h("span", { class: "pill " + (r.tag || "") }, r.verdict) : h("span", { class: "pill" }, "not tested")),
+        has ? h("div", { class: "metrics" },
+          metric("Starts after", `${r.latency} s`, r.latency / 3, "How long a typical chat message takes before it can be heard. Under 1 s feels instant.", tone(r.latency, 1, 2.5)),
+          metric("Speed", `${r.speed}× realtime`, Math.min(1, r.speed / 20), "Seconds of speech made per second of work. Higher is better.", r.speed >= 3 ? "good" : r.speed >= 1.2 ? "ok" : "bad"),
+          metric("CPU while talking", r.talk != null ? `${r.talk}%` : null, (r.talk || 0) / 40, "The average cost to the whole processor while chat is read non-stop. Under 8% is light.", tone(r.talk, 8, 20)),
+          metric("CPU making", r.cpu != null ? `${r.cpu}% · peak ${r.cpu_peak}%` : null, (r.cpu || 0) / 100, "% of the whole processor while a message is being made."),
+          metric("Memory", r.ram != null ? `${r.ram} MB` : null, (r.ram || 0) / 2000, "Extra memory the voice takes once loaded."),
+          metric("GPU", r.gpu != null ? `${r.gpu}% · ${r.vram} GB` : r.no_gpu ? "no NVIDIA card" : null, (r.gpu || 0) / 100, "Graphics card use while making speech."),
+          metric("First load", `${r.load} s`, r.load / 10, "How long the voice takes to load the first time after Reel Studio starts."))
+          : null,
+        h("div", { class: "bact" },
+          h("button", { class: "ghost small", disabled: !r.sample, title: r.sample ? "Hear what it made" : "Run the test first", onclick: () => tact("tests.bench.play", { kind: r.kind }) }, "▶ Hear it"),
+          h("button", { class: "ghost small", disabled: B.running, onclick: () => tact("tests.bench.run", { only: r.kind }) }, "Test only this")));
+    });
+    fill(main,
+      h("div", { class: "thead" }, h("div", {}, h("h2", {}, "⚡ Voice speed"), h("div", { class: "muted" }, "Makes a short, a medium and a long chat message with one voice of each kind (yours if they're in your list) while watching the processor, memory and graphics card. Run it with your game open to see the real effect.")),
+        h("div", { class: "row", style: { flex: "none" } },
+          h("button", { class: "btn primary", disabled: B.running, onclick: () => tact("tests.bench.run") }, B.running ? "Testing…" : "▶ Run the test"),
+          h("button", { class: "btn", onclick: async () => { const r = await get("/api/tests?which=bench"); copyText(benchText(r.bench)); } }, "Copy results"))),
+      h("div", { class: "muted small", style: { margin: "6px 0 10px" } }, B.msg || (B.when ? `Last run ${ago(B.when)}.` : "Not run yet - voices that aren't downloaded are skipped.")),
+      h("div", { class: "brows" }, rows));
+  }
+  function benchText(B) {
+    const cols = ["Kind", "Voice", "First load", "Starts after", "Speed", "CPU making", "CPU while talking", "Memory", "GPU", "While streaming"];
+    return [cols.join("\t")].concat(B.rows.map((r) => [r.kind, r.voice, r.load != null ? r.load + " s" : "", r.latency != null ? r.latency + " s" : "", r.speed ? r.speed + "× realtime" : "",
+      r.cpu != null ? `${r.cpu}% / ${r.cpu_peak}%` : "", r.talk != null ? r.talk + "%" : "", r.ram != null ? r.ram + " MB" : "", r.gpu != null ? `${r.gpu}% · ${r.vram} GB` : r.no_gpu ? "no NVIDIA card" : "", r.verdict || ""].join("\t"))).join("\n");
+  }
+
+  // ---- speech engines
+  function clipSel(clips, label) {
+    return h("select", { style: { maxWidth: "380px" }, onchange: (e) => { pid = e.target.value; store.set("testsPid", pid); load(); } },
+      clips.map((c) => h("option", { value: c.id, selected: c.id === pid }, label(c))));
+  }
+  const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+  function drawAsr() {
+    const A = D;
+    const bags = A.engines.map((e) => new Set(e.text.split(/\s+/).map(norm).filter(Boolean)));
+    const ran = A.engines.filter((e) => e.text).length;
+    const cols = A.engines.map((e, i) => {
+      const words = e.text ? e.text.split(/\s+/).map((w) => {
+        const n = norm(w); if (!n || ran < 2) return w + " ";
+        const others = bags.filter((b, j) => j !== i && A.engines[j].text).filter((b) => b.has(n)).length;
+        return others < (ran - 1) / 2 ? h("mark", { title: "Most of the other engines didn't hear this word" }, w + " ") : w + " ";
+      }) : [h("span", { class: "muted" }, e.installed ? "Not run on this clip yet." : "Not installed.")];
+      return h("div", { class: "acol" + (e.in_use ? " inuse" : "") },
+        h("div", { class: "ahead" }, h("div", { class: "t" }, e.name), e.in_use ? h("span", { class: "pill ok" }, "✓ in use") : null),
+        h("div", { class: "m" }, e.secs != null ? `${e.words} words · took ${e.secs} s` : "—"),
+        h("div", { class: "atext" }, words),
+        h("button", { class: "btn small" + (e.in_use ? "" : " primary"), disabled: e.in_use, onclick: () => tact("tests.asr.use", { id: e.id }) }, e.in_use ? "Used for new captions" : "Use this one"));
+    });
+    fill(main,
+      h("div", { class: "thead" }, h("div", {}, h("h2", {}, "💬 Speech engines"), h("div", { class: "muted" }, "Runs every installed engine on the clip, on this PC, and shows what each one heard and how long it took. Words most of the others didn't hear are highlighted.")),
+        h("div", { class: "row", style: { flex: "none" } },
+          A.missing ? h("button", { class: "btn", onclick: () => tact("tests.asr.install") }, `Install the other ${A.missing}…`) : null)),
+      A.clips.length ? h("div", { class: "row" }, h("b", {}, "Clip"), clipSel(A.clips, (c) => c.name + (c.tested ? "  ✓ tested" : "")),
+        h("button", { class: "btn primary", disabled: A.running, onclick: () => tact("tests.asr.run", { pid }) }, A.running ? "Running…" : "▶ Run them"),
+        A.running ? h("span", { class: "muted small" }, "The bar at the top shows how far along.") : null)
+        : h("div", { class: "empty-note" }, "No clips with sound yet."),
+      h("div", { class: "acols" }, cols));
+  }
+
+  // ---- who's talking
+  function drawSpk() {
+    const P = D;
+    if (!P.clips.length) { fill(main, h("h2", {}, "👥 Who's talking"), h("div", { class: "empty-note" }, "No clips with captions yet.")); return; }
+    const C = P.colors || [];
+    const head = (P.cols || []).map((c) => h("th", {}, h("div", {}, c.name, c.in_use ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "✓") : null),
+      h("div", { class: "m" }, c.note + (P.checked && c.accuracy != null ? ` · ${c.accuracy}% right` : "")),
+      c.key !== "clip" ? h("button", { class: "ghost small", style: { marginTop: "4px" }, disabled: c.in_use, onclick: () => useIt(c) }, c.in_use ? "In use" : "Use this one") : null));
+    const body = (P.lines || []).map((ln) => h("tr", {}, h("td", { class: "muted" }, fmt(ln.t).replace(/\.\d$/, "")), h("td", { class: "said", title: ln.text }, ln.text),
+      ln.cells.map((c) => c ? h("td", { style: { color: C[c.n % C.length], fontWeight: 700 } }, c.label + (c.others.length ? ` (+${c.others.map((o) => o + 1).join(", ")})` : "")) : h("td", {}, "-"))));
+    const chk = h("input", { type: "checkbox" }); chk.checked = P.checked; chk.onchange = () => tact("tests.spk.checked", { pid, on: chk.checked });
+    fill(main,
+      h("div", { class: "thead" }, h("div", {}, h("h2", {}, "👥 Who's talking"), h("div", { class: "muted" }, "Each line of the clip once, with who each detector thinks said it - same colour means same person. Chat read out by TTS is left out (those are viewers, not people in the room).")),
+        h("div", { class: "row", style: { flex: "none" } }, h("button", { class: "btn", disabled: !(P.cols || []).length || (P.cols || []).length < 2, onclick: async () => { if (!P.captions_done) return toast("This clip's captions aren't finished yet."); if (await ask("Watch them side by side?", `Renders the clip ${(P.cols || []).length} times (once per guess) into one side-by-side video. A minute or two.`, "Make it")) tact("tests.spk.watch", { pid }); } }, "🎬 Watch them side by side"))),
+      h("div", { class: "row" }, h("b", {}, "Clip"), clipSel(P.clips, (c) => `${c.name}  (${c.people} people${c.tested ? " ✓ tested" : ""})`),
+        h("span", { class: "muted", style: { marginLeft: "8px" } }, "People in it"),
+        h("div", { class: "seg", title: "If you know how many people talk in the clip, say so: the detectors are told the number and only have to work out who's who." },
+          [[0, "Work it out"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]].map(([v, l]) => h("button", { class: people === v ? "on" : "", onclick: () => { people = v; load(); } }, l))),
+        h("button", { class: "btn primary", disabled: P.running, onclick: () => tact("tests.spk.run", { pid, people }) }, P.running ? "Running…" : "▶ Run them"),
+        h("button", { class: "ghost", onclick: () => { store.set("editPid", pid); store.set("editTab", "transcript"); go("clips", "edit"); } }, "Open the clip")),
+      h("div", { class: "row" }, h("label", { class: "toggle", title: "Tick when the clip's own speakers (fixed in Edit → Words) are right: each detector then gets a score." }, chk, h("span", { class: "sw" }), "The clip's own speakers are right - score the detectors")),
+      h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 360px)" } }, h("table", { class: "spk" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "What was said"), head)), h("tbody", {}, body))));
+  }
+  async function useIt(c) {
+    const people2 = (c.key.split("#")[1] || "");
+    let always = false;
+    if (people2) always = await ask("Always say how many people?", `Always tell it there are ${people2} people in new clips? Only say yes if that's nearly always true (you can change it in Settings).`, "Yes, always", "No");
+    const apply = await ask(`${c.name} is now used for new clips`, "Put its guess on this clip too (and make its reel again)?", "Yes, this clip too", "Just new clips");
+    tact("tests.spk.use", { pid, id: c.key, always, apply });
+  }
+
+  // ---- look-alike voices
+  function drawSimilar() {
+    const V = D;
+    const slider = h("input", { type: "range", min: 0.7, max: 0.95, step: 0.01, value: same, style: { width: "180px" } });
+    slider.onchange = () => { same = +slider.value; load(); };
+    slider.oninput = () => { sv.textContent = Math.round(slider.value * 100) + "%"; };
+    const sv = h("b", {}, Math.round(same * 100) + "%");
+    const groups = V.groups.map((g) => h("div", { class: "sgroup" }, h("div", { class: "row", style: { margin: "0 0 6px" } }, h("span", { class: "pill warn" }, `${g.score}% alike`), h("span", { class: "muted small" }, `${g.voices.length} voices - keep one`)),
+      g.voices.map((v) => h("div", { class: "svoice" },
+        h("button", { class: "ghost small", title: "Hear it say the test line", onclick: () => tact("tests.similar.play", { name: v.name, voice: v.voice }) }, "▶"),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, v.name), h("div", { class: "m" }, v.label)),
+        v.in_list ? h("button", { class: "ghost small", onclick: async () => { if (await ask("Take it off your list?", `'${v.name}' is removed from your Chat TTS voices. Viewers using it go back to the default.`, "Remove")) tact("tests.similar.remove", { name: v.name }); } }, "Remove from my list") : h("span", { class: "muted small" }, "removed")))));
+    fill(main,
+      h("div", { class: "thead" }, h("div", {}, h("h2", {}, "🎭 Look-alike voices"), h("div", { class: "muted" }, "Each voice in your list says the same line, and voices that sound like the same person are grouped. Keep one from each group to make the list shorter without losing variety. Online voices need the internet; a few seconds per voice.")),
+        h("div", { class: "row", style: { flex: "none" } },
+          V.running ? h("button", { class: "btn", onclick: () => tact("tests.similar.stop") }, "■ Stop") : h("button", { class: "btn primary", onclick: () => tact("tests.similar.run") }, `▶ Check my ${V.voices} voices`))),
+      h("div", { class: "row" }, h("span", { class: "muted" }, "How alike"), slider, sv, h("span", { class: "muted small" }, "(right = only near-identical)")),
+      h("div", { class: "muted small", style: { margin: "4px 0 10px" } }, V.msg || (V.checked ? `${V.groups.length} group(s) out of ${V.checked} voices checked${V.when ? " " + ago(V.when) : ""}.` : "Not checked yet.")),
+      V.checked && !V.groups.length ? h("div", { class: "empty-note" }, "None of your voices sound alike at this setting.") : h("div", { class: "sgroups" }, groups));
+  }
+
+  const off = onSnap(() => load());
+  (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1200)); if (D && D.running) load(); } })();
+  load();
+  return () => { alive = false; off(); };
+};
+function copyText(t) {
+  try { navigator.clipboard.writeText(t).then(() => toast("Copied")); } catch { toast("Couldn't copy"); }
+}
+
+// ------------------------------------------------------------------------------------------- Review
+PAGES.review = (el) => {
+  let mode = S.navArgs.mode || store.get("reviewMode", "stream");
+  let sid = S.navArgs.sid || "", vid = S.navArgs.vid || store.get("reviewVid", ""), vtab = S.navArgs.tab || "best";
+  S.navArgs = {};
+  const wrap = h("div", { class: "review" }); el.append(wrap);
+  const bar = h("div", { class: "card rbar" }), body = h("div", { class: "rbody" });
+  wrap.append(bar, body);
+  let cleanup = null;
+  function drawBar() {
+    fill(bar, h("div", { class: "row", style: { margin: 0 } },
+      h("div", { class: "seg" }, [["stream", "📺 Clips from my stream"], ["vod", "🎞 Whole streams"]].map(([k, l]) =>
+        h("button", { class: mode === k ? "on" : "", onclick: () => { mode = k; store.set("reviewMode", k); show(); } }, l))),
+      h("span", { class: "muted small", style: { marginLeft: "10px" } }, mode === "stream"
+        ? "The clips viewers made: watch each, keep (K) or skip (X), then post the kept ones."
+        : "The best moments, biggest laughs and funniest TTS of a past stream - watch them, then make reels or one video.")));
+  }
+  function show() { drawBar(); if (cleanup) cleanup(); fill(body); cleanup = (mode === "stream" ? streamMode : vodMode)(body); }
+  show();
+  return () => { if (cleanup) cleanup(); };
+
+  // ---- clips from my stream
+  function streamMode(host) {
+    let R = null, sel = null, acc = null;
+    const left = h("div", { class: "card rleft" }), right = h("div", { class: "card rright" });
+    fill(host, left, right);
+    const player = new Player(right, { emptyText: "Pick a clip to watch it" });
+    const info = h("div", { class: "rinfo" });
+    right.append(info);
+    async function load() { R = await get("/api/review/stream?sid=" + (sid || "")).catch(() => null); if (R) { sid = R.sid; if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id)); draw(); } }
+    const ract = async (a, args = {}) => { const r = await act(a, { sid, ...args }); if (r && r.rows) { R = r; draw(); } return r; };
+    function pick(id, autoplay) {
+      sel = id; const p = R.rows.find((x) => x.id === id); if (!p) return;
+      const proj = S.snap && S.snap.projects.find((x) => x.id === id);
+      const m = proj ? reelMap(proj) : {};
+      player.load({ src: p.reel ? media(p.reel) + "&v=" + Date.now() : "", alt: withT("/proxy.mp4?pid=" + id), title: p.title,
+        sub: [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · ") + (p.reel ? "" : " · reel not made yet"), ...m }, autoplay);
+      draw();
+    }
+    function step(d, autoplay) {
+      const ids = R.rows.map((x) => x.id); const i = ids.indexOf(sel);
+      const j = Math.max(0, Math.min(ids.length - 1, i + d));
+      if (j === i && d > 0) { toast("That was the last one"); return; }
+      pick(ids[j], autoplay);
+    }
+    async function decide(keep) { if (!sel) return; await ract("rs.decide", { pid: sel, keep }); step(1, true); }
+    function draw() {
+      if (!R) return;
+      if (!R.sessions.length) {
+        fill(left, h("h3", {}, "Clips from my stream"), h("div", { class: "empty-note" }, "No streams yet. While Chat TTS is connected, the clips viewers make are gathered here when the stream ends."),
+          h("div", { class: "row", style: { justifyContent: "center" } }, h("button", { class: "btn primary", onclick: () => ract("rs.collect", { channel: R.channel }) }, "Check my stream now")));
+        return;
+      }
+      if (!sel || !R.rows.some((x) => x.id === sel)) { const first = R.rows.find((x) => !x.decision) || R.rows[0]; if (first) setTimeout(() => pick(first.id, false)); }
+      const rows = R.rows.map((p) => h("div", { class: "ritem" + (p.id === sel ? " sel" : "") + (p.decision ? " " + p.decision : ""), onclick: () => pick(p.id, true) },
+        h("button", { class: "dec " + p.decision, title: "Keep / skip (click to change)", onclick: (e) => { e.stopPropagation(); ract("rs.decide", { pid: p.id, keep: p.decision === "keep" ? false : p.decision === "skip" ? null : true }); } }, p.decision === "keep" ? "✓" : p.decision === "skip" ? "✗" : "·"),
+        h("div", { style: { minWidth: 0 } }, h("div", { class: "t" }, p.title), h("div", { class: "m" }, [p.by && "by " + p.by, p.views + " views", fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · "))),
+        h("div", { class: "m", style: { textAlign: "right" } }, h("span", { class: "pill " + (p.state === "ready" ? "ok" : p.state === "failed" ? "bad" : "") }, p.state === "ready" ? "✓ ready" : p.state), p.posted ? h("div", { class: "ok small" }, p.posted) : null)));
+      const left_n = R.rows.length - R.kept - R.skipped;
+      const accBoxes = R.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = acc.has(a.id); c.onchange = () => { c.checked ? acc.add(a.id) : acc.delete(a.id); }; return h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}`); });
+      fill(left,
+        h("div", { class: "row", style: { margin: "0 0 8px" } },
+          h("select", { style: { flex: 1, minWidth: 0 }, onchange: (e) => { sid = e.target.value; sel = null; load(); } }, R.sessions.map((s) => h("option", { value: s.id, selected: s.id === R.sid }, `${s.label} · ${s.n} clips${s.reviewed ? " ✓" : ""}`))),
+          h("button", { class: "ghost", title: "Get the clips made so far in this stream (or the last one)", onclick: () => { ract("rs.collect", { channel: R.channel }); toast("Checking your stream…"); } }, "↻ Check now")),
+        h("div", { class: "rlist" }, rows),
+        h("div", { class: "row muted small" }, `${R.kept} kept · ${R.skipped} skipped · ${left_n} to go`, h("span", { class: "grow" }),
+          h("a", { onclick: () => ract("rs.all", { on: true }) }, "Keep all")),
+        h("div", { class: "racc" }, h("b", {}, "Post the kept clips to"), R.accounts.length ? h("div", { class: "accgrid" }, accBoxes) : h("div", { class: "muted small" }, "No accounts yet - add them under Clips → Upload.")),
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", onclick: async () => { const r = await ract("rs.post", { accounts: [...acc] }); if (r) toast(`Posting ${r.posting} clip(s)`); } }, "📤 Post the kept ones"),
+          h("button", { class: "ghost", onclick: async () => { if (!R.skipped) return toast("Nothing skipped yet - press X on the ones you don't want."); if (await ask("Remove the skipped clips?", `${R.skipped} skipped clip(s) are taken off your clip list. The downloaded files stay in the Imported clips folder.`, "Remove")) ract("rs.remove_skipped"); } }, "Remove the skipped ones")));
+      const p = R.rows.find((x) => x.id === sel);
+      fill(info, p ? [
+        h("div", { class: "row" },
+          h("button", { class: "btn primary big", onclick: () => decide(true) }, "✓ Keep", h("kbd", {}, "K")),
+          h("button", { class: "btn big", onclick: () => decide(false) }, "✗ Skip", h("kbd", {}, "X")),
+          h("button", { class: "ghost", title: "Previous (↑)", onclick: () => step(-1, true) }, "◀"), h("button", { class: "ghost", title: "Next (↓)", onclick: () => step(1, true) }, "▶"),
+          h("span", { class: "grow" }),
+          h("button", { class: "ghost", onclick: () => { store.set("editPid", p.id); go("clips", "edit"); } }, "✏ Edit")),
+        h("div", { class: "row" }, h("span", { class: "muted" }, "Starts or ends too soon?"),
+          h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 5, after: 0 }); toast("Getting a longer version from the stream…"); } }, "+5 s before"),
+          h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 0, after: 10 }); toast("Getting a longer version from the stream…"); } }, "+10 s after"),
+          h("span", { class: "muted small" }, "(from the saved stream, then the reel is made again)"))] : null);
+    }
+    const keys = (e) => {
+      if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "k") { e.preventDefault(); decide(true); } else if (k === "x" || e.key === "Delete") { e.preventDefault(); decide(false); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); step(1, true); } else if (e.key === "ArrowUp") { e.preventDefault(); step(-1, true); }
+      else player.key(e);
+    };
+    document.addEventListener("keydown", keys);
+    const off = onSnap(() => load());
+    load();
+    return () => { off(); document.removeEventListener("keydown", keys); player.clear(); };
+  }
+
+  // ---- whole streams
+  function vodMode(host) {
+    let V = null, graph = null, sel = 0, order = false, VODLIST = [], zoom = null;
+    const left = h("div", { class: "card vleft" }), right = h("div", { class: "card vright" });
+    fill(host, left, right);
+    const g = h("canvas", { class: "vgraph", height: 86 });
+    const z = h("canvas", { class: "vzoom", height: 70 });
+    const player = new Player(h("div"), { emptyText: "Click ▶ Watch to get this part of the stream from Twitch" });
+    const aroundBox = h("div", { class: "around" });
+    let partsInfo = null;
+    async function loadList() {
+      const ch = (await get("/api/home").catch(() => ({}))).channel || "";
+      const r = await get("/api/streams?channel=" + encodeURIComponent(ch)).catch(() => ({ vods: [] }));
+      VODLIST = r.vods || [];
+      if (!vid && VODLIST[0]) vid = "";
+      draw();
+    }
+    async function load(withGraph) {
+      if (!vid) { draw(); return; }
+      const r = await get(`/api/review/vod?vid=${vid}&graph=${withGraph || !graph ? 1 : 0}`).catch(() => null);
+      if (!r || r.none) { V = null; draw(); return; }
+      V = r; if (r.graph) graph = r.graph;
+      draw();
+    }
+    const vact = async (a, args = {}) => { const r = await act(a, { vid, key: vtab, ...args }); if (r && !r.none && r.lists) { V = { ...V, ...r }; draw(); } return r; };
+    function openVod(v, tab) {
+      vid = v.id; store.set("reviewVid", vid); vtab = tab || "best"; graph = null; sel = 0;
+      act("vod.open", { vod: v }).then((r) => { if (r) { V = r; if (r.graph) graph = r.graph; draw(); } });
+    }
+    const items = () => (V && V.lists[vtab]) || [];
+    const COL = { best: "#FFD400", laughs: "#ff6b6b", tts: "#bf94ff" };
+    function drawGraph() {
+      const W = g.clientWidth || 600; if (g.width !== W) g.width = W;
+      const c = g.getContext("2d"), H = g.height;
+      c.clearRect(0, 0, W, H); c.fillStyle = "#15161a"; c.fillRect(0, 0, W, H);
+      if (!V || !graph || !V.duration) return;
+      const dur = V.duration;
+      c.beginPath(); c.moveTo(0, H - 6);
+      graph.forEach((y, i) => c.lineTo(i / graph.length * W, H - 6 - y * (H - 20)));
+      c.lineTo(W, H - 6); c.closePath(); c.fillStyle = "rgba(122,215,160,.22)"; c.fill();
+      c.beginPath(); graph.forEach((y, i) => i ? c.lineTo(i / graph.length * W, H - 6 - y * (H - 20)) : c.moveTo(0, H - 6 - y * (H - 20))); c.strokeStyle = "#7ad7a0"; c.lineWidth = 1; c.stroke();
+      c.fillStyle = "#777"; c.font = "10px sans-serif";
+      for (let hh = 0; hh <= dur / 3600; hh++) { const x = hh * 3600 / dur * W; c.fillRect(x, H - 4, 1, 4); c.fillText(hh + "h", x + 2, H - 1); }
+      for (const k of ["best", "laughs", "tts"]) for (const it of V.lists[k]) {
+        const x = it.at / dur * W, r0 = k === vtab ? 5 : 3;
+        c.fillStyle = it.use ? COL[k] : "#555"; c.beginPath(); c.moveTo(x - r0, 2); c.lineTo(x + r0, 2); c.lineTo(x, 2 + r0 * 1.6); c.fill();
+      }
+      const it = items()[sel];
+      if (it) { c.strokeStyle = "#fff"; c.strokeRect(it.start / dur * W, 0.5, Math.max(2, (it.end - it.start) / dur * W), H - 1); }
+    }
+    g.addEventListener("click", (e) => {
+      if (!V || !V.duration) return; const L = items(); if (!L.length) return;
+      const at = (e.offsetX / g.clientWidth) * V.duration;
+      let best = 0; L.forEach((x, i) => { if (Math.abs(x.at - at) < Math.abs(L[best].at - at)) best = i; });
+      pickItem(best);
+    });
+    function drawZoom() {
+      const W = z.clientWidth || 400; if (z.width !== W) z.width = W;
+      const c = z.getContext("2d"), H = z.height;
+      c.clearRect(0, 0, W, H); c.fillStyle = "#15161a"; c.fillRect(0, 0, W, H);
+      const it = items()[sel]; if (!zoom || !it) return;
+      const X = (rel) => (rel + 30) / 60 * W;
+      c.fillStyle = "#24262e"; c.fillRect(X(it.start - it.at), 0, X(it.end - it.at) - X(it.start - it.at), H);
+      if (zoom.t.length > 1) {
+        c.beginPath(); c.moveTo(X(zoom.t[0]), H); zoom.t.forEach((t, i) => c.lineTo(X(t), H - 4 - zoom.y[i] * (H - 12))); c.lineTo(X(zoom.t[zoom.t.length - 1]), H); c.closePath(); c.fillStyle = "#2f5c45"; c.fill();
+        c.beginPath(); zoom.t.forEach((t, i) => i ? c.lineTo(X(t), H - 4 - zoom.y[i] * (H - 12)) : c.moveTo(X(t), H - 4 - zoom.y[i] * (H - 12))); c.strokeStyle = "#7ad7a0"; c.lineWidth = 2; c.stroke();
+      }
+      for (const tk of zoom.ticks) { c.fillStyle = "#bf94ff"; c.fillRect(X(tk) - (Math.abs(tk) < 0.5 ? 1.5 : 0.5), 0, Math.abs(tk) < 0.5 ? 3 : 1, H); }
+      c.fillStyle = "#777"; c.font = "10px sans-serif"; c.fillText("-30 s", 4, 11); c.fillText("+30 s", W - 34, 11);
+    }
+    async function pickItem(i) {
+      sel = i; partsInfo = null; const it = items()[i]; draw();
+      if (!it) return;
+      zoom = await get(`/api/review/zoom?vid=${vid}&at=${it.at}`).catch(() => null);
+      drawZoom();
+      fill(aroundBox, zoom && zoom.around.length ? zoom.around.map((m) => h("div", { class: "amsg" + (m.tts ? " tts" : "") }, h("span", { class: "muted" }, (m.rel >= 0 ? "+" : "−") + Math.abs(Math.round(m.rel)) + "s"), " ", m.tts ? `🔊 ${m.who}: ${m.text}` : m.text)) : h("div", { class: "muted small" }, "No chat around it."));
+      if (it.file) player.load({ src: media(it.file), title: "", sub: "" }, false); else player.clear("Click ▶ Watch to get this part of the stream from Twitch");
+    }
+    function draw() {
+      // ---- stream picker + lists
+      const vodSel = h("select", { style: { flex: 1, minWidth: 0 }, onchange: (e) => { const v = VODLIST.find((x) => x.id === e.target.value); if (v) openVod(v, vtab); } },
+        h("option", { value: "" }, VODLIST.length ? "Pick a stream…" : "Loading streams…"),
+        VODLIST.map((v) => h("option", { value: v.id, selected: v.id === vid }, `${v.title}  ·  ${v.when || ""}${v.scanned ? "  ✓" : ""}`)));
+      const L = items();
+      const tabs = h("div", { class: "itabs" }, [["best", "★ Best moments"], ["laughs", "😂 Most laughter"], ["tts", "💬 Funniest TTS"]].map(([k, l]) =>
+        h("button", { class: "tab" + (vtab === k ? " on" : ""), onclick: () => { vtab = k; sel = 0; draw(); pickItem(0); } }, l, V && V.lists ? h("span", { class: "muted small" }, ` ${V.lists[k].length}`) : null)));
+      let knobs = null;
+      if (V && vtab !== "best") {
+        const K = V.knobs[vtab];
+        const kn = (k, v) => vact("vod.knob", { knobs: { [k]: v } });
+        const num = (k, min, max, step = 1) => { const i = h("input", { type: "number", value: K[k], min, max, step, style: { width: "4.5em" } }); i.onchange = () => kn(k, +i.value); return i; };
+        const thr = h("input", { type: "range", min: 0, max: 0.9, step: 0.01, value: K.thr, style: { width: "140px" } }); thr.onchange = () => kn("thr", +thr.value);
+        knobs = h("div", { class: "knobs" },
+          h("div", { class: "row" }, "Laughs", h("span", { class: "muted small" }, "small ones too"), thr, h("span", { class: "muted small" }, "only big ones"), h("span", { style: { marginLeft: "10px" } }, "Show up to"), num("n", 1, 50)),
+          vtab === "laughs" ? [
+            h("div", { class: "row" }, "Heard", h("div", { class: "seg" }, [["both", "anywhere"], ["voice", "on stream"], ["chat", "in chat (lol, KEKW…)"]].map(([v, l]) => h("button", { class: K.src === v ? "on" : "", onclick: () => kn("src", v) }, l))), "at least", num("gap", 5, 600, 5), "s apart"),
+            h("div", { class: "row" }, "Each clip starts", num("before", 2, 60), "s before the laugh and ends", num("after", 2, 60), "s after")]
+            : h("div", { class: "row" }, "Message has", (() => { const i = h("input", { type: "search", value: K.q, style: { width: "12em" } }); i.onchange = () => kn("q", i.value); return i; })(), "laugh counts if within", num("win", 3, 40), "s after it's read out"),
+          h("div", { class: "muted small" }, L.length ? `${L.length} found${vtab === "tts" && V.n_messages != null ? ` (of ${V.n_messages} TTS messages in the stream)` : ""}` : "Nothing found - slide towards \"small ones too\" or widen the search"));
+      }
+      const rows = L.map((it, i) => h("div", { class: "vitem" + (i === sel ? " sel" : "") + (it.use ? "" : " off"), onclick: () => pickItem(i) },
+        h("button", { class: "dec " + (it.use ? "keep" : ""), title: "Use it (click to change)", onclick: (e) => { e.stopPropagation(); vact("vod.tick", { i }); } }, it.use ? "✓" : ""),
+        h("span", { class: "muted tnum" }, stamp(it.at)),
+        h("span", { class: "laugh", title: "How much laughter" }, it.score > 0.05 ? "▮".repeat(Math.max(1, Math.round(it.score * 5))) : "·"),
+        h("span", { class: "what", title: it.why }, vtab === "tts" && it.msg ? `“${it.msg}” - ${it.who}` : (it.why || "-")),
+        it.fetching ? h("span", { class: "pill warn" }, "getting…") : it.file ? h("span", { class: "pill ok" }, "got") : null));
+      const n = L.filter((x) => x.use).length;
+      const ord = h("input", { type: "checkbox" }); ord.checked = order; ord.onchange = () => { order = ord.checked; };
+      fill(left,
+        h("div", { class: "row", style: { margin: "0 0 6px" } }, h("b", {}, "Stream"), vodSel),
+        V ? h("div", { class: "muted small" }, V.busy ? "Listening to the stream - the bar at the top shows how far along." : V.error || V.head || "") : h("div", { class: "empty-note" }, "Pick a stream to review it. The first time, Reel Studio listens to the whole stream's sound (the video isn't downloaded)."),
+        V ? [h("div", { class: "glabel muted small" }, "Laughter through the stream ", h("span", { style: { color: COL.best } }, "▼ best"), " ", h("span", { style: { color: COL.laughs } }, "▼ laughs"), " ", h("span", { style: { color: COL.tts } }, "▼ TTS"), " - click to jump"), g,
+          tabs, knobs, h("div", { class: "vlist" }, rows),
+          h("div", { class: "row" },
+            h("button", { class: "ghost small", disabled: !L.length, onclick: () => vact("vod.remove", { i: sel }) }, "✕ Remove"),
+            h("button", { class: "ghost small", disabled: !L.length, onclick: () => { order = true; vact("vod.move", { i: sel, d: -1 }); sel = Math.max(0, sel - 1); } }, "↑"),
+            h("button", { class: "ghost small", disabled: !L.length, onclick: () => { order = true; vact("vod.move", { i: sel, d: 1 }); sel = Math.min(L.length - 1, sel + 1); } }, "↓"),
+            h("span", { class: "muted small" }, `${n} ticked`), h("span", { class: "grow" }),
+            h("button", { class: "btn", disabled: !n || V.joining, onclick: () => vact("vod.play_all", { order }) }, V.joining ? "Getting them…" : "▶ Watch the ticked ones in a row")),
+          h("div", { class: "row" },
+            h("button", { class: "btn primary", disabled: !n, onclick: async () => { if (await ask("Make them separate reels?", sizeNote(L.filter((x) => x.use)) + " are downloaded, then each becomes its own reel.", "⬇ Make the reels")) { vact("vod.separate"); go("clips", "home"); } } }, "⬇ Make them separate reels"),
+            h("button", { class: "btn", disabled: !n, onclick: async () => { if (await ask("Render them together?", `One 16:9 video with subtitles from ${sizeNote(L.filter((x) => x.use))}. It downloads those parts, makes their subtitles and joins them - a few minutes.`, "🎬 Render it")) vact("vod.together", { order }); } }, "🎬 Render them together (16:9)"),
+            h("label", { class: "toggle" }, ord, h("span", { class: "sw" }), "in this order"))] : null);
+      drawGraph();
+      // ---- right: the picked one
+      const it = L[sel];
+      if (V && V.joined && !partsInfo) { /* the row of ticked ones is ready */ }
+      fill(right,
+        h("h3", {}, it ? (it.msg ? `“${it.msg}” - ${it.who}` : `${stamp(it.start)} - ${it.why || "moment"}`) : "Pick one on the left"),
+        z, h("div", { class: "muted small" }, "Laughter 30 s either side - purple lines are TTS messages"),
+        h("div", { class: "vplayer" }, player.root),
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", disabled: !it || it.fetching, onclick: () => { if (it.file) { player.load({ src: media(it.file), title: "", sub: stamp(it.start) }, true); } else { vact("vod.fetch", { i: sel }); toast("Getting it from Twitch…"); } } }, it && it.fetching ? "Getting it…" : "▶ Watch"),
+          V && V.joined ? h("button", { class: "btn", onclick: () => { partsInfo = V.joined.parts; player.load({ src: media(V.joined.file), title: "The ticked ones in a row", sub: `${V.joined.parts.length} moments` }, true); } }, `▶ Play the ${V.joined.parts.length} in a row`) : null,
+          h("button", { class: "ghost", disabled: !it, onclick: () => vact("vod.twitch", { t: it.start }) }, "Open on Twitch here")),
+        h("div", { class: "muted small", style: { marginTop: "6px" } }, "Messages around it"), aroundBox);
+      drawZoom();
+    }
+    const sizeNote = (L) => { const mins = L.reduce((a, x) => a + (x.end - x.start), 0) / 60; return `${L.length} part(s) of the stream, about ${mins.toFixed(1)} min of video (roughly ${Math.round(mins * 25)} MB)`; };
+    const stamp = (t) => { t = Math.max(0, Math.floor(t)); return `${Math.floor(t / 3600)}:${String(Math.floor(t % 3600 / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+    const ro = new ResizeObserver(() => { drawGraph(); drawZoom(); }); ro.observe(left); ro.observe(right);
+    const keys = (e) => {
+      if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || !V) return;
+      if (e.key === "Delete") { vact("vod.remove", { i: sel }); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); pickItem(Math.max(0, Math.min(items().length - 1, sel + (e.key === "ArrowDown" ? 1 : -1)))); }
+      else player.key(e);
+    };
+    document.addEventListener("keydown", keys);
+    const off = onSnap(() => { if (vid) load(false); });
+    loadList(); if (vid) load(true).then(() => pickItem(0));
+    return () => { off(); ro.disconnect(); document.removeEventListener("keydown", keys); player.clear(); };
+  }
 };
 
 // ------------------------------------------------------------------------------------------- Upload
@@ -946,9 +1405,11 @@ PAGES.upload = (el) => {
         const v = e.target.value; e.target.value = "";
         if (v === "rename") { const n = await promptText("Rename account", "Name for this account:", a.label); if (n) upd("account.rename", { id: a.id, label: n }); }
         else if (v === "remove") { if (await ask("Remove this account?", `"${a.label}" is removed and its saved browser profile here is deleted (you're only signed out in Reel Studio).`, "Remove")) upd("account.remove", { id: a.id }); }
+        else if (v === "signin") signinModal(a);
+        else if (v === "own") stickyModal(a.id, load);
         else if (v) { await act("account." + v, { id: a.id }); if (v === "check") toast("Checking it's still signed in…"); }
       } }, h("option", { value: "" }, "More ▾"), h("option", { value: "signin" }, "Sign in again"), h("option", { value: "check" }, "Check it's still signed in"),
-        h("option", { value: "browser" }, "Open its browser"), h("option", { value: "rename" }, "Rename…"), h("option", { value: "remove" }, "Remove…"));
+        h("option", { value: "browser" }, "Open its browser"), h("option", { value: "own" }, "Its own look…"), h("option", { value: "rename" }, "Rename…"), h("option", { value: "remove" }, "Remove…"));
       rows.append(h("div", { class: "acc" + (a.ticked ? " on" : "") },
         h("label", { class: "toggle", title: "Post new reels here" }, tick, h("span", { class: "sw" })),
         h("span", { class: "site " + a.platform, title: a.site }, SITE_ICON[a.platform] || "•"),
@@ -957,10 +1418,10 @@ PAGES.upload = (el) => {
         menu));
     }
     fill(post, h("h3", {}, "Post to", h("span", { class: "muted small" }, "tick the accounts new reels go to"), h("span", { class: "grow" }),
-      h("button", { class: "btn primary", onclick: () => act("account.add") }, "+ Add account…")), rows,
+      h("button", { class: "btn primary", onclick: () => signinModal(null) }, "+ Add account…")), rows,
       h("div", { class: "row", style: { marginTop: "10px" } }, h("label", { class: "lbl" }, "New reels look like"),
         lookSel(U.default, (v) => upd("upload.default", { letter: v }), "-"),
-        h("a", { onclick: () => go("clips", "look") }, "Edit looks"), h("a", { onclick: () => act("clip.compare", { pid: S.playing || (S.snap && S.snap.projects[0] || {}).id, mode: "looks" }) }, "Compare every look on a clip"),
+        h("a", { onclick: () => go("clips", "look") }, "Edit looks"), h("a", { onclick: () => { S.navArgs = { compare: { pid: S.playing, mode: "looks" } }; go("clips", "look"); } }, "Compare every look on a clip"),
         h("span", { class: "muted small" }, "· an account's own look wins")));
     // ---- options
     const text = (key, val, ph) => { const i = h("input", { type: "text", value: val, placeholder: ph, style: { flex: 1, minWidth: "12em" } }); i.onchange = () => upd("upload.set", { key, value: i.value }); return i; };
@@ -997,7 +1458,107 @@ PAGES.upload = (el) => {
 };
 
 // ------------------------------------------------------------------------------------------- Look
+function stylesView(el) {
+  let D = null, sid = store.get("styleId", ""), nth = 0, pid = "";
+  const wrap = h("div", { class: "styles" }); el.append(wrap);
+  const list = h("div", { class: "card slist" }), form = h("div", { class: "card sform" }), prev = h("div", { class: "card preview" });
+  wrap.append(list, form, prev);
+  const img = h("img", { alt: "" }), shot = h("div", { class: "shot" }, img), note = h("div", { class: "muted small" });
+  fill(prev, h("h3", {}, "Preview"), shot, h("div", { class: "row" }, h("button", { class: "btn", onclick: () => { nth++; still(); } }, "Show the next caption")), note);
+  async function load() { D = await get("/api/styles?id=" + sid).catch(() => null); if (D) { sid = D.id; store.set("styleId", sid); draw(); still(); } }
+  const sact = async (a, args = {}) => { const r = await act(a, { id: sid, ...args }); if (r && r.styles) { D = r; sid = r.id; store.set("styleId", sid); draw(); still(); } };
+  let t = 0;
+  function still() {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      const p = S.snap && (S.snap.projects.find((x) => x.id === S.playing && x.captions === "done") || S.snap.projects.find((x) => x.captions === "done"));
+      if (!p) { note.textContent = "Needs a clip with captions to show the style on."; return; }
+      note.textContent = "Drawing…";
+      const url = withT(`/api/still?pid=${p.id}&cmode=styles&ckey=${encodeURIComponent(sid)}&nth=${nth}&r=${Date.now()}`);
+      const im = new Image(); im.onload = () => { img.src = url; note.textContent = `On "${p.title}"`; }; im.onerror = () => { note.textContent = "Couldn't draw it."; }; im.src = url;
+    }, 300);
+  }
+  function draw() {
+    fill(list, h("h3", {}, "Caption styles"),
+      h("div", { class: "looklist", style: { maxHeight: "none", flex: 1 } }, D.styles.map((s) => h("button", { class: s.id === sid ? "on" : "", onclick: () => { sid = s.id; nth = 0; load(); } }, (s.builtin ? "" : "✎ ") + s.name + (s.id === D.default ? "  ★" : "")))),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => sact("style.dup") }, "Duplicate"), h("button", { class: "btn", onclick: () => sact("style.generate") }, "🎲 Make me one")),
+      h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => sact("style.import") }, "Import…"), h("button", { class: "ghost", onclick: () => sact("style.export") }, "Export…"),
+        h("button", { class: "ghost", disabled: D.builtin, onclick: async () => { if (await ask("Delete this style?", "Clips using it go back to the default style.", "Delete")) sact("style.delete"); } }, "Delete")),
+      h("div", { class: "muted small" }, "★ = new clips use it. ✎ = your own."));
+    const ro = D.builtin;
+    const ctl = (f) => {
+      const v = D.values[f.key];
+      if (f.kind === "bool") { const i = h("input", { type: "checkbox", disabled: ro }); i.checked = !!v; i.onchange = () => sact("style.set", { key: f.key, value: i.checked }); return h("label", { class: "toggle" + (ro ? " off" : "") }, i, h("span", { class: "sw" }), f.label); }
+      let c;
+      if (f.kind === "map" || f.kind === "choice") c = h("select", { disabled: ro, onchange: (e) => sact("style.set", { key: f.key, value: e.target.value }) }, f.options.map(([k, l]) => h("option", { value: k, selected: k === v }, l)));
+      else if (f.kind === "int") { c = h("div", { class: "row", style: { margin: 0 } }); const r = h("input", { type: "range", min: f.min, max: f.max, value: v, disabled: ro, style: { width: "160px" } }), n = h("b", {}, String(v)); r.oninput = () => n.textContent = r.value; r.onchange = () => sact("style.set", { key: f.key, value: +r.value }); c.append(r, n); }
+      else if (f.kind === "color") { c = h("input", { type: "color", class: "swatch", value: (v || "#FFFFFF").slice(0, 7), disabled: ro }); c.onchange = () => sact("style.set", { key: f.key, value: c.value }); }
+      else { c = h("input", { type: "text", value: v || "", disabled: ro, style: { width: "100%" } }); c.onchange = () => sact("style.set", { key: f.key, value: c.value }); }
+      return [h("div", { class: "lbl" }, f.label), c];
+    };
+    fill(form, h("h3", {}, D.values.name, h("span", { class: "grow" }),
+      h("button", { class: "btn", disabled: D.id === D.default, onclick: () => sact("style.default") }, "★ Use for new clips"),
+      h("button", { class: "ghost", onclick: async () => { if (await ask("Use it for every clip?", `Use '${D.values.name}' for every clip in your list?`, "Use it")) sact("style.apply_all"); } }, "Use for all clips")),
+      ro ? h("div", { class: "warn small" }, "Built-in style - press Duplicate to make your own version you can change.") : null,
+      D.note ? h("div", { class: "muted small" }, D.note) : null,
+      h("div", { class: "sgrid" }, D.fields.filter((f) => f.kind !== "bool").flatMap(ctl)),
+      h("div", { class: "togs" }, D.fields.filter((f) => f.kind === "bool").map(ctl)));
+  }
+  load();
+}
+
+// Look page = the look manager, or Compare (every look / caption style / speed on one clip)
 PAGES.look = (el) => {
+  let mode = S.navArgs.compare ? "compare" : store.get("lookMode", "looks");
+  const cm0 = S.navArgs.compare; S.navArgs = {};
+  const wrap = h("div", { class: "lookwrap" }); el.append(wrap);
+  const bar = h("div", { class: "row", style: { margin: "0 0 10px" } }), body = h("div", { class: "lookbody" });
+  wrap.append(bar, body);
+  let cleanup = null;
+  function show() {
+    fill(bar, h("div", { class: "seg" }, [["looks", "🎨 Looks"], ["styles", "🔤 Caption styles"], ["compare", "⚖ Compare on a clip"]].map(([k, l]) => h("button", { class: mode === k ? "on" : "", onclick: () => { mode = k; store.set("lookMode", k); show(); } }, l))),
+      h("span", { class: "muted small" }, mode === "looks" ? "Make and change the looks your reels use." : mode === "styles" ? "How captions look: fonts, colours, highlights - change your own, duplicate a built-in one, or make one at random." : "Every look, caption style or speed on one of your clips, side by side - click one to watch it."));
+    if (cleanup) cleanup(); fill(body);
+    cleanup = mode === "looks" ? lookEditor(body) : mode === "styles" ? stylesView(body) : compareView(body, cm0);
+  }
+  show();
+  return () => cleanup && cleanup();
+};
+
+function compareView(el, want) {
+  let C = null, mode = (want && want.mode) || store.get("cmpMode", "looks"), pid = (want && want.pid) || S.playing || "", chosen = null;
+  const wrap = h("div", { class: "cmp" }); el.append(wrap);
+  const left = h("div", { class: "card cleft" }), right = h("div", { class: "card cright" });
+  wrap.append(left, right);
+  const player = new Player(right, { emptyText: "Click one to watch it play" });
+  const useRow = h("div", { class: "row" }); right.append(useRow);
+  async function load() { C = await get(`/api/compare?pid=${pid}&mode=${mode}`).catch(() => null); if (C) { pid = C.pid || ""; draw(); } }
+  function draw() {
+    const tiles = (C.variants || []).map((v) => h("div", { class: "ctile" + (chosen && chosen.key === v.key ? " sel" : ""), onclick: () => pick(v) },
+      h("div", { class: "cimg" }, h("img", { loading: "lazy", src: withT(`/api/still?pid=${pid}&cmode=${mode}&ckey=${encodeURIComponent(v.key)}&small=1`), alt: "" }),
+        mode === "speeds" ? h("div", { class: "cbadge" }, "▶ " + v.name) : null),
+      h("div", { class: "t" }, `${v.tag}  ${v.name}`, v.star ? " ★" : ""), h("div", { class: "m" }, v.note)));
+    fill(left,
+      h("div", { class: "row", style: { margin: "0 0 8px" } },
+        h("div", { class: "seg" }, [["looks", "Looks"], ["styles", "Caption styles"], ["speeds", "Speeds"]].map(([k, l]) => h("button", { class: mode === k ? "on" : "", onclick: () => { mode = k; store.set("cmpMode", k); chosen = null; player.clear(); load(); } }, l))),
+        h("span", { class: "muted" }, "on"),
+        C.clips.length ? h("select", { style: { maxWidth: "320px" }, onchange: (e) => { pid = e.target.value; chosen = null; player.clear(); load(); } }, C.clips.map((c) => h("option", { value: c.id, selected: c.id === pid }, c.name))) : null,
+        h("span", { class: "grow" }),
+        h("button", { class: "btn", disabled: !pid, onclick: async () => { if (await ask("Make it one video?", `Renders all ${C.variants.length} versions into one side-by-side video file. A minute or two.`, "🎬 Make it")) act("compare.video", { pid, mode }); } }, "🎬 Make it one video")),
+      C.clips.length ? h("div", { class: "cgrid" }, tiles) : h("div", { class: "empty-note" }, "None of your clips has captions yet - get one on Home first."));
+    fill(useRow, chosen ? [h("button", { class: "btn primary", onclick: async () => { const r = await act("compare.use", { pid, mode, key: chosen.key }); if (r) { toast(r.note); load(); } } },
+      mode === "looks" ? "★ Use this look for new reels" : mode === "styles" ? "Use this caption style in my ★ look" : "Use this speed in my ★ look"),
+      h("span", { class: "muted small" }, `${chosen.tag}  ${chosen.name}`)] : h("span", { class: "muted small" }, "Click one to watch it play."));
+  }
+  function pick(v) {
+    chosen = v; draw();
+    player.load({ src: withT(`/live.mp4?pid=${pid}&cmode=${mode}&ckey=${encodeURIComponent(v.key)}&r=${Date.now()}`), live: true, title: `${v.tag}  ${v.name}`, sub: "not saved - just to watch" }, true);
+  }
+  load();
+  return () => player.clear();
+}
+
+function lookEditor(el) {
   const wrap = h("div", { class: "look" }); el.append(wrap);
   const listCard = h("div", { class: "card", style: { display: "flex", flexDirection: "column", gap: "8px", minHeight: 0 } });
   const optsCard = h("div", { class: "card opts" });
@@ -1152,20 +1713,338 @@ PAGES["settings.general"] = (el) => {
       h("div", { class: "card" }, h("h3", {}, "Reel Studio"),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Version"), ST.version, h("a", { onclick: () => act("app.github"), style: { marginLeft: "auto" } }, "GitHub")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("update_check", "Tell me when there's an update")),
-        h("div", { class: "row" }, h("label", { class: "lbl" }, ""), tog("web_ui", "Use this new window", "Off = the classic window opens instead, from the next start")),
         h("div", { class: "row" }, h("label", { class: "lbl" }, "Gemini key"), key,
           h("button", { class: "btn", onclick: async () => { ST = await act("settings.key", { name: "gemini", value: key.value }); draw(); toast("Saved"); } }, "Save")),
         h("div", { class: "muted small" }, "Optional. Without it the free AI writes titles and post text."),
         h("div", { class: "row", style: { marginTop: "12px" } },
           h("button", { class: "btn", onclick: () => act("app.backup") }, "Back up / restore…"),
-          h("button", { class: "btn", onclick: () => act("classic", { tab: "settings" }) }, "More settings (classic)…"))));
+          h("button", { class: "btn", onclick: () => go("settings", "upkeep") }, "Folders & tools…"))));
   }
   get("/api/settings").then((x) => { ST = x; draw(); });
 };
 
+// ---- Chat TTS: settings, voice library, editing a voice, word swaps, hotkeys
+function ttsSettingsView(host) {
+  let T = null;
+  const box = h("div", { class: "ttsset" }); host.append(box);
+  async function load() { T = await get("/api/tts/settings").catch(() => null); if (T) draw(); }
+  const set = async (key, value) => { const r = await act("ttsset.set", { key, value }); if (r) { T = r; } };
+  function field(f) {
+    if (f.kind === "check") { const i = h("input", { type: "checkbox" }); i.checked = !!f.value; i.onchange = () => set(f.key, i.checked); return h("label", { class: "toggle", title: f.tip }, i, h("span", { class: "sw" }), f.label); }
+    let ctl;
+    if (f.kind === "choice") ctl = h("select", { onchange: (e) => set(f.key, e.target.value) }, (f.options || []).map((o) => h("option", { selected: o === f.value }, o)));
+    else if (f.kind === "number") { ctl = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step, style: { width: "6em" } }); ctl.onchange = () => set(f.key, String(ctl.value)); }
+    else { ctl = h("input", { type: "text", value: f.value || "", style: { width: "100%" } }); ctl.onchange = () => set(f.key, ctl.value); }
+    return h("div", { class: "sgrid", style: { margin: "4px 0" }, title: f.tip }, h("div", { class: "lbl" }, f.label), ctl);
+  }
+  function draw() {
+    fill(box,
+      h("div", { class: "cols2x" }, T.sections.map((s) => h("div", { class: "card" + (s.title.startsWith("⚗") ? " exp" : "") }, h("h3", {}, s.title),
+        s.title.startsWith("⚗") ? h("div", { class: "warn small", style: { marginTop: "-6px", marginBottom: "6px" } }, "They may misbehave. Unticking puts things back exactly as they were.") : null,
+        s.fields.map(field), s.title === "Reading" ? h("div", { class: "row" }, h("button", { class: "btn", onclick: () => swapsModal(T, load) }, `Word swaps… (${T.swaps.length})`), h("span", { class: "muted small" }, "e.g. read \"brb\" as \"be right back\"")) : null)),
+        h("div", { class: "card" }, h("h3", {}, "Hotkeys"), h("div", { class: "muted small" }, "Shortcuts that work anywhere - even while a game is in front."),
+          T.hotkeys.map((k) => h("div", { class: "row" }, h("span", { class: "lbl" }, k.label), h("b", {}, k.text))),
+          h("button", { class: "btn", onclick: () => hotkeysModal(T, load) }, "Change hotkeys…")),
+        h("div", { class: "card" }, h("h3", {}, "Tools"),
+          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("ttstool.test").then(() => toast("Testing - results show in Live chat")) }, "Test voices"),
+            h("span", { class: "muted small" }, "Plays one voice of each kind and says what goes wrong if one doesn't work")),
+          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => go("tests") }, "Voice speed test…"), h("button", { class: "btn", onclick: () => act("ttstool.update") }, "Update online voices now")),
+          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("ttstool.setup") }, "Run the first-time setup again"), h("button", { class: "ghost", onclick: () => act("ttstool.folder") }, "Open the settings folder")))),
+      h("div", { class: "muted small", style: { margin: "8px 4px" } }, "Changes save automatically."));
+  }
+  load();
+}
+
+function swapsModal(T, after) {
+  const m = modal("Word swaps", "wide");
+  let rows = T.swaps.map((p) => [...p]);
+  function draw() {
+    fill(m.body, h("p", { class: "muted" }, "When chat says the word on the left, it's read out as the words on the right."),
+      h("div", { class: "swaps" }, rows.map((r, i) => {
+        const a = h("input", { type: "text", value: r[0], placeholder: "when chat says" }); a.oninput = () => r[0] = a.value;
+        const b = h("input", { type: "text", value: r[1], placeholder: "read it as" }); b.oninput = () => r[1] = b.value;
+        return h("div", { class: "swaprow" }, a, h("span", { class: "muted" }, "→"), b, h("button", { class: "ghost small", title: "Try it", onclick: () => act("pack.try", { name: null, voice: "", text: r[1] }).catch(() => { }) }, "▶"), h("button", { class: "ghost small", onclick: () => { rows.splice(i, 1); draw(); } }, "✕"));
+      })), h("button", { class: "btn", onclick: () => { rows.push(["", ""]); draw(); setTimeout(() => { const ins = m.body.querySelectorAll(".swaprow input"); ins[ins.length - 2].focus(); }); } }, "+ Add one"));
+  }
+  draw();
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => { if (await act("ttsset.swaps", { swaps: rows })) { m.close(); toast("Saved"); after(); } } }, "Save"));
+}
+
+function hotkeysModal(T, after) {
+  const m = modal("Hotkeys");
+  const combos = Object.fromEntries(T.hotkeys.map((k) => [k.action, [...k.combo]]));
+  const desc = (c) => c.length ? c.map((x) => x.length === 1 ? x.toUpperCase() : x).join(" + ") : "(none)";
+  fill(m.body, h("p", { class: "muted" }, "Click a box, then press the keys (e.g. Ctrl + Alt + S). Backspace clears it."),
+    T.hotkeys.map((k) => {
+      const inp = h("input", { type: "text", value: k.text, readonly: true, style: { width: "14em", textAlign: "center" } });
+      inp.addEventListener("keydown", (e) => {
+        e.preventDefault();
+        if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+        if (e.key === "Backspace" || e.key === "Escape") { combos[k.action] = []; inp.value = "(none)"; return; }
+        const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+        let key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+        if (!mods.length && !/^F\d+$/.test(key)) { inp.value = "add Ctrl, Alt or Shift"; return; }
+        combos[k.action] = [...mods, key]; inp.value = desc(combos[k.action]);
+      });
+      return h("div", { class: "sgrid", style: { margin: "6px 0" } }, h("div", { class: "lbl" }, k.label), inp);
+    }));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => { if (await act("ttsset.hotkeys", { hotkeys: combos })) { m.close(); toast("Saved"); after(); } } }, "Save"));
+}
+
+function libraryModal(after) {
+  const m = modal("Add voices", "huge");
+  let L = null, q = "", lang = 0, kind = 0, avail = 0, sel = null, timer = 0;
+  async function load() { L = await get(`/api/tts/library?q=${encodeURIComponent(q)}&lang=${lang}&kind=${kind}&avail=${avail}`).catch(() => null); if (L) draw(); }
+  const search = h("input", { type: "search", placeholder: "Search name, accent, type…", style: { flex: 1 } });
+  search.oninput = () => { q = search.value; clearTimeout(timer); timer = setTimeout(load, 250); };
+  async function preview(v) {
+    const r = await act("lib.preview", { id: v.id });
+    if (r && r.needs_download) {
+      const what = r.all_kokoro ? "All the Kokoro voices come in one" : r.hq ? "The high-quality voices need a" : "This offline voice needs a";
+      if (await ask("Download it?", `${what} one-time download${r.mb ? ` (${r.mb} MB)` : ""}. Download it now?`, "Download")) act("lib.preview", { id: v.id, download: true });
+    }
+  }
+  function draw() {
+    const sels = h("div", { class: "row", style: { margin: "0 0 8px" } }, search,
+      h("select", { onchange: (e) => { lang = +e.target.value; load(); } }, L.langs.map((x, i) => h("option", { value: i, selected: i === lang }, x))),
+      h("select", { onchange: (e) => { kind = +e.target.value; load(); } }, L.types.map((x, i) => h("option", { value: i, selected: i === kind }, x))),
+      h("select", { onchange: (e) => { avail = +e.target.value; load(); } }, L.avails.map((x, i) => h("option", { value: i, selected: i === avail }, x))));
+    const rows = L.rows.map((v) => h("tr", { class: "clip" + (sel && sel.id === v.id ? " sel" : ""), onclick: () => { sel = v; draw(); }, ondblclick: () => preview(v) },
+      h("td", {}, h("button", { class: "ghost small", title: "Hear it", onclick: (e) => { e.stopPropagation(); preview(v); } }, "▶")),
+      h("td", {}, (v.new ? "★ " : "") + v.name + (v.quality ? `  (${v.quality})` : "")), h("td", {}, v.accent), h("td", {}, v.gender), h("td", { class: "muted" }, v.type),
+      h("td", { class: v.tag === "ready" || v.tag === "online" ? "ok" : v.tag === "no" ? "bad" : "" }, v.status)));
+    const side = sel ? h("div", { class: "libside" }, h("h3", {}, sel.name), h("div", { class: "muted" }, `${sel.accent} · ${sel.gender} · ${sel.type}`),
+      sel.note ? h("p", { class: "small" }, sel.note) : null, h("p", { class: "small" }, sel.status),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => preview(sel) }, "▶ Hear it"),
+        h("button", { class: "btn primary", onclick: () => editVoiceModal({ add: sel }, () => { load(); after(); }) }, "+ Add to my list")),
+      sel.people > 1 ? h("button", { class: "btn", onclick: async () => { if (await ask("Add every person?", `Add all ${sel.people} people from this pack as viewer voices?`, "Add them")) { const r = await act("lib.every_person", { id: sel.id }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `Add all ${sel.people} people`) : null)
+      : h("div", { class: "libside muted" }, "Click a voice to see more. Double-click to hear it.");
+    fill(m.body, sels, h("div", { class: "libgrid" }, h("div", { class: "table-wrap", style: { maxHeight: "60vh" } }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Voice"), h("th", {}, "Accent"), h("th", {}, "Gender"), h("th", {}, "Type"), h("th", {}, "Can I add it?"))), h("tbody", {}, rows))), side),
+      h("div", { class: "muted small", style: { marginTop: "6px" } }, `${L.shown} of ${L.total} voices${L.shown > L.rows.length ? ` (first ${L.rows.length} shown - search to narrow it down)` : ""} · ${L.pack_n} in your list`));
+  }
+  fill(m.foot,
+    h("button", { class: "btn", onclick: async () => { if (await ask("Add every voice shown?", "Adds every voice the filters show (not already in your list) as viewer voices. Use search and the filters first to narrow it down.", "Add them")) { const r = await act("lib.add_all", { q, lang, kind, avail }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, "Add all shown"),
+    h("button", { class: "btn", onclick: async () => { const n = await promptText("Kokoro mixes", "Each mix blends two Kokoro voices into a brand new voice. How many mixes to add?", "20"); if (n) { const r = await act("lib.mixes", { count: +n }); if (r) { toast(`Added ${r.added} mixes`); load(); after(); } } } }, "Add Kokoro mixes…"),
+    h("button", { class: "btn", onclick: () => act("ttstool.custom") }, "My own voices (cloning)…"),
+    h("span", { class: "grow" }), h("button", { class: "btn primary", onclick: () => m.close() }, "Done"));
+  load();
+}
+
+async function editVoiceModal(o, after) {
+  // o.add = a library voice to add, or o.name = a voice in the list to change
+  let I;
+  if (o.name) I = await act("pack.info", { name: o.name }); else I = { name: "", voice: o.add.id, label: `${o.add.name} · ${o.add.accent}`, rate: 0, pitch: 0, speaker: 0, people: o.add.people, only: [] };
+  if (!I) return;
+  const m = modal(o.name ? `Edit '${o.name}'` : "Add a viewer voice");
+  const nm = h("input", { type: "text", value: I.name, placeholder: "short name viewers type, e.g. ryan", style: { width: "14em" } });
+  const rate = h("input", { type: "range", min: -50, max: 50, step: 5, value: I.rate }), pitch = h("input", { type: "range", min: -50, max: 50, step: 5, value: I.pitch });
+  const rl = h("b", {}, `${I.rate > 0 ? "+" : ""}${I.rate}%`), pl = h("b", {}, `${I.pitch > 0 ? "+" : ""}${I.pitch} Hz`);
+  rate.oninput = () => rl.textContent = `${rate.value > 0 ? "+" : ""}${rate.value}%`; pitch.oninput = () => pl.textContent = `${pitch.value > 0 ? "+" : ""}${pitch.value} Hz`;
+  const spk = I.people > 1 ? h("input", { type: "number", min: 1, max: I.people, value: (I.speaker || 0) + 1, style: { width: "5em" } }) : null;
+  const only = h("input", { type: "text", value: (I.only || []).join(", "), placeholder: "everyone", style: { width: "100%" }, disabled: I.protected });
+  const tryIt = () => act("pack.try", o.name ? { name: o.name, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null } : { name: null, voice: I.voice, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null });
+  fill(m.body, h("div", { class: "muted" }, I.label),
+    h("div", { class: "sgrid" }, h("div", { class: "lbl" }, "Command name"), h("div", {}, nm, h("span", { class: "muted small", style: { marginLeft: "8px" } }, "viewers type !voice name")),
+      h("div", { class: "lbl" }, "Speed"), h("div", { class: "row", style: { margin: 0 } }, rate, rl),
+      h("div", { class: "lbl" }, "Pitch"), h("div", { class: "row", style: { margin: 0 } }, pitch, pl),
+      spk ? [h("div", { class: "lbl" }, "Person"), h("div", {}, spk, h("span", { class: "muted small" }, ` of ${I.people}`))] : null,
+      o.name ? [h("div", { class: "lbl" }, "Only for"), h("div", {}, only, h("div", { class: "muted small" }, I.protected ? "The default and backup voices are for everyone." : "Twitch usernames, separated by commas - empty = everyone"))] : null),
+    h("button", { class: "btn", onclick: tryIt }, "▶ Try it"));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"), h("button", { class: "btn primary", onclick: async () => {
+    const r = await act("lib.add", { id: I.voice, name: nm.value, rate: +rate.value, pitch: +pitch.value, speaker: spk ? +spk.value - 1 : null, old_name: o.name || null });
+    if (!r) return;
+    if (o.name && !I.protected && only.value.trim() !== (I.only || []).join(", ")) await act("pack.only", { name: r.name, users: only.value });
+    m.close(); toast(o.name ? "Saved" : `Added - viewers can type !voice ${r.name}`); after();
+  } }, o.name ? "Save" : "Add it"));
+}
+
+// ------------------------------------------------------------------------------------------- modals
+function modal(title, cls = "") {
+  const back = h("div", { class: "modal-back" });
+  const box = h("div", { class: "modal card " + cls });
+  const body = h("div", {}), foot = h("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "12px" } });
+  box.append(h("h3", {}, title, h("span", { class: "grow" }), h("button", { class: "ghost small", title: "Close (Esc)", onclick: () => close() }, "✕")), body, foot);
+  back.append(box); document.body.append(back);
+  const k = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", k);
+  let onClose = null;
+  function close() { back.remove(); document.removeEventListener("keydown", k); if (onClose) onClose(); }
+  return { body, foot, close, box, set onClose(f) { onClose = f; } };
+}
+
+async function postModal(pids) {
+  const I = await act("post.info", { pids });
+  if (!I) return;
+  const m = modal(I.pids.length === 1 ? "Post" : `Post ${I.pids.length} clips`, "wide");
+  if (!I.accounts.length) {
+    fill(m.body, h("p", {}, "You haven't added any accounts yet."));
+    fill(m.foot, h("button", { class: "btn primary", onclick: () => { m.close(); go("clips", "upload"); } }, "Add one on Upload"));
+    return;
+  }
+  const picked = new Set(I.accounts.filter((a) => a.signed_in).map((a) => a.id));
+  const title = h("input", { type: "text", value: I.title || "", style: { width: "100%" } });
+  const cap = h("textarea", { rows: 4 }); cap.value = I.caption || "";
+  const rv = h("input", { type: "checkbox" }); rv.checked = I.review;
+  fill(m.body,
+    h("div", { class: "muted" }, I.names.slice(0, 3).join(", ") + (I.names.length > 3 ? "…" : "")),
+    I.not_ready.length ? h("div", { class: "warn small", style: { marginTop: "4px" } }, "Not made yet (skipped): " + I.not_ready.slice(0, 4).join(", ")) : null,
+    h("h4", {}, "Post to"),
+    h("div", { class: "accgrid" }, I.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = picked.has(a.id); c.onchange = () => c.checked ? picked.add(a.id) : picked.delete(a.id);
+      return h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}${a.signed_in ? "" : " (not signed in)"}`); })),
+    I.title != null ? [h("h4", {}, "Title (YouTube)"), title, h("h4", {}, "Caption with hashtags (TikTok, Instagram, Facebook)"), cap]
+      : h("div", { class: "muted small", style: { marginTop: "10px" } }, "Each clip uses its own title and caption (Edit → Post text)."),
+    h("div", { class: "row", style: { marginTop: "12px" } }, h("label", { class: "toggle" }, rv, h("span", { class: "sw" }), "Let me check each post before it goes live (I click Post myself)")));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
+    h("button", { class: "btn primary", onclick: async () => {
+      const r = await act("post.go", { pids: I.pids, accounts: [...picked], review: rv.checked, title: I.title != null ? title.value : null, caption: cap.value });
+      if (!r) return; m.close();
+      if (r.review) ask("Check each post", "A browser window opens for each account with everything filled in. Check it, then click Post / Share / Publish there.\n\nReel Studio spots when it's posted and moves on to the next one.", "OK", null);
+      else toast("Posting - it shows in the activity bar");
+    } }, "📤 Post"));
+}
+
+async function signinModal(acc) {
+  const m = modal(acc && acc.id ? `Sign in again - ${acc.label}` : "Add an account");
+  let aid = acc && acc.id, plat = "youtube", timer = 0;
+  const name = h("input", { type: "text", placeholder: "e.g. Main channel", style: { width: "100%" } });
+  const state = h("div", { class: "muted", style: { marginTop: "10px", minHeight: "20px" } });
+  const openBtn = h("button", { class: "btn primary", onclick: start }, "Open sign-in");
+  const PL = [["youtube", "YouTube Shorts"], ["tiktok", "TikTok"], ["instagram", "Instagram Reels"], ["facebook", "Facebook Reels"]];
+  function draw() {
+    fill(m.body, aid ? null : [h("div", { class: "lbl" }, "Site"), h("div", { class: "seg", style: { margin: "4px 0 10px" } }, PL.map(([k, l]) => h("button", { class: plat === k ? "on" : "", onclick: () => { plat = k; draw(); } }, l))),
+      h("div", { class: "lbl" }, "Name (just for you)"), name],
+      h("p", { class: "muted", style: { marginTop: "12px" } }, "Click Open sign-in and log in normally in the browser window that opens (2-step codes and passkeys all work). Each account gets its own private browser, and this notices when you're in."),
+      state);
+  }
+  async function start() {
+    const r = await act("signin.start", aid ? { id: aid } : { platform: plat, label: name.value });
+    if (!r) return;
+    aid = r.id; openBtn.disabled = true; state.textContent = r.state; draw();
+    clearInterval(timer);
+    timer = setInterval(async () => {
+      const s = await act("signin.state", { id: aid }).catch(() => null);
+      if (!s) return;
+      state.textContent = s.state; state.className = s.ok ? "ok" : "muted";
+      if (s.done) { clearInterval(timer); openBtn.disabled = s.ok; done.textContent = s.ok ? "Done" : "Close"; }
+    }, 1500);
+  }
+  const done = h("button", { class: "btn", onclick: () => m.close() }, "Close");
+  m.onClose = () => { clearInterval(timer); if (aid) act("signin.close", { id: aid }); };
+  draw();
+  fill(m.foot, done, openBtn);
+}
+
+async function stickyModal(aid, after) {
+  const I = await act("sticky.info", { id: aid });
+  if (!I) return;
+  const m = modal("Its own look - " + I.title, "wide");
+  const vals = Object.fromEntries(I.fields.map((f) => [f.key, f.value]));
+  const en = h("input", { type: "checkbox" }); en.checked = I.enabled;
+  const tags = h("input", { type: "text", value: I.hashtags, style: { width: "100%" }, placeholder: "empty = the clip's / default hashtags" });
+  const note = h("input", { type: "text", value: I.note, style: { width: "100%" } });
+  const trial = h("input", { type: "checkbox" }); trial.checked = I.trial;
+  fill(m.body,
+    h("label", { class: "toggle" }, en, h("span", { class: "sw" }), "Always use these settings for clips posted to this account"),
+    h("div", { class: "sgrid" }, I.fields.map((f) => [h("div", { class: "lbl" }, f.label),
+      h("select", { onchange: (e) => { vals[f.key] = e.target.value; } }, f.options.map(([k, v]) => h("option", { value: k, selected: k === f.value }, v)))])),
+    h("div", { class: "sgrid" }, h("div", { class: "lbl" }, "Hashtags"), tags, h("div", { class: "lbl" }, "Note"), note),
+    I.instagram ? h("label", { class: "toggle", style: { marginTop: "8px" } }, trial, h("span", { class: "sw" }), "Instagram: post as Trial Reels (shown to non-followers first)") : null,
+    h("p", { class: "muted small" }, "Tip: for a fair test, make two accounts on the same site the same except for one thing (e.g. caption style)."));
+  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
+    h("button", { class: "btn primary", onclick: async () => { if (await act("sticky.save", { id: aid, enabled: en.checked, values: vals, hashtags: tags.value, note: note.value, trial: trial.checked })) { m.close(); toast("Saved"); if (after) after(); } } }, "Save"));
+}
+
+// ---- Settings → Speech engines
+PAGES["settings.engines"] = (el) => {
+  let E = null, sel = null, showAll = store.get("engAll", false);
+  const wrap = h("div", { class: "engines" }); el.append(wrap);
+  async function load() { E = await get("/api/engines").catch(() => null); if (E) draw(); }
+  const eact = async (a, args = {}) => { const r = await act(a, args); if (r && r.tiers) { E = r; draw(); } return r; };
+  const choice = (items, onPick, onInstall) => h("div", { class: "choices" }, items.map((c) => h("div", { class: "choice" + (c.on ? " on" : ""), onclick: () => onPick(c) },
+    h("div", { class: "radio" }), h("div", { style: { flex: 1 } }, h("div", { class: "t" }, c.name), h("div", { class: "m" }, c.desc)),
+    c.installed ? h("span", { class: "pill ok" }, "Installed") : h("button", { class: "btn small primary", onclick: (e) => { e.stopPropagation(); onInstall(c); } }, `Install${c.size ? ` (${c.size})` : ""}`))));
+  function draw() {
+    const tok = h("input", { type: "password", placeholder: E.hf ? "signed in - paste a new token to replace it" : "hf_…", style: { flex: 1 } });
+    const all = E.tiers.flatMap((t) => t.rows);
+    const d = all.find((x) => x.id === sel) || all.find((x) => x.in_use);
+    fill(wrap,
+      h("div", { class: "card" }, h("h3", {}, "💬 Captions - which engine writes them", h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => { store.set("testsWhich", "asr"); go("tests"); } }, "▶ Try them on a clip")),
+        choice(E.simple, (c) => eact("eng.simple", { key: c.key }), (c) => eact("eng.install", { id: c.key.split("|")[0] }))),
+      h("div", { class: "card" }, h("h3", {}, "👥 Who's talking", h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => { store.set("testsWhich", "spk"); go("tests"); } }, "Which works best? Test it")),
+        choice(E.who, async (c) => { await eact("eng.who", { key: c.key }); if (!c.installed && c.key !== "none" && await ask("Install it?", `${c.name} isn't installed yet (${c.size}). Install it now?`, "Install")) eact("eng.install", { id: c.key }); }, (c) => eact("eng.install", { id: c.key })),
+        h("div", { class: "hf" }, h("b", {}, "Hugging Face sign-in"), h("span", { class: "pill " + (E.hf ? "ok" : "") }, E.hf ? "signed in" : "not signed in - only needed for pyannote"),
+          h("ol", {}, h("li", {}, "Make a free token (sign up first if you need to): pick 'Read', any name. ", h("a", { onclick: () => act("open.url", { url: "https://huggingface.co/settings/tokens" }) }, "Open Hugging Face")),
+            h("li", {}, h("div", { class: "row", style: { margin: 0 } }, "Paste it:", tok, h("button", { class: "btn", onclick: () => eact("eng.hf_check", { token: tok.value }) }, "Check & save"))),
+            h("li", {}, "Open pyannote's page and click 'Agree and access repository'. ", h("a", { onclick: () => act("open.url", { url: "https://huggingface.co/pyannote/speaker-diarization-community-1" }) }, "Open pyannote"))),
+          E.hf_msg ? h("div", { class: E.hf_ok ? "ok" : E.hf_ok === false ? "bad" : "muted" }, E.hf_msg) : null)),
+      h("div", { class: "card" }, h("h3", {}, "Options"),
+        h("div", { class: "sgrid" },
+          h("div", { class: "lbl" }, "Language"), h("select", { onchange: (e) => eact("eng.opt", { key: "language", value: e.target.value }) }, E.langs.map(([k, v]) => h("option", { value: k, selected: k === E.language }, v))),
+          h("div", { class: "lbl" }, "People talking"), h("div", { class: "seg" }, [[0, "Work it out"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"], [6, "6"]].map(([v, l]) => h("button", { class: E.num_speakers === v ? "on" : "", onclick: () => eact("eng.opt", { key: "num_speakers", value: v }) }, l))),
+          h("div", { class: "lbl" }, "Names and game words"), (() => { const i = h("input", { type: "text", value: E.vocabulary, placeholder: "e.g. Clive, Valorant, Jett, clutch, ace - comma separated", style: { width: "100%" } }); i.onchange = () => eact("eng.opt", { key: "vocabulary", value: i.value }); return i; })(),
+          h("div", { class: "lbl" }, "Run on"), h("div", { class: "seg" }, [["auto", "Graphics card if possible"], ["cuda", "Graphics card"], ["cpu", "Processor (slow)"]].map(([v, l]) => h("button", { class: E.device === v ? "on" : "", onclick: () => eact("eng.opt", { key: "device", value: v }) }, l)))),
+        h("div", { class: "muted small" }, E.gpu == null ? h("a", { onclick: () => act("eng.gpu") }, "Check my graphics card") : E.gpu ? `GPU: ${E.gpu}` : "No NVIDIA GPU detected - engines will use the processor.")),
+      h("div", { class: "card" }, h("h3", {}, "Extra steps"),
+        E.steps.map((st) => h("div", { class: "sgrid", style: { margin: "4px 0" } }, h("div", { class: "lbl" }, st.label),
+          h("div", { class: "row", style: { margin: 0 } }, h("select", { onchange: async (e) => { await eact("eng.step", { key: st.key, value: e.target.value }); } }, st.options.map(([k, v]) => h("option", { value: k, selected: k === st.value }, v))),
+            st.state ? h("span", { class: "pill " + (st.state === "Installed" ? "ok" : "warn") }, st.state) : null,
+            st.state === "Not installed" ? h("button", { class: "btn small", onclick: () => eact("eng.install", { id: st.value }) }, "Install") : null))),
+        h("div", { class: "muted small" }, E.step_note)),
+      h("div", { class: "card" }, h("h3", {}, "Every engine", h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => eact("eng.install_all") }, "⬇ Install all…"), h("button", { class: "ghost", onclick: () => { showAll = !showAll; store.set("engAll", showAll); draw(); } }, showAll ? "Hide" : "Show")),
+        showAll ? h("div", { class: "englist" }, h("div", {}, E.tiers.map((t) => [h("div", { class: "muted small", style: { margin: "8px 0 4px" } }, t.label),
+          t.rows.map((r) => h("div", { class: "item" + (d && d.id === r.id ? " sel" : ""), onclick: () => { sel = r.id; draw(); } },
+            h("div", { class: "t" }, (r.in_use ? "✓ " : "") + r.name), h("span", { class: "pill " + (r.status === "Installed" || r.status === "Ready" ? "ok" : "") }, r.status),
+            h("div", { class: "m" }, (r.tested || "").split(":")[0]), h("div", { class: "m" }, [r.words, r.speakers ? "knows speakers" : ""].filter(Boolean).join(" · "))))])),
+          d ? h("div", { class: "engdet" }, h("h3", {}, d.name), d.tested ? h("p", { class: "small" }, "Our test: " + d.tested) : null, h("p", { class: "small muted" }, d.notes),
+            d.models.length ? h("div", { class: "row" }, "Model", h("select", { onchange: (e) => eact("eng.model", { id: d.id, model: e.target.value }) }, d.models.map(([k, v]) => h("option", { value: k, selected: k === d.model }, v)))) : null,
+            h("div", { class: "muted small" }, [d.gpu && `GPU memory: ${d.gpu}`, d.size && `Download: ${d.size}`, d.needs_hf && "Needs your Hugging Face token", d.langs.length && "Languages: " + d.langs.join(", ")].filter(Boolean).join(" · ")),
+            h("div", { class: "row" }, h("button", { class: "btn primary", disabled: d.in_use, onclick: async () => { await eact("eng.use", { id: d.id }); if (d.local && !d.installed && await ask("Install it?", `Install ${d.name} now? (${d.size})`, "Install")) eact("eng.install", { id: d.id }); } }, d.in_use ? "In use" : "Use this engine"),
+              d.local ? h("button", { class: "btn", onclick: () => eact("eng.install", { id: d.id }) }, d.installed ? "Reinstall" : "Install") : null,
+              d.local ? h("button", { class: "ghost", disabled: !d.installed, onclick: async () => { if (await ask("Remove it?", `Remove ${d.name}? Engines that share its files are removed too. Downloaded models are kept.`, "Remove")) eact("eng.remove", { id: d.id }); } }, "Remove") : null)) : null) : null),
+      h("div", { class: "card" }, h("h3", {}, "Keys"), E.keys.map((k) => h("div", { class: "sgrid", style: { margin: "4px 0" } }, h("div", { class: "lbl" }, k.label),
+        (() => { const i = h("input", { type: "password", placeholder: k.set ? "saved - type to replace" : "", style: { width: "100%" } }); i.onchange = () => eact("eng.key", { key: k.key, value: i.value }); return i; })())),
+        h("div", { class: "muted small" }, E.keys[0].hint)),
+      E.log.length ? h("div", { class: "card" }, h("h3", {}, "Install log"), h("pre", { class: "elog" }, E.log.join("\n"))) : null);
+  }
+  load();
+  return onSnap(() => load());
+};
+
+// ---- Settings → Folders & tools
+PAGES["settings.upkeep"] = (el) => {
+  let U = null;
+  const wrap = h("div", { class: "settings" }); el.append(wrap);
+  async function load() { U = await get("/api/upkeep").catch(() => null); if (U) draw(); }
+  const uact = async (a, args = {}) => { const r = await act(a, args); if (r && r.folders) { U = r; draw(); } };
+  function draw() {
+    fill(wrap,
+      h("div", { class: "card" }, h("h3", {}, "Folders"), Object.entries(U.folders).map(([k, v]) => h("div", { class: "row" }, h("span", { class: "lbl" }, k), h("span", { class: "muted small", style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: v }, v), h("button", { class: "ghost small", onclick: () => uact("up.folder", { path: v }) }, "Open"))),
+        h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.output") }, "Change where reels are saved…"))),
+      h("div", { class: "card" }, h("h3", {}, "FFmpeg"), h("div", { class: "muted small" }, U.ffmpeg ? `Using ${U.ffmpeg}` : "Not found."),
+        h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.ffmpeg") }, "Download / update FFmpeg"))),
+      h("div", { class: "card" }, h("h3", {}, "Back up"), h("div", { class: "muted small" }, "Every setting, look, account and Chat TTS voice in one file - handy before reinstalling or for a second PC."),
+        h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("app.backup") }, "Back up all settings…"), h("button", { class: "btn", onclick: () => act("app.restore") }, "Restore from a backup…"))),
+      h("div", { class: "card" }, h("h3", {}, "Imported clips"), h("div", { class: "muted small" }, `Reel Studio remembers ${U.imported} clip(s) it has imported so it never imports them twice.`),
+        h("div", { class: "row" }, h("button", { class: "btn", disabled: !U.imported, onclick: async () => { if (await ask("Forget them all?", "The next import could bring the same clips in again.", "Forget")) uact("up.forget"); } }, "Forget which clips were imported…"))),
+      h("div", { class: "card" }, h("h3", {}, "Help"), h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.help") }, "How to use"), h("button", { class: "btn", onclick: () => act("app.check_update") }, "Check for updates now"), h("button", { class: "ghost", onclick: () => act("app.github") }, "Reel Studio on GitHub"))));
+  }
+  load();
+};
+
 // ------------------------------------------------------------------------------------------- start
 $("#ghLink").onclick = () => act("app.github");
-$("#updateNote").onclick = () => act("app.update");
+$("#updateNote").onclick = async () => {
+  const I = await act("app.update_info"); if (!I || !I.version) return;
+  const m = modal(`Reel Studio ${I.version} is out`);
+  const off = h("input", { type: "checkbox" });
+  fill(m.body, h("div", { class: "muted small" }, "Your settings, looks, accounts and voices are kept."),
+    I.notes ? h("pre", { class: "notes" }, I.notes) : null,
+    h("label", { class: "toggle", style: { marginTop: "10px" } }, off, h("span", { class: "sw" }), "Don't check for updates any more"),
+    I.installed ? null : h("div", { class: "warn small", style: { marginTop: "6px" } }, "This copy wasn't installed with the installer, so Update now opens the download page."));
+  fill(m.foot, h("button", { class: "ghost", onclick: async () => { await act("app.update_skip", { off: off.checked }); m.close(); } }, "Skip this version"),
+    h("button", { class: "btn", onclick: async () => { if (off.checked) await act("app.update_skip", { off: true }); m.close(); } }, "Not now"),
+    h("button", { class: "btn primary", onclick: async () => { if (off.checked) await act("app.update_skip", { off: true }); m.close(); act("app.update_now"); toast("Updating - Reel Studio restarts by itself"); } }, "Update now"));
+};
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,textarea")) e.preventDefault(); });
 drawTabs();
 render();

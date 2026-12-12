@@ -50,7 +50,8 @@ export class Player {
     this.bufEl = $("div", "buf"); this.doneEl = $("div", "done");
     rail.append(this.bufEl, this.doneEl);
     this.knob = $("div", "knob"); this.tip = $("div", "tip");
-    seek.append(rail, this.knob, this.tip);
+    this.thumb = $("div", "thumbpop hidden");
+    seek.append(rail, this.knob, this.tip, this.thumb);
     this.loopBtn = btn("⟲", "Loop (repeat when it ends)", () => this.setLoop(!this.loop));
     this.speedSel = $("select", "speed");
     this.speedSel.title = "Playback speed (doesn't change the reel)";
@@ -78,6 +79,8 @@ export class Player {
   /** item: {src, alt?, title, sub, live?, map?(reelTime)->origTime, poster?} */
   load(item, autoplay = true) {
     this.item = item;
+    this.offset = 0;
+    this._loadThumbs();
     this.titleEl.textContent = item.title || "";
     this.subEl.textContent = item.sub || "";
     this.empty.classList.add("hidden");
@@ -91,8 +94,21 @@ export class Player {
     this.stage.focus({ preventScroll: true });
   }
 
+  _loadThumbs() {
+    this.thumbImg = null;
+    const it = this.item;
+    const url = it && (this.curMode === "orig" || !it.src ? it.thumbsAlt : it.thumbs);
+    if (!url) return;
+    const im = new Image();
+    im.onload = () => { if (this.item === it) this.thumbImg = im; };
+    im.src = url;
+  }
+
+  now() { return (this.offset || 0) + (this.va.currentTime || 0); }
+
   clear(text) {
     this.item = null;
+    this.offset = 0;
     for (const v of [this.va, this.vb]) { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); }
     this.titleEl.textContent = ""; this.subEl.textContent = "";
     this.empty.textContent = text || this.opts.emptyText || "Pick a clip to watch it here";
@@ -134,6 +150,7 @@ export class Player {
     const playing = !this.va.paused;
     this._setSources(k);
     this._paintMode(k);
+    this._loadThumbs();
     const to = k === "orig" && this.item.map ? this.item.map(t) : t;
     const go = () => { try { this.va.currentTime = Math.max(0, to); } catch { } this._sync(true); if (playing) this.play(); };
     if (this.va.readyState >= 1) go(); else this.va.addEventListener("loadedmetadata", go, { once: true });
@@ -155,16 +172,32 @@ export class Player {
   seekTo(t) {
     if (!this.item) return;
     const d = this._dur();
+    if (this.item.live && this.item.liveFrom && isFinite(d)) {
+      t = Math.max(0, Math.min(t, d - 0.2));
+      const local = t - (this.offset || 0);
+      if (local < 0 || local > this._bufEnd() + 0.3) {     // not made yet: start the preview again from there
+        const playing = !this.va.paused;
+        this.offset = t;
+        this.va.src = this.item.liveFrom(t); this.va.dataset.src = this.va.src;
+        this.loadingEl.classList.remove("hidden"); this.loadingEl.textContent = "Making the preview from there…";
+        if (playing || true) this.va.play().catch(() => { });
+        this._time();
+        return;
+      }
+      this.va.currentTime = local;
+      this._time();
+      return;
+    }
     if (!isFinite(d)) { t = Math.min(t, this._bufEnd()); }
     this.va.currentTime = Math.max(0, Math.min(t, isFinite(d) ? d - 0.01 : t));
     this._sync(true);
     this._time();
   }
-  skip(s) { this.seekTo(this.va.currentTime + s); this._flash((s > 0 ? "+" : "−") + Math.abs(s) + "s"); }
+  skip(s) { this.seekTo(this.now() + s); this._flash((s > 0 ? "+" : "−") + Math.abs(s) + "s"); }
   step(n) {
     if (!this.item) return;
     this.pause();
-    this.seekTo(this.va.currentTime + n / FPS);
+    this.seekTo(this.now() + n / FPS);
     this._flash(n > 0 ? "frame ▸" : "◂ frame");
   }
   setRate(r) { this.rate = r; this.va.playbackRate = this.vb.playbackRate = r; this.speedSel.value = String(r); this._flash(r + "×"); }
@@ -181,7 +214,7 @@ export class Player {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
     else this.stage.requestFullscreen().catch(() => { });
   }
-  _dur() { const d = this.va.duration; return this.item && this.item.duration && !isFinite(d) ? this.item.duration : d; }
+  _dur() { const d = this.va.duration; return this.item && this.item.duration && (!isFinite(d) || this.item.live) ? this.item.duration : d; }
   _bufEnd() { const b = this.va.buffered; return b.length ? b.end(b.length - 1) : 0; }
 
   /** keep the original in step with the reel when side by side */
@@ -202,14 +235,14 @@ export class Player {
   }
   _showBig(on) { this.bigPlay.classList.toggle("hidden", !on || !this.item); }
   _time() {
-    const t = this.item ? this.va.currentTime : 0, d = this.item ? this._dur() : 0;
+    const t = this.item ? this.now() : 0, d = this.item ? this._dur() : 0;
     const live = this.item && this.item.live && !isFinite(this.va.duration);
     this.timeEl.textContent = `${fmt(t)} / ${isFinite(d) && d ? fmt(d) : live ? "preview" : "0:00.0"}`;
     const D = isFinite(d) && d > 0 ? d : Math.max(this._bufEnd(), t, 0.001);
     const pct = Math.min(100, (t / D) * 100);
     this.doneEl.style.width = pct + "%";
     this.knob.style.left = pct + "%";
-    this.bufEl.style.width = Math.min(100, (this._bufEnd() / D) * 100) + "%";
+    this.bufEl.style.width = Math.min(100, ((this.offset || 0) + this._bufEnd()) / D * 100) + "%";
     this.playBtn.textContent = this.item && !this.va.paused ? "❚❚" : "▶";
   }
 
@@ -244,7 +277,17 @@ export class Player {
       const d = this._dur();
       return { f, t: f * (isFinite(d) && d > 0 ? d : this._bufEnd()) };
     };
-    this.seek.addEventListener("mousemove", (e) => { const { f, t } = at(e); this.tip.style.left = f * 100 + "%"; this.tip.textContent = fmt(t); });
+    this.seek.addEventListener("mousemove", (e) => {
+      const { f, t } = at(e); this.tip.style.left = f * 100 + "%"; this.tip.textContent = fmt(t);
+      const im = this.thumbImg;
+      if (im) {
+        const i = Math.max(0, Math.min(59, Math.floor(f * 60))), w = im.naturalWidth / 10, hh = im.naturalHeight / 6;
+        Object.assign(this.thumb.style, { width: w + "px", height: hh + "px", left: f * 100 + "%", backgroundImage: `url("${im.src}")`,
+          backgroundPosition: `-${(i % 10) * w}px -${Math.floor(i / 10) * hh}px`, bottom: "40px" });
+        this.thumb.classList.remove("hidden");
+      }
+    });
+    this.seek.addEventListener("mouseleave", () => this.thumb.classList.add("hidden"));
     this.seek.addEventListener("mousedown", (e) => {
       if (!this.item) return;
       const wasPlaying = !v.paused;

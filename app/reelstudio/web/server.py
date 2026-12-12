@@ -2,7 +2,7 @@
 
 The engine is the same Python that has always run Reel Studio (clips, captions, renders, posting, Chat TTS);
 it keeps running with its classic window hidden. The new window is a web page that asks this server for data
-and tells it what to do. Anything the new window doesn't have yet opens the classic window at that place.
+and tells it what to do. A few step-by-step helpers still open as their own small windows.
 
 Only reachable from this PC (127.0.0.1) and only with the session token the new window is given."""
 import json
@@ -23,6 +23,7 @@ from ..util import log
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 WAVES = {}
+STILL_SEM = threading.Semaphore(2)
 PROXY_LOCK = {}
 
 
@@ -58,6 +59,12 @@ class Bridge:
         if "err" in box:
             raise RuntimeError(box["err"])
         return box.get("ok")
+
+    def nav(self, page, sub=None, **args):
+        """Ask the open page to go somewhere (e.g. a review that's ready)."""
+        self.nav_n = getattr(self, "nav_n", 0) + 1
+        self.last_nav = {"n": self.nav_n, "page": page, "sub": sub, "args": args}
+        self.bump()
 
     def bump(self):
         with self.cond:
@@ -123,8 +130,9 @@ def snapshot(app):
     from ..ui import theme
     return {"jobs": jobs, "projects": rows, "theme": theme.resolve(app.settings.get("theme")),
             "palette": dict(theme.current), "version": VERSION,
+            "status": app.status_var.get() if getattr(app, "status_var", None) else "",
             "update": (app.corner.info or {}).get("version") if getattr(app, "corner", None) and
-            app.corner.info and app.corner.upd.winfo_ismapped() else ""}
+            app.corner.info else ""}
 
 
 def home_state(app):
@@ -212,6 +220,66 @@ def settings_state(app):
     return {"values": {k: s.get(k) for k in SETTINGS_KEYS}, "themes": theme.NAMES, "palettes": pals,
             "output_dir": s.get("output_dir"), "gemini": bool(s.api_key("gemini")), "version": VERSION}
 
+
+
+# ---------------------------------------------------------------------------- Compare
+def compare_variants(app, p, mode):
+    from .. import presets, sticky
+    from ..captions import STYLE_NOTES
+    from ..ui.compare import SPEEDS
+    if mode == "looks":
+        default = app.settings.get("default_preset")
+        return [{"tag": pr["letter"], "star": pr["letter"] == default, "name": pr["name"],
+                 "note": sticky.short_note(pr.get("settings") or {}, app.styles), "key": pr["letter"],
+                 "changes": sticky.changes_for({"preset": pr["letter"], "platform": "youtube"}, p)}
+                for pr in presets.load()]
+    if mode == "styles":
+        return [{"tag": str(i + 1), "name": st["name"].split(" (")[0], "note": STYLE_NOTES.get(st["id"], ""),
+                 "key": st["id"], "changes": {"style_id": st["id"], "captions_on": True}}
+                for i, st in enumerate(app.styles)]
+    return [{"tag": str(i + 1), "name": name, "note": note, "key": str(sp), "changes": {"edit.speed": sp}}
+            for i, (sp, name, note) in enumerate(SPEEDS)]
+
+
+def compare_state(app, pid, mode):
+    ready = [p for p in app.projects.values() if (p.get("status") or {}).get("captions") == "done"
+             and (p.get("transcript") or {}).get("words")]
+    ready.sort(key=lambda p: -(p.get("added") or 0))
+    pid = pid if pid in [p["id"] for p in ready] else (ready[0]["id"] if ready else None)
+    out = {"clips": [{"id": p["id"], "name": p["name"][:60]} for p in ready], "pid": pid, "mode": mode,
+           "default": app.settings.get("default_preset") or ""}
+    if pid:
+        p = app.projects[pid]
+        out["variants"] = [{k: v for k, v in x.items() if k != "changes"} for x in compare_variants(app, p, mode)]
+    return out
+
+
+def compare_changes(app, pid, mode, key):
+    p = app.projects[pid]
+    return next(x["changes"] for x in compare_variants(app, p, mode) if str(x["key"]) == str(key))
+
+
+def compare_use(app, pid, mode, key):
+    from .. import presets
+    if mode == "looks":
+        app.settings.set("default_preset", key)
+        app.accounts_tab.refresh()
+        app.look.refresh()
+        return "★ New reels now use this look."
+    letter = app.settings.get("default_preset") or (presets.load()[0]["letter"])
+    items = presets.load()
+    for x in items:
+        if x["letter"] == letter:
+            st = dict(x.get("settings") or {})
+            if mode == "styles":
+                st["style_id"] = key
+            else:
+                st["speed"] = str(key)
+            x["settings"] = st
+            x["edited"] = True
+    presets.save(items)
+    app.look.refresh()
+    return f"Saved in your ★ look ({letter})."
 
 
 # ---------------------------------------------------------------------------- Edit
@@ -640,7 +708,11 @@ def _account(app, aid):
 
 # ---------------------------------------------------------------------------- actions (on the Tk thread)
 def _classic(app, tab=None):
-    """Bring up the classic window (at a tab) for things the new window doesn't do yet."""
+    """Old entry point: show the page for it in the new window (the classic window stays hidden)."""
+    if getattr(app, "web", None):
+        if tab:
+            app.show_tab(tab)
+        return True
     root = app.root
     root.deiconify()
     root.lift()
@@ -683,6 +755,9 @@ def do_action(app, name, a, s_bridge=None):
     if name == "home.link":
         app.open_link(a.get("link", ""))
         return True
+    if name == "home.files":
+        popup(app, app.add_clips_dialog)
+        return True
     if name == "home.get":
         h.start(bool(h.and_post.get()))
         return True
@@ -696,8 +771,9 @@ def do_action(app, name, a, s_bridge=None):
         popup(app, lambda: app.stream_watch.collect_now(h.channel.get().strip() or None))
         return True
     if name == "streams.review":
-        from ..ui.vod_review import VodReview
-        popup(app, lambda: VodReview(app, a["vod"], tab=a.get("tab", "best"), count=10))
+        from . import review
+        review.vod_open(app, a["vod"], 10)
+        s_bridge.nav("clips", "review", mode="vod", vid=a["vod"]["id"], tab=a.get("tab", "best"))
         return True
     if name == "streams.find":
         opts = {"source": "vods", "channel": a["vod"]["channel"], "hours": 24 * 60, "limit": int(a.get("n", 5)),
@@ -796,6 +872,35 @@ def do_action(app, name, a, s_bridge=None):
         keys[a["name"]] = (a.get("value") or "").strip()
         app.settings.set("api_keys", keys)
         return settings_state(app)
+    if name == "app.update_info":
+        info = app.corner.info or {}
+        raw = info.get("notes", "")
+        if "**New in this version**" in raw:
+            raw = raw.split("**New in this version**", 1)[1]
+        notes = "\n".join(ln.replace("**", "") for ln in raw.splitlines() if ln.strip())[:1500]
+        return {"version": info.get("version"), "notes": notes, "installed": __import__(
+            "reelstudio.updates", fromlist=["x"]).installed()}
+    if name == "app.update_now":
+        app.corner.update()
+        return True
+    if name == "app.update_skip":
+        if a.get("off"):
+            app.settings.set("update_check", False)
+        else:
+            app.settings.set("update_skip", (app.corner.info or {}).get("version"))
+        app.corner.upd.pack_forget() if hasattr(app.corner.upd, "pack_forget") else None
+        app.corner.info = None
+        return True
+    if name == "app.check_update":
+        app.corner.check(quiet=False)
+        return True
+    if name == "open.url":
+        from ..util import open_path
+        url = a.get("url", "")
+        if not url.startswith("https://"):
+            raise ValueError("only web links")
+        open_path(url)
+        return True
     if name == "app.update":
         popup(app, app.corner.popup)
         return True
@@ -868,9 +973,39 @@ def do_action(app, name, a, s_bridge=None):
     if name == "edit.write" and p:
         _write_text(app, pid, s_bridge)
         return True
+    if name.startswith("style."):
+        from . import styles_web
+        return styles_web.action(app, name, a)
+    if name.startswith("eng."):
+        from . import settings_web
+        return settings_web.engines_action(app, s_bridge, name, a)
+    if name.startswith("up."):
+        from . import settings_web
+        return settings_web.upkeep_action(app, name, a)
+    if name.split(".")[0] in ("ttsset", "lib", "pack", "ttstool"):
+        from . import tts_web
+        return tts_web.action(app, name, a)
+    if name.split(".")[0] in ("post", "signin", "sticky"):
+        from . import dialogs
+        return dialogs.action(app, s_bridge, name, a)
+    if name.startswith("rs."):
+        from . import review
+        return review.stream_action(app, name, a)
+    if name.startswith("vod."):
+        from . import review
+        return review.vod_action(app, name, a, s_bridge)
+    if name.startswith("tests."):
+        from . import tests
+        return tests.action(app, s_bridge, name, a)
     if name.startswith("tts."):
         return tts_action(app, name, a)
     # ---- upload
+    if name == "compare.use":
+        return {"note": compare_use(app, a["pid"], a["mode"], a["key"])}
+    if name == "compare.video":
+        {"looks": app.render_every_preset, "styles": app.render_every_style,
+         "speeds": app.render_every_speed}[a["mode"]](a["pid"])
+        return True
     if name == "upload.tick":
         app.accounts_tab._toggle(a["id"])
         return upload_state(app)
@@ -952,14 +1087,19 @@ def do_action(app, name, a, s_bridge=None):
 
 # ---------------------------------------------------------------------------- the server
 class Server:
-    def __init__(self, app):
+    def __init__(self, app, token=None):
         self.app = app
         self.bridge = Bridge(app)
-        self.token = secrets.token_urlsafe(16)
+        self.token = token or secrets.token_urlsafe(16)
         self.httpd = None
         self.port = 0
         self._wrap()
         hook_tts(app, self.bridge)
+        from . import settings_web
+        settings_web.hook_engine_log(app, self.bridge)
+        self._route_windows()
+        from . import tests
+        tests.load_saved()
         self._tidy_proxies()
 
     def _wrap(self):
@@ -981,6 +1121,56 @@ class Server:
                     return r
                 setattr(app, name, wrapped)
         self._tick()
+
+    def _route_windows(self):
+        """Things that used to open a classic window open the matching page here instead."""
+        b, app = self.bridge, self.app
+        from ..ui import stream_review as srm, vod_review as vrm, streams as stm
+
+        def stream_review(app_, sid=None):
+            b.nav("clips", "review", mode="stream", sid=sid)
+
+        def vod_review(app_, vod, tab="best", count=10):
+            from . import review
+            review.vod_open(app, vod, count)
+            b.nav("clips", "review", mode="vod", vid=vod["id"], tab=tab)
+        srm.StreamReview = stream_review
+        app.compare_window = lambda mode="looks", pid=None: b.nav("clips", "look", compare={"mode": mode, "pid": pid})
+        from ..ui import dialogs as dlg
+        dlg.PostDialog = lambda app_, pids: b.nav(None, None, modal="post", pids=list(pids))
+
+        class AddAccount:     # opened from old code paths: show the new window's sign-in box instead
+            def __init__(self, app_, platform=None, account=None):
+                self.account = account
+                b.nav(None, None, modal="signin", account=account and {"id": account["id"], "label": account["label"]})
+
+            def open(self):
+                pass
+        dlg.AddAccountDialog = AddAccount
+        from ..ui import tab_accounts as tacc, tab_ab as tab
+        tacc.AddAccountDialog = AddAccount
+        tab.AddAccountDialog = AddAccount
+        orig_show = app.show_tab
+        WHERE = {"styles": ("clips", "look", {"lookmode": "styles"}), "presets": ("clips", "look", {"lookmode": "looks"}),
+                 "look": ("clips", "look", {}), "home": ("clips", "home", {}), "clips": ("clips", "home", {}),
+                 "edit": ("clips", "edit", {}), "upload": ("clips", "upload", {}), "accounts": ("clips", "upload", {}),
+                 "ab": ("clips", "upload", {}), "engines": ("settings", "engines", {}), "settings": ("settings", "general", {}),
+                 "tts": ("tts", None, {})}
+
+        def show_tab(key):
+            if key in WHERE:
+                page, sub, args = WHERE[key]
+                b.nav(page, sub, **args)
+            orig_show(key)
+            if key in getattr(app, "windows", {}) and key not in WHERE:
+                try:
+                    app.windows[key].attributes("-topmost", True)
+                    app.windows[key].after(400, lambda: app.windows[key].attributes("-topmost", False))
+                except Exception:
+                    pass
+        app.show_tab = show_tab
+        vrm.VodReview = vod_review
+        stm.__dict__["VodReview"] = vod_review
 
     def _tidy_proxies(self):
         d = paths.LOCAL_DIR / "proxies"
@@ -1074,6 +1264,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         path = u.path
+        if path == "/ping":            # the "Starting…" screen asks this until the engine is up
+            return self._send(200, "ok", "text/plain", {"Access-Control-Allow-Origin": "*"})
         if path in ("/", "/index.html"):
             if not self._ok_token(q):
                 return self._send(403, "Open Reel Studio from its icon.", "text/plain")
@@ -1096,6 +1288,7 @@ class Handler(BaseHTTPRequestHandler):
                 v = s.bridge.wait(since, 20) if since >= 0 else s.bridge.version
                 data = s.bridge.call(lambda: snapshot(s.app))
                 data["v"] = v
+                data["nav"] = getattr(s.bridge, "last_nav", None)
                 return self._send(200, data)
             if path == "/api/home":
                 return self._send(200, s.bridge.call(lambda: home_state(s.app)))
@@ -1106,6 +1299,47 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, s.bridge.call(lambda: edit_state(s.app, pid)) or {"none": True})
             if path == "/api/wave":
                 return self._wave(q.get("pid", [""])[0])
+            if path == "/api/review/stream":
+                from . import review
+                sid = q.get("sid", [""])[0]
+                return self._send(200, s.bridge.call(lambda: review.stream_state(s.app, sid)))
+            if path == "/api/review/vod":
+                from . import review
+                vid, g = q.get("vid", [""])[0], q.get("graph", [""])[0] == "1"
+                return self._send(200, s.bridge.call(lambda: review.vod_state(s.app, vid, g)))
+            if path == "/api/review/zoom":
+                from . import review
+                vid, at = q.get("vid", [""])[0], float(q.get("at", ["0"])[0])
+                return self._send(200, s.bridge.call(lambda: review.vod_zoom(s.app, vid, at)))
+            if path == "/api/review/vods":
+                from . import review
+                return self._send(200, {"open": [{"vod": V["vod"], "busy": V["busy"]} for V in review.VODS.values()]})
+            if path == "/api/compare":
+                pid, mode = q.get("pid", [""])[0], q.get("mode", ["looks"])[0]
+                return self._send(200, s.bridge.call(lambda: compare_state(s.app, pid, mode)))
+            if path == "/api/tests":
+                from . import tests
+                args = {k: v[0] for k, v in q.items()}
+                return self._send(200, s.bridge.call(lambda: dict(tests.state(s.app, args),
+                                                                  summary=tests.summary(s.app))))
+            if path == "/api/styles":
+                from . import styles_web
+                sid = q.get("id", [""])[0]
+                return self._send(200, s.bridge.call(lambda: styles_web.state(s.app, sid)))
+            if path == "/api/engines":
+                from . import settings_web
+                return self._send(200, s.bridge.call(lambda: settings_web.engines_state(s.app)))
+            if path == "/api/upkeep":
+                from . import settings_web
+                return self._send(200, s.bridge.call(lambda: settings_web.upkeep_state(s.app)))
+            if path == "/api/tts/settings":
+                from . import tts_web
+                return self._send(200, s.bridge.call(lambda: tts_web.settings_state(s.app.tts)))
+            if path == "/api/tts/library":
+                from . import tts_web
+                a = {k: v[0] for k, v in q.items()}
+                return self._send(200, s.bridge.call(lambda: tts_web.library_state(
+                    s.app.tts, a.get("q", ""), int(a.get("lang", 0)), int(a.get("kind", 0)), int(a.get("avail", 0)))))
             if path == "/api/tts":
                 since = int(q.get("since", ["0"])[0])
                 return self._send(200, s.bridge.call(lambda: tts_state(s.app, since)))
@@ -1128,6 +1362,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"vods": vods, "channel": importer.channel_name(ch)})
             if path == "/api/still":
                 return self._still(q)
+            if path == "/api/thumbs":
+                f = self._thumbs(q.get("pid", [""])[0], q.get("kind", ["reel"])[0])
+                return self._send(200, f.read_bytes(), "image/jpeg") if f else self._send(404, {"error": "none"})
             if path == "/proxy.mp4":
                 f = self._make_proxy(q.get("pid", [""])[0])
                 return self._media(str(f)) if f else self._send(404, {"error": "no clip"})
@@ -1239,6 +1476,42 @@ class Handler(BaseHTTPRequestHandler):
             tmp.replace(out)
             return out
 
+    # -------------------------------------------------------------- little pictures for the seek bar
+    def _thumbs(self, pid, kind):
+        """60 frames of the reel (or the source) in one 10x6 picture: the seek bar shows the one under the mouse."""
+        s = self.server_ref
+        p = s.bridge.call(lambda: s.app.projects.get(pid))
+        if not p:
+            return None
+        if kind == "reel":
+            src = p.get("output")
+            if not src or not os.path.exists(src):
+                return None
+            src = Path(src)
+        else:
+            src = self._make_proxy(pid)
+            if not src:
+                return None
+        st = src.stat()
+        out = paths.WORK_DIR / "thumbs" / f"{pid}-{kind}-{int(st.st_mtime)}-{st.st_size}.jpg"
+        if out.exists():
+            return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        import subprocess
+        from .. import ffmpeg_tools
+        dur = float(p["info"].get("duration") or 30)
+        if kind == "reel":
+            try:
+                dur = float(ffmpeg_tools.probe(str(src)).get("duration") or dur)
+            except Exception:
+                pass
+        w = 108 if kind == "reel" else 192
+        cmd = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-vf",
+               f"fps=60/{max(1.0, dur):.3f},scale={w}:-2,tile=10x6", "-frames:v", "1", "-q:v", "5", str(out)]
+        with STILL_SEM:
+            subprocess.run(cmd, capture_output=True, creationflags=0x08000000 if os.name == "nt" else 0, timeout=120)
+        return out if out.exists() else None
+
     # -------------------------------------------------------------- the clip's sound wave (for the timeline)
     def _wave(self, pid):
         s = self.server_ref
@@ -1267,7 +1540,11 @@ class Handler(BaseHTTPRequestHandler):
                 p = app.look._base()[0]
             return copy.deepcopy(p)
         p = s.bridge.call(base)
-        if vals is None:
+        if q.get("cmode", [""])[0]:
+            from .. import ab as ab_mod
+            ch = s.bridge.call(lambda: compare_changes(s.app, pid, q["cmode"][0], q.get("ckey", [""])[0]))
+            vp = ab_mod.apply(p, ch)
+        elif vals is None:
             vp = p
         else:
             acc = {"platform": "youtube", "sticky": dict(_look_settings(vals), enabled=True)}
@@ -1275,14 +1552,19 @@ class Handler(BaseHTTPRequestHandler):
         words = [w for w in (vp.get("transcript") or {}).get("words") or [] if w.get("type", "word") == "word"]
         t = float(q.get("at", [""])[0] or 0) or (max(float(words[len(words) // 4]["s"]) + 0.3, 1.0)
                                                   if words else 3.0)
+        if q.get("nth", [""])[0] and words:
+            k = int(q["nth"][0])
+            t = float(words[(len(words) // 6 * k + len(words) // 4) % len(words)]["s"]) + 0.3
         if q.get("src", [""])[0]:                     # a moment of the source clip (render_still works in those)
             t = float(q["src"][0])
         t = max(0.0, min(t, float(vp["info"]["duration"]) - 0.1))
         out = paths.WORK_DIR / f"webstill-{secrets.token_hex(4)}.jpg"
         png = out.with_suffix(".png")
-        render.render_still(vp, t, png, s.app.styles)
+        with STILL_SEM:
+            render.render_still(vp, t, png, s.app.styles)
         from PIL import Image
-        Image.open(png).convert("RGB").resize((540, 960)).save(out, quality=88)
+        size = (270, 480) if q.get("small", [""])[0] else (540, 960)
+        Image.open(png).convert("RGB").resize(size).save(out, quality=86)
         data = out.read_bytes()
         for f in (out, png):
             f.unlink(missing_ok=True)
@@ -1303,17 +1585,21 @@ class Handler(BaseHTTPRequestHandler):
         if vals:
             acc = {"platform": "youtube", "sticky": dict(_look_settings(json.loads(vals)), enabled=True)}
             p = ab.apply(p, sticky.changes_for(acc, p))
+        if q.get("cmode", [""])[0]:
+            ch = s.bridge.call(lambda: compare_changes(s.app, pid, q["cmode"][0], q.get("ckey", [""])[0]))
+            p = ab.apply(p, ch)
         settings = dict(s.app.settings.data, save_srt=False, loudnorm=False, fps="30")
         live = render.render(p, None, settings, s.app.styles, live_size=(540, 960))
         try:
-            base = live["args"](0)
+            t0 = max(0.0, float(q.get("from", ["0"])[0] or 0))
+            base = live["args"](t0)
             cmd = base[:-5]                       # drop "-f rawvideo -pix_fmt rgb24 -"
             fc = cmd.index("-filter_complex")
             n_in = cmd[:fc].count("-i")
             if "-an" in cmd:
                 cmd.remove("-an")
             if live.get("wav"):
-                cmd[fc:fc] = ["-i", live["wav"]]
+                cmd[fc:fc] = ["-i", live["wav"]]     # (an "-ss" at the end seeks the picture and the sound together)
                 cmd += ["-map", f"{n_in}:a", "-shortest"]
             enc = ffmpeg_tools.pick_encoder(settings.get("encoder", "auto"))
             venc = (["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "vbr", "-cq", "26"]
