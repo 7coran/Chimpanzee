@@ -239,11 +239,10 @@ CLIPS VIEWERS MAKE DURING YOUR STREAM
 -------------------------------------
 While Chat TTS is connected, Reel Studio checks every 2 minutes whether you're live.
 When the stream ends it downloads the clips viewers made during it, makes their reels
-(nothing is posted) and opens "Clips from your stream": watch each reel, tick the good
+(nothing is posted) and opens "Stream clips": watch each reel, tick the good
 ones, tick the accounts, press "Post ticked". "Remove the unticked clips" tidies up.
-Chat TTS -> Live: "Get this stream's clips now" grabs them any time (mid-stream too),
-"Review stream clips..." reopens the list, and "Gather clips when my stream ends" turns
-it off. If Reel Studio was closed before the stream ended, it catches up next time.
+Chat TTS -> Live: "Stream clips..." looks for new clips any time (mid-stream too) and
+opens the list; "Gather them when my stream ends" turns the automatic check off. If Reel Studio was closed before the stream ended, it catches up next time.
 
 
 ACCOUNTS AND POSTING

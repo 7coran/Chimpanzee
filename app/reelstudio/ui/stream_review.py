@@ -124,10 +124,11 @@ class StreamWatcher:
             if not sess["pids"]:
                 app.status("No clips have been made in this stream yet." if not ended_now else
                            "Stream ended - nobody made a clip this time.")
+                if app.settings.get("stream_sessions") and any(x["pids"] for x in sessions):
+                    StreamReview(app)  # show earlier streams' clips instead
                 return
             app.status(f"{new} new clip(s), {len(sess['pids'])} to review. Their reels are being made now.")
-            if new or not ended_now:
-                StreamReview(app, sess["id"])
+            StreamReview(app, sess["id"])
 
         app.jobs.submit("import", f"Gathering clips from {ch}'s stream", work, on_done=done,
                         on_error=lambda j, e: app.error("Couldn't get the stream's clips", e))

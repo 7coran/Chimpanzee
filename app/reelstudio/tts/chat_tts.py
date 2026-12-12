@@ -130,6 +130,30 @@ DATA_FILE = os.path.join(DATA_DIR, "chat_tts_data.json")
 VOICES_DIR = os.path.join(DATA_DIR, "voices")
 
 
+def bring_over_standalone():
+    """Inside Reel Studio: if the separate Chat TTS app's settings never made it to the settings folder
+    (very old versions kept them next to the app), copy them over once - voices, viewers and all."""
+    if os.path.exists(DATA_FILE):
+        return
+    home = os.path.expanduser("~")
+    roots = [os.path.join(home, *d.split("/")) for d in ("Downloads", "Documents", "Desktop", "OneDrive/Documents",
+                                                          "OneDrive/Desktop")]
+    roots.append(os.path.join(os.environ.get("LOCALAPPDATA", home), "Programs"))
+    for root in roots:
+        for sub in ("Chat TTS/app", "Chat TTS", "Chat-TTS/app", "Chat-TTS", "ChatTTS/app", "ChatTTS"):
+            old = os.path.join(root, *sub.split("/"))
+            if not os.path.isfile(os.path.join(old, "chat_tts_data.json")):
+                continue
+            try:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                shutil.copy2(os.path.join(old, "chat_tts_data.json"), DATA_FILE)
+                if os.path.isdir(os.path.join(old, "voices")) and not os.path.exists(VOICES_DIR):
+                    shutil.copytree(os.path.join(old, "voices"), VOICES_DIR)
+            except OSError:
+                write_error_log("Couldn't bring over the old Chat TTS settings")
+            return
+
+
 def move_old_data():
     """Earlier versions kept everything in the app folder - move it to the settings folder once."""
     if os.path.abspath(DATA_DIR) == os.path.abspath(APP_DIR):
@@ -1731,6 +1755,8 @@ class App:
         self.host = host
         self.embedded = host is not None
         self.parent = parent or root
+        if self.embedded:
+            bring_over_standalone()
         self.data = load_data()
         self.s = self.data["settings"]
         self.events = queue.Queue()
@@ -1950,14 +1976,11 @@ class App:
             cc.pack(side="left", padx=(10, 12))
             Tip(cc, "Checks every 2 minutes whether you're live. When the stream ends it downloads the clips viewers "
                     "made, makes their reels (nothing is posted) and opens them for you to review.")
-            review = ttk.Button(row, text="Review stream clips…", command=self.host.review_stream_clips)
-            review.pack(side="left")
-            Tip(review, "The clips viewers made during your streams: watch the reels, tick the good ones, post them")
-            grab = ttk.Button(row, text="Get them now", command=lambda: self.host.stream_watch.collect_now(
+            review = ttk.Button(row, text="Stream clips…", command=lambda: self.host.stream_watch.collect_now(
                 self.channel_var.get().strip() or self.s.get("channel")))
-            grab.pack(side="left", padx=6)
-            Tip(grab, "While connected, Reel Studio does this by itself when your stream ends. This button grabs "
-                      "the clips made so far (or from your last stream) right now.")
+            review.pack(side="left")
+            Tip(review, "Looks for new clips from this stream (or your last one), then opens them: watch the reels, "
+                        "tick the good ones, post them")
 
         controls = ttk.Frame(tab)
         controls.pack(fill="x", pady=(12, 6))
