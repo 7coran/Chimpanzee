@@ -22,7 +22,7 @@ def install(app):
         keyer.install(on_line=lambda m: job.update(None, m[:120]), cancel=job.cancel)
 
     app.jobs.submit("install", "Downloading CorridorKey (green screen remover)", work,
-                    on_done=lambda j: app.status("CorridorKey is ready - turn on 'Remove green screen' in Edit."),
+                    on_done=lambda j: app.status("CorridorKey is ready - turn on 'Remove green screen' in the Editor."),
                     on_error=lambda j, e: app.error("CorridorKey download failed", e))
 
 
