@@ -8,11 +8,11 @@
 
 **New in this version**
 
-- **New window.** Reel Studio now opens in a new, faster window (built with Tauri). Home, Look and Settings are in it. Chat TTS, Edit and Upload open in the classic window for now and work as before.
-- **New player.** Click the video to play or pause, double-click for full screen. Drag the bar to seek (hover shows the time). Frame by frame with `,` and `.`, speed 0.25×-2×, loop, volume.
-  - **Reel / Original / Side by side:** the original follows the reel through its cuts.
-  - **Preview** plays a reel straight away without making it.
-  - **Look → Play it** plays a look with sound.
-- Keys: Space/K play, J/L ±5 s, arrows ±2 s (Shift ±10), F full screen, M mute, 0-9 jump. ↑/↓ change the volume in the player, or move through My clips; Delete removes.
-- Tidier Get clips on smaller screens; bigger player.
-- To go back to the classic window: Settings → "Use this new window" off (takes effect next start). If the new window can't open, the classic one opens by itself.
+- **Everything is in the new window now.**
+  - **Chat TTS:** connect, pause, skip, volume and the live chat. Voices: hear, default, switch off. Viewers: pick a voice, mute, spotlight.
+  - **Edit:** the clip plays right in the editor. Drag the face and gameplay boxes over it; trim on a timeline with the sound wave and every word. The reel preview updates as you go, or plays with sound.
+  - **Upload:** tick accounts, pick a look per account, posting options and A/B tests.
+- **The original looks are back.** Light, Dark and Windows 98 look like the old app: square corners, real tick boxes, and bevelled buttons in 98. Neon, Purple, Paper and Terminal keep the new style, each with its own touches.
+- Any clip plays and scrubs smoothly, including Twitch's HEVC clips: a light copy is made the first time you open it.
+- Dialogs (add account, post, A/B, stream review) open on their own without the classic window behind them.
+- Small things: double-click a clip in My clips to edit it; the Edit button opens the new editor; speech engines can be tested and installed from Settings.

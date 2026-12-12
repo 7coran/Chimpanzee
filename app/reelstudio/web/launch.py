@@ -30,6 +30,9 @@ def start(app):
     app.web = srv
     root = app.root
     root.withdraw()
+    # dialogs normally sit on top of the (now hidden) classic window, which would hide them too: let them stand alone
+    import tkinter as tk
+    tk.Wm.wm_transient = tk.Wm.transient = lambda self, master=None: None
     root.protocol("WM_DELETE_WINDOW", root.withdraw)      # the classic window just hides while the new one is open
 
     if os.environ.get("REELSTUDIO_WEB") == "browser":    # for testing: any browser

@@ -22,6 +22,8 @@ from .. import VERSION, paths
 from ..util import log
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
+WAVES = {}
+PROXY_LOCK = {}
 
 
 class Bridge:
@@ -211,6 +213,431 @@ def settings_state(app):
             "output_dir": s.get("output_dir"), "gemini": bool(s.api_key("gemini")), "version": VERSION}
 
 
+
+# ---------------------------------------------------------------------------- Edit
+def edit_state(app, pid):
+    from .. import edit as edit_mod, project as projmod
+    from ..captions import HOOK_STYLES, STYLE_NOTES
+    from ..layout import CAPTION_POSITIONS, GAME_MODES, LAYOUTS, SPLITS, panel_aspect
+    p = app.projects.get(pid)
+    if not p:
+        return None
+    lay = p["layout"]
+    an = p.get("analysis") or {}
+    tr = p.get("transcript") or {}
+    words = tr.get("words") or []
+    spk = tr.get("speakers") or {}
+    ed = edit_mod.settings_of(p)
+    segs = edit_mod.segments(p)
+    lines = []
+    for i, idxs in enumerate(projmod.transcript_lines(p) if words else []):
+        ws = [words[k] for k in idxs]
+        sid = ws[0].get("spk")
+        lines.append({"i": i, "t": float(ws[0]["s"]), "e": float(ws[-1]["e"]), "spk": sid,
+                      "name": (spk.get(sid) or {}).get("name", sid), "text": " ".join(w["w"] for w in ws)})
+    ratio = float(lay.get("ratio", 0.4))
+    st = p.get("status") or {}
+    face_msg = {"found": "Face found" + (" inside a webcam overlay." if an.get("cam_rect") else "."),
+                "missing": "No face found. Drag the yellow box onto the facecam.",
+                "running": "Looking for the face…", "failed": "Face search failed - drag the box by hand."}.get(st.get("face"), "")
+    if lay.get("face_manual"):
+        face_msg = "Face box set by hand."
+    from ..engines.registry import info as eng_info
+    trim = p.get("trim") or [0, None]
+    return {
+        "id": pid, "name": p["name"], "source": str(p["source"]), "w": p["info"]["width"], "h": p["info"]["height"],
+        "dur": float(p["info"]["duration"]), "trim": [float(trim[0] or 0), float(trim[1]) if trim[1] else None],
+        "layout": {k: lay.get(k) for k in ("type", "game_mode", "face_box", "game_box", "face_index", "face_follow",
+                                           "game_region", "face_manual", "game_manual")} | {
+            "ratio": min(SPLITS, key=lambda k: abs(k - ratio)), "track": bool(lay.get("face_track")),
+            "face_path": lay.get("face_track")},
+        "aspect": {"face": panel_aspect(lay["type"], ratio, "face"),
+                   "game": panel_aspect(lay["type"], ratio, "game") if lay.get("game_mode") != "fit_blur" else None},
+        "cover": projmod.lay_avoid(p), "cover_on": bool(p.get("cover_old_captions", False)),
+        "burned": bool(an.get("burned_captions")),
+        "regions": [{"label": r["label"], "rect": r["rect"], "kind": r["kind"]} for r in an.get("regions") or []],
+        "faces": len(an.get("faces") or []), "face_msg": face_msg,
+        "style_id": p.get("style_id") or "bold_pop", "caption_pos": p.get("caption_pos", "split"),
+        "captions_on": bool(p.get("captions_on", True)),
+        "engine": (f"Made with {eng_info(tr.get('engine')).get('name', tr.get('engine', '?'))}" +
+                   (f" · language: {tr.get('language')}" if tr.get("language") else "")) if words else "No captions yet.",
+        "speakers": [{"id": k, "name": v.get("name", k), "color": v.get("color", "#FFFFFF"),
+                      "n": sum(1 for w in words if w.get("spk") == k)} for k, v in spk.items()],
+        "words": [{"s": round(float(w["s"]), 3), "e": round(float(w["e"]), 3), "w": w.get("w", ""), "spk": w.get("spk"),
+                   "type": w.get("type", "word")} for w in words],
+        "lines": lines, "segs": [[round(a, 3), round(b, 3)] for a, b in segs],
+        "reel_len": edit_mod.duration(segs) / (float(ed.get("speed") or 1) or 1),
+        "edit": {k: ed.get(k) for k in ("hook_text", "hook_style", "hook_dur", "tight", "cut_pauses", "pause", "cold_open",
+                                        "speed")},
+        "title": p.get("title") or "", "caption_text": p.get("caption_text") or "", "hashtags": p.get("hashtags") or "",
+        "ai_note": AI_NOTES.get(pid, ""),
+        "undo": len(app.edit.undo_stack) if app.edit.pid == pid else 0,
+        "redo": len(app.edit.redo_stack) if app.edit.pid == pid else 0,
+        "choices": {"layouts": LAYOUTS, "splits": {str(k): v for k, v in SPLITS.items()}, "game_modes": GAME_MODES,
+                    "positions": CAPTION_POSITIONS, "hook_styles": HOOK_STYLES,
+                    "styles": [{"id": x["id"], "name": x["name"], "note": STYLE_NOTES.get(x["id"], "")} for x in app.styles]},
+    }
+
+
+def edit_set(app, pid, ch):
+    """Apply changes from the editor, with the same side effects as the classic editor's controls."""
+    from .. import project as projmod
+    p = app.projects[pid]
+    lay = p["layout"]
+    ed = p.setdefault("edit", {})
+    analyse = False
+    for k, v in ch.items():
+        if k in ("type", "ratio", "game_mode"):
+            lay["auto"] = False
+            p["layout_locked"] = True
+            if k == "type":
+                analyse = lay["type"] == "gameplay_only" and v != "gameplay_only" and not p.get("analysis")
+                lay["type"] = v
+            elif k == "ratio":
+                lay["ratio"] = float(v)
+            else:
+                if v != lay.get("game_mode"):
+                    lay["region_mode_auto"] = False
+                lay["game_mode"] = v
+            projmod.refresh_boxes(p)
+        elif k == "face_box":
+            lay["face_box"] = [int(round(x)) for x in v]
+            lay["face_manual"] = True
+            lay["face_follow"] = False
+        elif k == "game_box":
+            lay["game_box"] = [int(round(x)) for x in v]
+            lay["game_manual"] = True
+        elif k == "cover_rect":
+            p["cover_rect"] = [int(round(x)) for x in v]
+        elif k == "game_region":
+            lay["game_region"] = v
+            lay["game_manual"] = False
+            lay["region_mode_auto"] = True
+            if lay["type"] in ("gameplay_only", "cam_only") and v is not None:
+                lay["type"] = "split_top"
+            projmod.refresh_boxes(p)
+        elif k == "face_index":
+            lay["face_index"] = int(v)
+            lay["face_manual"] = False
+            projmod.refresh_boxes(p)
+        elif k == "face_follow":
+            lay["face_follow"] = bool(v) and bool(lay.get("face_track"))
+            if lay["face_follow"]:
+                lay["face_manual"] = False
+        elif k == "cover_old_captions":
+            p["cover_old_captions"] = bool(v)
+            projmod.refresh_boxes(p)
+        elif k in ("style_id", "caption_pos"):
+            p[k] = v
+        elif k == "captions_on":
+            p[k] = bool(v)
+        elif k == "trim":
+            a, b = float(v[0] or 0), (float(v[1]) if v[1] else None)
+            dur = float(p["info"]["duration"])
+            a = max(0.0, min(a, dur - 0.5))
+            if b is not None:
+                b = min(dur, max(b, a + 0.5))
+                if b >= dur - 0.02:
+                    b = None
+            p["trim"] = [round(a, 2), round(b, 2) if b else None]
+        elif k in ("hook_text", "hook_style", "tight", "cut_pauses"):
+            ed[k] = v.strip() if isinstance(v, str) else bool(v) if k in ("tight", "cut_pauses") else v
+        elif k == "hook_dur":
+            ed[k] = max(0.8, min(8.0, float(v)))
+        elif k == "pause":
+            ed[k] = max(0.4, min(3.0, float(v)))
+        elif k == "speed":
+            ed[k] = max(0.5, min(2.0, float(v)))
+        elif k == "cold_open":
+            ed[k] = [float(v[0]), float(v[1])] if v else None
+        elif k in ("title", "caption_text"):
+            p[k] = (v or "").strip()
+        elif k == "hashtags":
+            p[k] = (v or "").strip() or None
+        elif k == "speaker":
+            info = p["transcript"]["speakers"][v["id"]]
+            if v.get("name", "").strip():
+                info["name"] = v["name"].strip()
+            if v.get("color"):
+                info["color"] = v["color"].upper()
+        elif k == "word":
+            w = p["transcript"]["words"][int(v["i"])]
+            if v.get("w", "").strip():
+                w["w"] = v["w"].strip()
+        else:
+            raise ValueError(f"can't change {k} here")
+    app.project_changed(pid)
+    if analyse:
+        app.analyse(pid)
+    return edit_state(app, pid)
+
+
+AI_NOTES = {}
+
+
+def _write_text(app, pid, bridge):
+    from .. import ai_text
+    p = app.projects[pid]
+    key = app.settings.api_key("gemini")
+    AI_NOTES[pid] = "Writing…"
+
+    def work():
+        res, who, err = None, "", None
+        try:
+            if key:
+                res, who = ai_text.generate(p, key), "Gemini"
+        except Exception as e:
+            err = str(e)
+        if res is None:
+            try:
+                res, who = ai_text.generate_free(p), "a free AI"
+            except Exception as e:
+                err = err or str(e)
+        if res is None:
+            res, who = ai_text.suggest_local(p), ""
+
+        def done():
+            AI_NOTES[pid] = (f"Written by {who} - change anything you like." if who else
+                             "No AI answered, so this is a simple suggestion from the clip.")
+            edit_set(app, pid, {"title": res.get("title", ""), "caption_text": res.get("caption", ""),
+                                "hashtags": res.get("hashtags", "")})
+            bridge.bump()
+        app.jobs.call(done)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def edit_line(app, pid, i, text=None, spk=None):
+    from .. import project as projmod
+    p = app.projects[pid]
+    lines = projmod.transcript_lines(p)
+    idxs = lines[int(i)]
+    words = p["transcript"]["words"]
+    if spk == "new":
+        sp = p["transcript"]["speakers"]
+        n = 1
+        while f"S{n}" in sp:
+            n += 1
+        spk = f"S{n}"
+        sp[spk] = {"name": f"Speaker {n}", "color": "#FFFFFF"}
+    cur = " ".join(words[k]["w"] for k in idxs)
+    projmod.edit_line(p, idxs, cur if text is None else text, **({"new_spk": spk} if spk else {}))
+    app.project_changed(pid)
+    return edit_state(app, pid)
+
+
+# ---------------------------------------------------------------------------- Chat TTS
+TTS_LOG = []          # [{n, kind, text, voice, name}]
+TTS_N = [0]
+
+
+def hook_tts(app, bridge):
+    """Copy Chat TTS's log into a list the page can read (the classic log keeps working too)."""
+    t = getattr(app, "tts", None)
+    if not t or getattr(t, "_web_hooked", False):
+        return
+    t._web_hooked = True
+    o_log, o_chat = t.log, t.log_chat
+
+    def add(**kw):
+        TTS_N[0] += 1
+        TTS_LOG.append(dict(kw, n=TTS_N[0], at=time.time()))
+        del TTS_LOG[:-400]
+        bridge.bump()
+
+    def log(text, tag=None):
+        o_log(text, tag)
+        add(kind=tag or "sys", text=text)
+
+    def log_chat(display, voice_key, text):
+        o_chat(display, voice_key, text)
+        add(kind="chat", text=text, voice=str(voice_key), name=display)
+
+    t.log, t.log_chat = log, log_chat
+
+
+def _pack_rows(t):
+    import re as _re
+    from ..tts.chat_tts import voice_kind
+    rows = []
+    for num, name in enumerate(t.data["pack"], 1):
+        e = t.data["pack"][name]
+        notes = []
+        if e.get("only"):
+            notes.append("only " + ", ".join(e["only"]))
+        if not t.voice_available(e["voice"]):
+            notes.append("not available")
+        elif t.dl_key(e["voice"]) and not t.is_ready(t.dl_key(e["voice"])):
+            notes.append("downloading…" if t.dl_key(e["voice"]) in t.downloading else "downloads on first use")
+        rate, pitch = int(e.get("rate", 0)), int(e.get("pitch", 0))
+        if rate:
+            notes.append(f"{'faster' if rate > 0 else 'slower'} ({rate:+d}%)")
+        if pitch:
+            notes.append(f"{'higher' if pitch > 0 else 'lower'} ({pitch:+d}Hz)")
+        label = t.describe_voice(e["voice"])
+        if "speaker" in e:
+            label = _re.sub(r"\s*\(\d+ people\)", "", label) + f"  ·  person {int(e['speaker']) + 1}"
+        rows.append({"num": num, "name": name, "label": label, "kind": voice_kind(e["voice"]), "notes": notes,
+                     "disabled": bool(e.get("disabled")), "default": name == t.s["default_voice"],
+                     "backup": name == t.s.get("backup_voice")})
+    return rows
+
+
+def tts_state(app, since=0):
+    t = app.tts
+    if not t:
+        return {"none": True}
+    d = t.data
+    viewers = []
+    for user in sorted(set(d["users"]) | set(d["locked"]) | set(d["muted"]) | set(d["spotlight"])):
+        key = d["users"].get(user)
+        st = []
+        if user in d["spotlight"]:
+            st.append("spotlight")
+        if user in d["muted"]:
+            st.append("muted")
+        if t.is_locked(user):
+            st.append("locked")
+        viewers.append({"user": user, "voice": key if key in d["pack"] else "", "status": st})
+    return {
+        "connected": bool(t.chat), "status": t.status_var.get(), "channel": t.channel_var.get(),
+        "paused": bool(t.paused_var.get()), "queue": t.queue_var.get(), "now": t.now_var.get(),
+        "volume": int(t.s.get("volume", 100)), "hotkeys": t.hotkey_var.get(),
+        "spotlight": t.spot_var.get() if t.spot_frame.winfo_ismapped() else "",
+        "download": t.dl_text_var.get() if t.dl_frame.winfo_ismapped() else "", "dl_pct": float(t.dl_bar["value"] or 0),
+        "collect": bool(app.settings.get("collect_stream_clips", True)),
+        "pack": _pack_rows(t), "viewers": viewers, "default": t.s["default_voice"],
+        "preview_text": t.s.get("preview_text", ""),
+        "log": [x for x in TTS_LOG if x["n"] > since], "log_n": TTS_N[0],
+    }
+
+
+def tts_action(app, name, a):
+    t = app.tts
+    if name == "tts.connect":
+        if not t.chat and a.get("channel"):
+            t.channel_var.set(a["channel"])
+        t.toggle_connect()
+    elif name == "tts.pause":
+        t.toggle_pause()
+    elif name == "tts.skip":
+        t.skip()
+    elif name == "tts.clear":
+        t.clear_queue()
+    elif name == "tts.volume":
+        t.volume_var.set(int(a["v"]))
+        t.on_volume()
+    elif name == "tts.test":
+        t.test_user_var.set(a.get("user") or "testviewer")
+        t.test_msg_var.set(a.get("text") or "")
+        t.send_test()
+    elif name == "tts.preview":
+        e = t.data["pack"].get(a["name"])
+        if e:
+            t.preview(e, a.get("text") or None)
+    elif name == "tts.default":
+        t.pack_tree.selection_set(a["name"])
+        t.make_default()
+        t.refresh_pack()
+    elif name == "tts.disable":
+        t.pack_tree.selection_set(a["name"])
+        t.toggle_disabled()
+    elif name == "tts.viewer":
+        user, key = a["user"], a.get("voice") or ""
+        if key and key not in t.data["pack"]:
+            raise ValueError("No voice called that")
+        if key:
+            t.data["users"][user] = key
+        else:
+            t.data["users"].pop(user, None)
+        t.save()
+        t.refresh_viewers()
+    elif name == "tts.flag":
+        t.set_flag(a["flag"], a["user"], bool(a["on"]))
+        t.refresh_viewers()
+    elif name == "tts.spotlight_off":
+        t.spotlight_off()
+    elif name == "tts.collect":
+        app.settings.set("collect_stream_clips", bool(a["on"]))
+        try:
+            t.collect_var.set(bool(a["on"]))
+        except Exception:
+            pass
+    elif name == "tts.review":
+        popup(app, lambda: app.stream_watch.collect_now(t.channel_var.get().strip() or t.s.get("channel")))
+    elif name in ("tts.library", "tts.hotkeys", "tts.swaps", "tts.custom", "tts.bench"):
+        fn = {"tts.library": t.open_library, "tts.hotkeys": t.open_hotkeys, "tts.swaps": t.open_word_swaps,
+              "tts.custom": t.open_custom_voices, "tts.bench": t.open_bench}[name]
+        popup(app, fn)
+    elif name == "tts.classic":
+        _classic(app, "tts")
+        try:
+            tabs = t.notebook.tabs()
+            t.notebook.select(tabs[int(a.get("tab", 0))])
+        except Exception:
+            pass
+    else:
+        raise ValueError(f"unknown action {name}")
+    return tts_state(app, int(a.get("since", 0)))
+
+# ---------------------------------------------------------------------------- Upload
+def upload_state(app):
+    from .. import ab, presets, sticky
+    from ..upload import browser as ub
+    from ..ui.tab_home import GAPS
+    s, at = app.settings, app.accounts_tab
+    ticked = set(at.ticked_ids())
+    items = presets.load()
+    accs = []
+    for a in app.accounts:
+        accs.append({"id": a["id"], "label": a["label"], "platform": a["platform"],
+                     "site": ub.PLATFORMS[a["platform"]]["name"], "signed_in": bool(a.get("signed_in")),
+                     "last": a.get("last_post") or "", "preset": a.get("preset") or "",
+                     "summary": sticky.summary(a, app.styles), "ticked": a["id"] in ticked})
+    tests = []
+    for t in app.ab_tab.tests:
+        key, nxt = ab.next_step(t)
+        win, verdict = ab.verdict(t)
+        tests.append({"id": t["id"], "name": t["name"], "clip": t.get("clip", ""), "next": nxt, "key": key,
+                      "verdict": verdict, "winner": t.get("winner") or "", "created": t.get("created"),
+                      "variants": [{"id": v["id"], "label": v["label"], "what": ab.describe(v.get("changes") or {}, app.styles),
+                                    "output": v.get("output") or "", "views": (v.get("metrics") or {}).get("views")}
+                                   for v in t["variants"]]})
+    tests.sort(key=lambda t: -(t["created"] or 0))
+    return {"accounts": accs, "looks": [{"letter": p["letter"], "label": presets.label(p)} for p in items],
+            "default": s.get("default_preset") or "", "gaps": [n for n, _ in GAPS],
+            "gap": next((n for n, g in GAPS if g == int(s.get("home_gap") or 0)), GAPS[0][0]),
+            "visibility": s.get("yt_visibility", "public"), "browser": s.get("browser", "auto"),
+            "review": bool(s.get("home_review") or s.get("review_before_post")),
+            "caption": s.get("default_caption", ""), "hashtags": s.get("default_hashtags", ""), "tests": tests,
+            "platforms": {k: v["name"] for k, v in ub.PLATFORMS.items()}}
+
+
+def popup(app, fn):
+    """Open a classic dialog on its own (without the classic main window) and bring it to the front."""
+    before = set(app.root.winfo_children())
+    r = fn()
+    for w in app.root.winfo_children():
+        if w not in before and w.winfo_class() == "Toplevel":
+            try:
+                w.deiconify()
+                w.lift()
+                w.attributes("-topmost", True)
+                w.after(400, lambda w=w: w.winfo_exists() and w.attributes("-topmost", False))
+                w.focus_force()
+            except Exception:
+                pass
+    return r
+
+
+def _account(app, aid):
+    a = next((x for x in app.accounts if x["id"] == aid), None)
+    if not a:
+        raise ValueError("That account is gone")
+    app.accounts_tab.tree.selection_set(aid)
+    return a
+
+
 # ---------------------------------------------------------------------------- actions (on the Tk thread)
 def _classic(app, tab=None):
     """Bring up the classic window (at a tab) for things the new window doesn't do yet."""
@@ -228,7 +655,7 @@ def _classic(app, tab=None):
     return True
 
 
-def do_action(app, name, a):
+def do_action(app, name, a, s_bridge=None):
     pid = a.get("pid")
     p = app.projects.get(pid) if pid else None
     h = app.home
@@ -263,17 +690,14 @@ def do_action(app, name, a):
         h.stop()
         return True
     if name == "home.look":
-        _classic(app, "home")
-        h.look()
+        popup(app, h.look)
         return True
     if name == "home.stream_clips":
-        app.stream_watch.collect_now(h.channel.get().strip() or None)
-        _classic(app)
+        popup(app, lambda: app.stream_watch.collect_now(h.channel.get().strip() or None))
         return True
     if name == "streams.review":
         from ..ui.vod_review import VodReview
-        _classic(app, "home")
-        VodReview(app, a["vod"], tab=a.get("tab", "best"), count=10)
+        popup(app, lambda: VodReview(app, a["vod"], tab=a.get("tab", "best"), count=10))
         return True
     if name == "streams.find":
         opts = {"source": "vods", "channel": a["vod"]["channel"], "hours": 24 * 60, "limit": int(a.get("n", 5)),
@@ -282,8 +706,9 @@ def do_action(app, name, a):
         app.start_import(opts)
         return True
     if name == "clip.edit" and p:
-        app.open_in_editor(pid)
-        return _classic(app, "edit")
+        app.edit.load(pid)
+        app.settings.set("last_edit", pid)
+        return True
     if name == "clip.render" and p:
         app.render(pid)
         return True
@@ -301,12 +726,10 @@ def do_action(app, name, a):
         return True
     if name == "clip.post" and p:
         app.clips.tree.selection_set(pid)
-        _classic(app, "home")
-        app.clips.post_selected()
+        popup(app, app.clips.post_selected)
         return True
     if name == "clip.compare" and p:
-        _classic(app)
-        app.compare_window(a.get("mode", "looks"), pid)
+        popup(app, lambda: app.compare_window(a.get("mode", "looks"), pid))
         return True
     if name == "jobs.cancel":
         for j in app.jobs.active():
@@ -374,8 +797,7 @@ def do_action(app, name, a):
         app.settings.set("api_keys", keys)
         return settings_state(app)
     if name == "app.update":
-        app.corner.popup()
-        _classic(app)
+        popup(app, app.corner.popup)
         return True
     if name == "app.github":
         from ..util import open_path
@@ -385,10 +807,146 @@ def do_action(app, name, a):
         from ..util import open_path
         open_path(app.settings.get(a.get("which", "output_dir")) or paths.CONFIG_DIR)
         return True
-    if name == "app.backup":
-        _classic(app)
-        app.backup_settings()
+    if name == "app.speech_test":
+        popup(app, app.speech_test)
         return True
+    if name == "app.install_engines":
+        app.install_all_engines()
+        return True
+    if name == "app.backup":
+        popup(app, app.backup_settings)
+        return True
+    if name == "app.restore":
+        popup(app, app.restore_settings)
+        return True
+    # ---- edit
+    if name == "edit.open" and p:
+        if app.edit.pid != pid:
+            app.edit.load(pid)
+        app.settings.set("last_edit", pid)
+        return edit_state(app, pid)
+    if name == "edit.set" and p:
+        if app.edit.pid != pid:
+            app.edit.load(pid)
+        return edit_set(app, pid, a.get("changes") or {})
+    if name == "edit.line" and p:
+        return edit_line(app, pid, a["i"], a.get("text"), a.get("spk"))
+    if name in ("edit.undo", "edit.redo") and p:
+        if app.edit.pid != pid:
+            app.edit.load(pid)
+        (app.edit.undo if name == "edit.undo" else app.edit.redo)()
+        return edit_state(app, pid)
+    if name == "edit.redetect" and p:
+        p["layout"]["face_manual"] = False
+        app.analyse(pid)
+        return True
+    if name == "edit.reset_boxes" and p:
+        from .. import project as projmod
+        p["layout"]["face_manual"] = p["layout"]["game_manual"] = False
+        projmod.refresh_boxes(p)
+        app.project_changed(pid)
+        return edit_state(app, pid)
+    if name == "edit.find_cold" and p:
+        from .. import edit as edit_mod
+        hl = edit_mod.find_highlight(p)
+        if not hl:
+            raise ValueError("Couldn't find a stand-out moment (the clip may be too short).")
+        return edit_set(app, pid, {"cold_open": [round(hl[0], 2), round(hl[1], 2)]})
+    if name == "edit.retranscribe" and p:
+        app.transcribe(pid)
+        return True
+    if name == "edit.test_render" and p:
+        app.render(pid, preview_seconds=5, preview_from=float(a.get("t") or 0), open_after=True)
+        return True
+    if name == "edit.ab" and p:
+        popup(app, lambda: app.ab_tab.quick_test(pid))
+        return True
+    if name == "edit.post" and p:
+        from ..ui.dialogs import PostDialog
+        popup(app, lambda: PostDialog(app, [pid]))
+        return True
+    if name == "edit.write" and p:
+        _write_text(app, pid, s_bridge)
+        return True
+    if name.startswith("tts."):
+        return tts_action(app, name, a)
+    # ---- upload
+    if name == "upload.tick":
+        app.accounts_tab._toggle(a["id"])
+        return upload_state(app)
+    if name == "upload.look":
+        app.set_preset(_account(app, a["id"]), a.get("letter", ""))
+        return upload_state(app)
+    if name == "upload.default":
+        app.settings.set("default_preset", a.get("letter", ""))
+        app.accounts_tab.refresh()
+        return upload_state(app)
+    if name == "upload.set":
+        k, v = a["key"], a["value"]
+        st = app.settings
+        if k == "gap":
+            from ..ui.tab_home import GAPS
+            st.set("home_gap", dict(GAPS).get(v, 0))
+        elif k == "review":
+            st.set("home_review", bool(v))
+            st.set("review_before_post", bool(v))
+        elif k in ("yt_visibility", "browser", "default_caption", "default_hashtags"):
+            st.set(k, (v or "").strip() if isinstance(v, str) else v)
+        else:
+            raise ValueError("not an upload setting")
+        at = app.accounts_tab
+        for var, key in ((at.cap, "default_caption"), (at.tags, "default_hashtags")):
+            var.set(st.get(key, ""))
+        return upload_state(app)
+    if name == "account.add":
+        from ..ui.dialogs import AddAccountDialog
+        popup(app, lambda: AddAccountDialog(app))
+        return True
+    if name == "account.signin":
+        _account(app, a["id"])
+        popup(app, app.accounts_tab.sign_in)
+        return True
+    if name == "account.check":
+        _account(app, a["id"])
+        app.accounts_tab.check()
+        return True
+    if name == "account.browser":
+        _account(app, a["id"])
+        app.accounts_tab.open_browser()
+        return True
+    if name == "account.rename":
+        acc = _account(app, a["id"])
+        acc["label"] = (a.get("label") or acc["label"]).splitlines()[0][:60]
+        from ..upload import browser as ub
+        ub.save_accounts(app.accounts)
+        app.accounts_tab.refresh()
+        app.accounts_changed()
+        return upload_state(app)
+    if name == "account.remove":
+        acc = _account(app, a["id"])
+        from ..upload import browser as ub
+        ub.BrowserSession(acc).close()
+        ub.delete_profile(acc)
+        app.accounts.remove(acc)
+        ub.save_accounts(app.accounts)
+        app.accounts_tab.refresh()
+        app.accounts_changed()
+        return upload_state(app)
+    if name == "ab.next":
+        app.ab_tab.tree.selection_set(a["id"])
+        app.ab_tab.show()
+        popup(app, app.ab_tab.do_next)
+        return True
+    if name == "ab.quick":
+        popup(app, app.ab_tab.quick_test)
+        return True
+    if name == "ab.delete":
+        t = next((x for x in app.ab_tab.tests if x["id"] == a["id"]), None)
+        if t:
+            app.ab_tab.tests.remove(t)
+            app.ab_tab.save()
+            app.ab_tab.refresh()
+        return upload_state(app)
     raise ValueError(f"unknown action {name}")
 
 
@@ -401,6 +959,8 @@ class Server:
         self.httpd = None
         self.port = 0
         self._wrap()
+        hook_tts(app, self.bridge)
+        self._tidy_proxies()
 
     def _wrap(self):
         """Tell waiting pages whenever a clip or a job changes."""
@@ -421,6 +981,12 @@ class Server:
                     return r
                 setattr(app, name, wrapped)
         self._tick()
+
+    def _tidy_proxies(self):
+        d = paths.LOCAL_DIR / "proxies"
+        for f in d.glob("*.mp4") if d.exists() else []:
+            if f.name.split("-")[0] not in self.app.projects:
+                f.unlink(missing_ok=True)
 
     def _tick(self):   # progress messages change without a job event: nudge the page every second while busy
         if self.app.jobs.active():
@@ -535,6 +1101,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, s.bridge.call(lambda: home_state(s.app)))
             if path == "/api/looks":
                 return self._send(200, s.bridge.call(lambda: looks_state(s.app)))
+            if path == "/api/edit":
+                pid = q.get("pid", [""])[0]
+                return self._send(200, s.bridge.call(lambda: edit_state(s.app, pid)) or {"none": True})
+            if path == "/api/wave":
+                return self._wave(q.get("pid", [""])[0])
+            if path == "/api/tts":
+                since = int(q.get("since", ["0"])[0])
+                return self._send(200, s.bridge.call(lambda: tts_state(s.app, since)))
+            if path == "/api/upload":
+                return self._send(200, s.bridge.call(lambda: upload_state(s.app)))
             if path == "/api/settings":
                 return self._send(200, s.bridge.call(lambda: settings_state(s.app)))
             if path == "/api/streams":
@@ -548,6 +1124,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"vods": vods, "channel": importer.channel_name(ch)})
             if path == "/api/still":
                 return self._still(q)
+            if path == "/proxy.mp4":
+                f = self._make_proxy(q.get("pid", [""])[0])
+                return self._media(str(f)) if f else self._send(404, {"error": "no clip"})
             if path == "/media":
                 return self._media(q.get("p", [""])[0])
             if path == "/live.mp4":
@@ -566,7 +1145,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._json()
             if u.path == "/api/do":
-                res = s.bridge.call(lambda: do_action(s.app, body.get("action", ""), body.get("args") or {}))
+                res = s.bridge.call(lambda: do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge))
                 s.bridge.bump()
                 return self._send(200, {"ok": True, "result": res})
             if u.path == "/api/quit":
@@ -620,12 +1199,61 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
+    # -------------------------------------------------------------- a light copy of the source for the editor
+    def _make_proxy(self, pid):
+        """Twitch clips are often HEVC, which the window may not be able to play, and their keyframes are far
+        apart, which makes scrubbing slow. So the editor and "Original" play a small H.264 copy with a keyframe
+        every half second, made once per clip."""
+        s = self.server_ref
+        p = s.bridge.call(lambda: s.app.projects.get(pid))
+        if not p:
+            return None
+        src = Path(str(p["source"]))
+        try:
+            st = src.stat()
+        except OSError:
+            return None
+        d = paths.LOCAL_DIR / "proxies"
+        d.mkdir(parents=True, exist_ok=True)
+        out = d / f"{pid}-{int(st.st_mtime)}-{st.st_size}.mp4"
+        with PROXY_LOCK.setdefault(pid, threading.Lock()):
+            if out.exists() and out.stat().st_size > 0:
+                return out
+            for old in d.glob(f"{pid}-*.mp4"):
+                old.unlink(missing_ok=True)
+            import subprocess
+            from .. import ffmpeg_tools
+            tmp = out.with_suffix(".part.mp4")
+            cmd = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+                   "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264",
+                   "-preset", "ultrafast", "-crf", "24", "-g", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                   "-movflags", "+faststart", str(tmp)]
+            res = subprocess.run(cmd, capture_output=True, creationflags=0x08000000 if os.name == "nt" else 0)
+            if res.returncode != 0 or not tmp.exists():
+                log.warning("proxy failed: %s", res.stderr[-300:])
+                return src
+            tmp.replace(out)
+            return out
+
+    # -------------------------------------------------------------- the clip's sound wave (for the timeline)
+    def _wave(self, pid):
+        s = self.server_ref
+        p = s.bridge.call(lambda: s.app.projects.get(pid))
+        if not p:
+            return self._send(404, {"error": "no clip"})
+        key = (pid, str(p["source"]))
+        if key not in WAVES:
+            from ..ui.timeline import _peaks
+            WAVES[key] = _peaks(p["source"], p["info"]["duration"], n=1200)
+        return self._send(200, {"peaks": [round(x, 3) for x in WAVES[key]]})
+
     # -------------------------------------------------------------- a still of a look on a clip
     def _still(self, q):
         s = self.server_ref
         import copy
         from .. import ab, render, sticky
-        vals = json.loads(q.get("look", ["{}"])[0])
+        raw = q.get("look", [""])[0]
+        vals = json.loads(raw) if raw else None
         pid = q.get("pid", [""])[0]
 
         def base():
@@ -635,12 +1263,17 @@ class Handler(BaseHTTPRequestHandler):
                 p = app.look._base()[0]
             return copy.deepcopy(p)
         p = s.bridge.call(base)
-        acc = {"platform": "youtube", "sticky": dict(_look_settings(vals), enabled=True)}
-        vp = ab.apply(p, sticky.changes_for(acc, p))
+        if vals is None:
+            vp = p
+        else:
+            acc = {"platform": "youtube", "sticky": dict(_look_settings(vals), enabled=True)}
+            vp = ab.apply(p, sticky.changes_for(acc, p))
         words = [w for w in (vp.get("transcript") or {}).get("words") or [] if w.get("type", "word") == "word"]
         t = float(q.get("at", [""])[0] or 0) or (max(float(words[len(words) // 4]["s"]) + 0.3, 1.0)
                                                   if words else 3.0)
-        t = min(t, float(vp["info"]["duration"]) - 0.1)
+        if q.get("src", [""])[0]:                     # a moment of the source clip (render_still works in those)
+            t = float(q["src"][0])
+        t = max(0.0, min(t, float(vp["info"]["duration"]) - 0.1))
         out = paths.WORK_DIR / f"webstill-{secrets.token_hex(4)}.jpg"
         png = out.with_suffix(".png")
         render.render_still(vp, t, png, s.app.styles)
