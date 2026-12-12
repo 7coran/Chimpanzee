@@ -34,7 +34,7 @@ Reads your chat aloud, finds the best moments in your streams, and turns them in
 - **Captions:** Cohere Transcribe 2 (~4.5 GB) installs the first time; best with an NVIDIA card. **Engines** shows how every speech and voice engine scored and installs the others.
 - **Keys:** YouTube-style (K/Space, J/L, < >) with ←/→ = 1 s, Shift = 10 s. Chat TTS skip/pause hotkeys work in-game.
 - **Your data:** settings live in `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`. Nothing is uploaded except the posts you make. **Settings → Export** never includes keys or sign-ins.
-- **Guides:** `Quick start.txt` (one page), `How to use.txt`, `Third-party notices.txt`.
+- **Guide:** a short tour runs on first start (replay it from Settings → General). Licences: `Third-party notices.txt`.
 
 <details><summary>Run from source</summary>
 

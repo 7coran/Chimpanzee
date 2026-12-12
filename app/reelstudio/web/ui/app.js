@@ -3452,7 +3452,7 @@ PAGES["settings.upkeep"] = (el) => {
           h("button", { class: "btn", onclick: async () => { if (await ask("Import settings?", "Your settings, looks, accounts list and Chat TTS voices are replaced by the ones in the file. Your own keys and sign-ins stay.\n\nChimpanzee restarts afterwards.", "Pick the file…")) act("app.restore"); } }, "⬇ Import…"))),
       h("div", { class: "card" }, h("h3", {}, "Imported clips"), h("div", { class: "muted small" }, `Chimpanzee remembers ${U.imported} clip(s) it has imported so it never imports them twice.`),
         h("div", { class: "row" }, h("button", { class: "btn", disabled: !U.imported, onclick: async () => { if (await ask("Forget them all?", "The next import could bring the same clips in again.", "Forget")) uact("up.forget"); } }, "Forget which clips were imported…"))),
-      h("div", { class: "card" }, h("h3", {}, "Help"), h("div", { class: "row" }, h("button", { class: "btn", onclick: () => uact("up.help") }, "How to use"), updBtn(), h("button", { class: "ghost", onclick: () => act("app.github") }, "Chimpanzee on GitHub"))));
+      h("div", { class: "card" }, h("h3", {}, "Help"), h("div", { class: "row" }, h("button", { class: "btn", onclick: () => startTour() }, "Take the tour"), updBtn(), h("button", { class: "ghost", onclick: () => act("app.github") }, "Chimpanzee on GitHub"))));
   }
   load();
 };

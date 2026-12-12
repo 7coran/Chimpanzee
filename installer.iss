@@ -24,8 +24,6 @@ WizardStyle=modern
 Source: "Reel Studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "uv.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Reel Studio UI.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "How to use.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "Quick start.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Third-party notices.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Troubleshoot (console).bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
@@ -33,11 +31,13 @@ Source: "app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs creat
 [InstallDelete]
 ; old code from a previous version (settings, clips and voices live elsewhere and are kept)
 Type: filesandordirs; Name: "{app}\app\reelstudio"
+Type: files; Name: "{app}\How to use.txt"
+Type: files; Name: "{app}\Quick start.txt"
+Type: files; Name: "{group}\How to use.lnk"
+Type: files; Name: "{group}\Quick start.lnk"
 
 [Icons]
 Name: "{group}\Chimpanzee"; Filename: "{app}\Reel Studio.exe"
-Name: "{group}\How to use"; Filename: "{app}\How to use.txt"
-Name: "{group}\Quick start"; Filename: "{app}\Quick start.txt"
 Name: "{userdesktop}\Chimpanzee"; Filename: "{app}\Reel Studio.exe"; Tasks: desktopicon
 
 [Tasks]

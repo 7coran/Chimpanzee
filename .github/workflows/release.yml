@@ -51,7 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path "Reel Studio.exe","Reel Studio UI.exe","app","uv.exe","How to use.txt","Quick start.txt","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Reel-Studio-portable.zip
+        run: Compress-Archive -Path "Reel Studio.exe","Reel Studio UI.exe","app","uv.exe","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Reel-Studio-portable.zip
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.version }}
