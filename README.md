@@ -13,9 +13,8 @@
 ## How to use it
 1. Run `Reel-Studio-Setup.exe`. If Windows says it's unrecognised, click **More info → Run anyway**.
 2. First start: it downloads Python and its libraries (~150 MB, once), then offers FFmpeg.
-3. Pick **streamer** or **clipper**.
-4. Streamers: **Chat TTS** → type your channel → **Connect**.
-5. **Clips → Get clips**: type the channel → **Look for clips…** → tick → **Get ticked and post**.
+3. Streamers: **Chat TTS** → type your channel → **Connect**.
+4. **Clips → Get clips**: type the channel → **Look for clips…** → tick → **Get ticked and post**.
 
 ![Voices](docs/voices.png)
 

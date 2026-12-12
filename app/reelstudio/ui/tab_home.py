@@ -256,7 +256,7 @@ class HomeTab:
             return
         self.channel.set(name)
         self.app.settings.set("twitch_channel", name)
-        if name and self.app.settings.get("role") == "clipper" and hasattr(self.app, "stream_watch"):
+        if name and hasattr(self.app, "stream_watch"):
             self.app.stream_watch.watch(name)
 
     def _source_changed(self, save=True):
@@ -517,7 +517,7 @@ class HomeTab:
             o = p["origin"]
             dur = float((p.get("info") or {}).get("duration") or 0)
             t.insert("", "end", iid=p["id"], text=p.get("title") or p["name"],
-                     values=(o.get("by") or o.get("label", "").split(" · ")[0], o.get("views", ""),
+                     values=(o.get("by") or "—", o.get("views", ""),
                              f"{int(dur // 60)}:{int(dur % 60):02d}" if dur else "",
                              importer.ago(o.get("created")) if o.get("created") else "", text, posted),
                      tags=(tag,) if tag else ())

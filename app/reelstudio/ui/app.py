@@ -73,10 +73,6 @@ class App:
         top.pack(fill="both", expand=True, padx=6, pady=(6, 0))
         self.nb = ttk.Notebook(top)
         self.nb.pack(fill="both", expand=True)
-        gh = ttk.Label(top, text="GitHub ↗", style="Link.TLabel", cursor="hand2")
-        gh.place(relx=1.0, x=-4, y=4, anchor="ne")   # top-right, beside the tabs
-        gh.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://github.com/7coran/reel-studio"))
-        self.gh_link = gh
         self.clips_box = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
         self.cnb = ttk.Notebook(self.clips_box)
         self.cnb.pack(fill="both", expand=True)
@@ -107,8 +103,8 @@ class App:
                                            "(Tools → Logs).", justify="left").pack(padx=20, pady=20)
         from .stream_review import StreamWatcher
         self.stream_watch = StreamWatcher(self)
-        if self.settings.get("role") == "clipper" and self.settings.get("twitch_channel"):
-            self.stream_watch.watch(self.settings.get("twitch_channel"))   # clippers watch the streamer they clip
+        if self.settings.get("twitch_channel"):
+            self.stream_watch.watch(self.settings.get("twitch_channel"))   # the channel on Get clips (clippers too)
         # key: (frame, label, notebook it sits in). "edit" and "styles" appear when they're needed
         # (or always, with View > Show all tabs).
         self.tabs = {"home": (self.home.frame, "Get clips", self.cnb), "clips": (self.clips.frame, "My clips", self.cnb),
@@ -152,7 +148,7 @@ class App:
 
     def _layout_tabs(self):
         show_all = bool(self.settings.get("advanced_tabs"))
-        clipper = self.settings.get("role") == "clipper"
+        clipper = False   # one layout for streamers and clippers alike
         cur = self.nb.select()
         for t in self.nb.tabs():
             self.nb.forget(t)
@@ -217,37 +213,7 @@ class App:
         self.home.refresh_accounts()
 
     # ------------------------------------------------------------------ startup
-    def _ask_role(self):
-        """First start: streamer or clipper? Decides which tab comes first and whether Chat TTS shows."""
-        win = tk.Toplevel(self.root)
-        win.title("Welcome to Reel Studio")
-        win.transient(self.root)
-        win.resizable(False, False)
-        f = ttk.Frame(win, padding=18)
-        f.pack(fill="both", expand=True)
-        ttk.Label(f, text="How will you use Reel Studio?", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, style="Muted.TLabel", text="You can change this any time in Settings.").pack(anchor="w",
-                                                                                               pady=(2, 12))
-
-        def pick(role):
-            self.settings.set("role", role)
-            self._layout_tabs()
-            self.nb.select(self.tts_frame if role == "streamer" else self.clips_box)
-            win.destroy()
-        for role, title, sub in (("streamer", "I'm the streamer",
-                                  "Chat read aloud while I stream, and my clips turned into reels."),
-                                 ("clipper", "I clip someone's streams",
-                                  "Get a streamer's clips, make them into reels and post them.")):
-            b = ttk.Button(f, text=f"{title}\n{sub}", style="Big.TButton", command=lambda r=role: pick(r))
-            b.pack(fill="x", pady=4)
-        win.protocol("WM_DELETE_WINDOW", lambda: pick("streamer"))
-        from .dialogs import _center
-        _center(win, self.root)
-        win.grab_set()
-
     def _first_run(self):
-        if not self.settings.get("role"):
-            self._ask_role()
         for pid in self._resume:          # imports that hadn't finished when the app closed
             p = self.projects.get(pid)
             if not p:
@@ -292,7 +258,7 @@ class App:
                               command=lambda: (self.settings.set("theme", self.theme_var.get()), self.retheme()))
         v.add_separator()
         self.adv_var = tk.BooleanVar(value=bool(self.settings.get("advanced_tabs")))
-        v.add_checkbutton(label="Show all tabs (Edit, and Chat TTS for clippers)", variable=self.adv_var,
+        v.add_checkbutton(label="Show the Edit tab all the time", variable=self.adv_var,
                           command=lambda: (self.settings.set("advanced_tabs", bool(self.adv_var.get())),
                                            self._layout_tabs()))
         m.add_cascade(label="View", menu=v, underline=0)

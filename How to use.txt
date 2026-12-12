@@ -63,13 +63,11 @@ FIRST RUN
 
 THE LAYOUT
 ----------
-Three tabs: Chat TTS | Clips | Settings. The first start asks if you're the streamer or
-a clipper (someone who clips a streamer). Clippers get Clips first and no Chat TTS tab
-(View -> Show all tabs brings it back). Change it under Settings -> General.
+Three tabs: Chat TTS | Clips | Settings. Streamers use both; clippers (people who clip
+a streamer) just use Clips.
   Clips    Get clips, My clips, Accounts, Presets, Find moments in VODs, A/B tests,
            Caption styles (Edit opens when you edit a clip).
   Settings General (appearance, videos, quality) and Speech engines.
-A small "GitHub" link sits in the top-right corner.
 
 
 THE QUICK WAY: CLIPS -> GET CLIPS

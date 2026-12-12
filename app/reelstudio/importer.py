@@ -90,24 +90,42 @@ def twitch_range(hours):
     return "all"
 
 
+LAST_GQL_ERROR = ""
+
+
 def _gql_clips(ch, hours):
     """Clips with who made them and the game, newest first. Twitch's own API used by its website."""
     from .moments import chat as chatmod
+    global LAST_GQL_ERROR
     period = "LAST_DAY" if hours <= 24 else "LAST_WEEK" if hours <= 168 else "LAST_MONTH" if hours <= 720 else "ALL_TIME"
-    q = ('query{user(login:"%s"){clips(first:100,criteria:{period:%s,sort:CREATED_AT_DESC}){edges{node{'
-         'slug title viewCount createdAt durationSeconds url curator{displayName} game{name}}}}}}'
-         % (ch.replace('"', ""), period))
-    d = chatmod._gql([{"query": q}])
-    d = d[0] if isinstance(d, list) else d
-    user = (d.get("data") or {}).get("user")
+    node = "id slug title viewCount createdAt durationSeconds url curator{displayName login} game{name}"
+    user, errs = None, []
+    # Twitch has changed this argument's name before, so try the current form, then the older one
+    for crit in (f"filter:{period}", f"period:{period},sort:CREATED_AT_DESC", f"period:{period}"):
+        q = 'query{user(login:"%s"){clips(first:100,criteria:{%s}){edges{node{%s}}}}}' % (
+            ch.replace('"', ""), crit, node)
+        try:
+            d = chatmod._gql([{"query": q}])
+        except Exception as e:
+            errs.append(str(e)[:120])
+            continue
+        d = d[0] if isinstance(d, list) else d
+        if d.get("errors"):
+            errs.append("; ".join(str(x.get("message", x))[:100] for x in d["errors"][:2]))
+            continue
+        user = (d.get("data") or {}).get("user")
+        if user and user.get("clips"):
+            break
     if not user or not user.get("clips"):
-        raise RuntimeError("no clip list")
+        LAST_GQL_ERROR = " | ".join(errs) or "no clip list"
+        raise RuntimeError(LAST_GQL_ERROR)
+    LAST_GQL_ERROR = ""
     out = []
     import calendar
     for e in user["clips"]["edges"]:
         n = e["node"]
         ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S"))
-        out.append({"id": n["slug"], "slug": n["slug"], "url": n.get("url") or f"https://clips.twitch.tv/{n['slug']}",
+        out.append({"id": str(n.get("id") or n["slug"]), "slug": n["slug"],   # same id yt-dlp uses "url": n.get("url") or f"https://clips.twitch.tv/{n['slug']}",
                     "title": (n.get("title") or n["slug"]).strip(), "views": int(n.get("viewCount") or 0),
                     "duration": float(n.get("durationSeconds") or 0), "created": ts,
                     "by": ((n.get("curator") or {}).get("displayName") or ""),

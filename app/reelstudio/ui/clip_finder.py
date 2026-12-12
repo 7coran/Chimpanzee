@@ -103,8 +103,12 @@ class ClipFinder:
                 c.get("views", ""), f"{int(d // 60)}:{int(d % 60):02d}" if d else "", importer.ago(c.get("created")),
                 "✓ already got" if c["imported"] else "new"))
         new = sum(1 for c in self.clips if not c["imported"])
-        self.msg.configure(text=f"{len(self.clips)} clips, {new} new · {len(self.ticked)} ticked" if self.clips
-                           else "No clips in this time range.")
+        note = ""
+        if self.clips and not any(c.get("by") for c in self.clips):
+            note = "   (Twitch didn't say who made them this time" + \
+                   (f": {importer.LAST_GQL_ERROR[:90]}" if importer.LAST_GQL_ERROR else "") + ")"
+        self.msg.configure(text=(f"{len(self.clips)} clips, {new} new · {len(self.ticked)} ticked" + note)
+                           if self.clips else "No clips in this time range.")
 
     def _click(self, e):
         if self.tree.identify_column(e.x) == "#1":
