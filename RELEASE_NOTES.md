@@ -18,3 +18,4 @@
 - Fixed: the new window could close straight away on Windows after the 1.23.0 update.
 - Fixed: the hidden classic window kept making look previews in the background every minute.
 - Home shows more of My clips; Tests rows are more compact.
+- The window reopens maximised if you closed it maximised.

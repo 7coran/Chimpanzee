@@ -27,6 +27,7 @@ def start(app):
     from .server import Server
     srv = Server(app, token=pre.get("token"))
     url = srv.start(pre.get("port", 0))
+    early.note(f"engine ready {time.time() - early.T0:.1f} s after start ({'early window' if pre.get('proc') else 'opening the window now'})")
     app.web = srv
     root = app.root
     root.withdraw()

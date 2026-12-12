@@ -20,6 +20,10 @@ fn log_path() -> std::path::PathBuf {
     base.join("Reel Studio").join("logs").join("window.log")
 }
 
+fn max_flag() -> std::path::PathBuf {
+    log_path().parent().and_then(|p| p.parent()).map(|p| p.join("window-maximized")).unwrap_or_else(|| "window-maximized".into())
+}
+
 fn log(msg: &str) {
     let p = log_path();
     let _ = std::fs::create_dir_all(p.parent().unwrap_or(std::path::Path::new(".")));
@@ -34,7 +38,7 @@ fn main() {
     let url = arg("--url").unwrap_or_else(|| "http://127.0.0.1:1/".to_string());
     let theme = arg("--theme").unwrap_or_default();
     let splash = std::env::args().any(|a| a == "--splash");
-    let maximized = std::env::args().any(|a| a == "--maximized");
+    let maximized = std::env::args().any(|a| a == "--maximized") || max_flag().exists();
     let remember = !std::env::args().any(|a| a == "--no-remember");
     let mut b = tauri::Builder::default();
     if remember {
@@ -73,7 +77,20 @@ fn main() {
                 let _ = w.maximize();
             }
             let _ = w.show();
+            if maximized {
+                let _ = w.maximize();       // again: a hidden window doesn't always keep it on Windows
+            }
             let _ = w.set_focus();
+            let w2 = w.clone();
+            w.on_window_event(move |e| {
+                if let tauri::WindowEvent::CloseRequested { .. } = e {
+                    if w2.is_maximized().unwrap_or(false) {
+                        let _ = std::fs::write(max_flag(), b"1");
+                    } else {
+                        let _ = std::fs::remove_file(max_flag());
+                    }
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!());
