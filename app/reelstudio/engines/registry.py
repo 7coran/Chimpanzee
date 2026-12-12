@@ -15,11 +15,16 @@ GROUPS = {
         "requirements": ["faster-whisper>=1.2", "nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10",
                          "soundfile", "numpy"],
     },
-    "onnx": {
-        "label": "Parakeet + quick speaker detection (ONNX)",
+    "onnx": {    # speaker detection only: small, runs on the processor
+        "label": "Parakeet int8 + quick speaker detection (ONNX)",
+        "size": "≈300 MB",
+        "requirements": ["onnxruntime>=1.22", "sherpa-onnx>=1.13.2,<1.14", "soundfile", "numpy", "requests"],
+    },
+    "parakeet": {
+        "label": "Parakeet (ONNX)",
         "size": "≈1.5 GB incl. CUDA libraries",
-        "requirements": ["onnx-asr[hub]>=0.13", "onnxruntime-gpu[cuda,cudnn]>=1.22",
-                         "sherpa-onnx>=1.13.2,<1.14", "soundfile", "numpy", "requests"],
+        "requirements": ["onnx-asr[hub]>=0.13", "onnxruntime-gpu[cuda,cudnn]>=1.22", "soundfile", "numpy",
+                         "requests"],
     },
     "pyannote": {
         "label": "pyannote Community-1",
@@ -87,7 +92,7 @@ ENGINES = {
         notes="The dependable all-rounder: 99 languages, word timings, built-in silence filter. "
               "Vocabulary hints help with names and game terms."),
     "parakeet": dict(
-        kind="asr", tier="tested", tested="85.5: on the graphics card it added words nobody said.", group="onnx", name="NVIDIA Parakeet TDT 0.6B",
+        kind="asr", tier="tested", tested="85.5: on the graphics card it added words nobody said.", group="parakeet", name="NVIDIA Parakeet TDT 0.6B",
         models={"nemo-parakeet-tdt-0.6b-v2": "v2 — English, most accurate Parakeet",
                 "nemo-parakeet-tdt-0.6b-v3": "v3 — 25 European languages, auto language"},
         default_model="nemo-parakeet-tdt-0.6b-v2", words="native", speakers=False, gpu="≈2 GB VRAM",

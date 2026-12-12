@@ -82,6 +82,11 @@ class Settings:
             self.data["theme"] = "system"
             self.data["ui_version"] = 2
             self.data["advanced_tabs"] = False
+        if int(self.data.get("ui_version") or 0) < 3:
+            # 1.6 brought the other speech engines back; a choice saved before then was made when Cohere 2
+            # wasn't on offer, so start everyone on the engine that won the test
+            self.data["asr_engine"] = "cohere2"
+            self.data["ui_version"] = 3
         if not self.data.get("output_dir"):
             self.data["output_dir"] = str(paths.default_output_dir())
         self._backup_once()
