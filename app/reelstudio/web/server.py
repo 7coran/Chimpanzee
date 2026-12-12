@@ -114,6 +114,15 @@ def _ago(ts):
     return importer.ago(ts) if ts else ""
 
 
+def _clip_stats(app, p):
+    try:
+        from . import stats_web
+        return stats_web.clip_stats(app, p)
+    except Exception as e:
+        log.info("stats for %s: %s", p.get("id"), e)
+        return None
+
+
 def project_row(app, p):
     o = p.get("origin") or {}
     info = p.get("info") or {}
@@ -126,6 +135,8 @@ def project_row(app, p):
     return {"id": p["id"], "name": p.get("name"), "title": p.get("title") or p.get("name"),
             "by": o.get("by") or ("stream moment" if o.get("kind") in ("vodmoment", "moment") else ""),
             "views": o.get("views") or "", "game": o.get("game") or "",
+            "score": o.get("score"), "parts": o.get("parts") or None,
+            "stats": _clip_stats(app, p),
             "dur": float(info.get("duration") or 0), "made": _ago(o.get("created")),
             "added": p.get("added") or (o.get("time") or 0),
             "state": text, "tag": tag, "posted": posted, "done": done, "group": group,
@@ -848,7 +859,8 @@ def upload_state(app):
         tests.append({"id": t["id"], "name": t["name"], "clip": t.get("clip", ""), "next": nxt, "key": key,
                       "verdict": verdict, "winner": t.get("winner") or "", "created": t.get("created"),
                       "variants": [{"id": v["id"], "label": v["label"], "what": ab.describe(v.get("changes") or {}, app.styles),
-                                    "output": v.get("output") or "", "views": (v.get("metrics") or {}).get("views")}
+                                    "output": v.get("output") or "", "views": (v.get("metrics") or {}).get("views"),
+                                    "metrics": v.get("metrics") or {}, "auto": bool(v.get("metrics_auto"))}
                                    for v in t["variants"]]})
     tests.sort(key=lambda t: -(t["created"] or 0))
     return {"accounts": accs, "looks": [{"letter": p["letter"], "label": presets.label(p)} for p in items],
@@ -857,7 +869,16 @@ def upload_state(app):
             "visibility": s.get("yt_visibility", "public"), "browser": s.get("browser", "auto"),
             "review": bool(s.get("home_review") or s.get("review_before_post")),
             "caption": s.get("default_caption", ""), "hashtags": s.get("default_hashtags", ""), "tests": tests,
-            "platforms": {k: v["name"] for k, v in ub.PLATFORMS.items()}}
+            "platforms": {k: v["name"] for k, v in ub.PLATFORMS.items()}, "stats": _upload_stats(app)}
+
+
+def _upload_stats(app):
+    try:
+        from . import stats_web
+        return stats_web.upload_info(app)
+    except Exception as e:
+        log.info("upload stats: %s", e)
+        return None
 
 
 def popup(app, fn):
@@ -980,7 +1001,8 @@ def do_action(app, name, a, s_bridge=None):
     if name == "streams.find":
         opts = {"source": "vods", "channel": a["vod"]["channel"], "hours": 24 * 60, "limit": int(a.get("n", 5)),
                 "min_views": 0, "top": int(a.get("n", 5)), "which": "", "accounts": [], "gap": 0,
-                "review": bool(h.review.get()), "vod": a["vod"]}
+                "review": bool(h.review.get()), "vod": a["vod"], "length": a.get("length") or "short",
+                "topic": (a.get("topic") or "").strip()[:120]}
         app.start_import(opts)
         return True
     if name == "clip.edit" and p:
@@ -1226,6 +1248,9 @@ def do_action(app, name, a, s_bridge=None):
     if name.split(".")[0] in ("post", "signin", "sticky"):
         from . import dialogs
         return dialogs.action(app, s_bridge, name, a)
+    if name.startswith("stats."):
+        from . import stats_web
+        return stats_web.action(app, name, a)
     if name.startswith("rs."):
         from . import review
         return review.stream_action(app, name, a)

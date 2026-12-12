@@ -180,6 +180,7 @@ def longer(app, sess, pid, before, after):
 
 # ------------------------------------------------------------------------------------------- whole streams
 TAB_KEYS = ("best", "laughs", "tts")
+LEN_NAMES = {"short": "(15-30 s)", "medium": "(30-60 s)", "long": "(1-3 min)"}
 
 
 def vod_open(app, vod, count=10):
@@ -189,14 +190,15 @@ def vod_open(app, vod, count=10):
         return
     V = VODS[vid] = {"vod": vod, "review": None, "lists": {k: [] for k in TAB_KEYS}, "busy": True, "error": "",
                      "knobs": {"laughs": {"thr": 0.25, "n": 10, "src": "both", "gap": 30, "before": 12, "after": 10},
-                               "tts": {"thr": 0.05, "n": 5, "q": "", "win": 12}}}
+                               "tts": {"thr": 0.05, "n": 5, "q": "", "win": 12},
+                               "best": {"length": "short", "topic": "", "n": count}}}
     if app.busy():
         V["busy"] = False
         V["error"] = "Something else is running - press Review again once it's done."
         return
 
     def work(job, progress):
-        return stream_review.analyse(vod, progress, job.cancel, count=count)
+        return stream_review.analyse(vod, progress, job.cancel, count=count, length=V["knobs"]["best"]["length"])
 
     def done(job):
         r = V["review"] = job.result
@@ -230,7 +232,8 @@ def _item_out(it):
     return {"start": it["start"], "end": it["end"], "at": at, "score": round(float(it.get("score") or 0), 3),
             "span": it.get("span"), "why": it.get("why") or "", "use": it.get("use", True),
             "msg": it.get("msg_text") or "", "who": it.get("msg_name") or "", "file": it.get("file") or "",
-            "fetching": bool(it.get("fetching")), "ai": it.get("ai"), "text": (it.get("text") or "")[:240]}
+            "fetching": bool(it.get("fetching")), "ai": it.get("ai"), "text": (it.get("text") or "")[:240],
+            "score99": it.get("score99"), "parts": it.get("parts")}
 
 
 def vod_state(app, vid, graph=False):
@@ -267,6 +270,38 @@ def vod_zoom(app, vid, at, span=30.0):
                        for tm, who, text, is_tts in stream_review.around(r, at, span)]} if np is not None else {}
 
 
+def refind(app, vid, prev=None):
+    """Find the best again with this stream's length and topic ("find moments about X"). Words and AI ratings
+    are cached in the scan, so only new candidates cost anything."""
+    V = VODS[vid]
+    if app.busy():
+        V["error"] = "Something else is running - try again once it's done."
+        if prev:
+            V["knobs"]["best"] = prev
+        return
+    k = V["knobs"]["best"]
+    V["busy"], V["error"] = True, ""
+
+    def work(job, progress):
+        return importer.vod_moments(V["vod"], count=int(k.get("n") or 10), length=k.get("length") or "short",
+                                    topic=k.get("topic") or "", skip_got=False, progress=progress, cancel=job.cancel)
+
+    def done(job):
+        V["busy"] = False
+        V["review"]["best"] = job.result
+        gone = {x["key"] for x in V["lists"]["best"] if not x.get("use", True)}
+        V["lists"]["best"] = [dict(x, use=x["key"] not in gone) for x in job.result]
+
+    def fail(job, e):
+        V["busy"] = False
+        V["error"] = f"Finding the best again failed: {e}"
+        if prev:
+            V["knobs"]["best"] = prev
+
+    what = f'about "{k["topic"][:30]}"' if k.get("topic") else LEN_NAMES.get(k.get("length"), "")
+    app.jobs.submit("analyse", f"Finding the best moments {what}".strip(), work, None, done, fail)
+
+
 def vod_action(app, name, a, bridge):
     if name == "vod.open":
         vod_open(app, a["vod"], int(a.get("count") or 10))
@@ -277,7 +312,14 @@ def vod_action(app, name, a, bridge):
         raise ValueError("Open the stream again")
     key = a.get("key", "best")
     L = V["lists"].get(key, [])
-    if name == "vod.knob":
+    if name == "vod.knob" and key == "best":
+        prev = dict(V["knobs"]["best"])
+        V["knobs"]["best"].update(a.get("knobs") or {})
+        if V["review"] and not V.get("busy"):
+            refind(app, vid, prev)
+        else:
+            V["knobs"]["best"] = prev
+    elif name == "vod.knob":
         V["knobs"][key].update(a.get("knobs") or {})
         r = V["review"]
         if r:

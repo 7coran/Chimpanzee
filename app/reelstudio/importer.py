@@ -544,43 +544,72 @@ def _scan_vod(vod, progress=None, cancel=None):
     return scan
 
 
-def vod_moments(vod, count=5, length=30, progress=None, cancel=None, skip_got=True, judge=True):
+def vod_moments(vod, count=5, length="short", progress=None, cancel=None, skip_got=True, judge=True, topic="",
+                preset="funny"):
     """The best moments in one past stream. Candidates come from its sound and chat (the video isn't
-    downloaded); the top ones then get their words written down and an AI rating (moments/judge.py).
-    Returns import items, best first, minus ones already got."""
+    downloaded); the top ones then get their words written down (with a few seconds either side, so the cuts
+    land where lines start and end) and an AI rating (moments/judge.py), then a 0-99 score from hook, payoff,
+    chat and audio (moments/best.py). `length`: 'short' (15-30 s), 'medium' (30-60 s), 'long' (1-3 min) or
+    seconds. `topic`: only moments about this ("the boss fight", "when chat trolls him").
+    Returns import items, best first, minus ones already got and overlapping ones."""
     from .moments import analysis as A
+    from .moments import best as B
     from .moments import judge as J
     p = progress or (lambda f, m: None)
+    spec = B.length_spec(length)
+    topic = (topic or "").strip()
     scan = scan_vod(vod, lambda f, m: p(0.8 * (f or 0), m), cancel)
     sig = A.Signals(scan)
-    weights = A.PRESETS["funny"]
-    ms = sorted(A.find_moments(scan, sig, weights, length=length, count=max(12, count * 3)),
-                key=lambda m: -A.total_score(m))
+    weights = A.PRESETS.get(preset) or A.PRESETS["funny"]
+    extra = 0.5 * B.clip_requests(sig)
+    if topic:
+        extra = extra + 0.6 * B.topic_curve(scan, sig, topic)
+    score = sig.combined(weights) + extra
+    pool = max(12, count * (5 if topic else 3))
+    ms = sorted(A.find_moments(scan, sig, weights, length=spec["target"], count=pool, extra=extra,
+                               max_len=spec["max"]), key=lambda m: -A.total_score(m))
     done = load_imported()
     if skip_got:
         ms = [m for m in ms if f"vodmoment:{vod['id']}:{int(m['start'] // 20)}" not in done]
-    cands = ms[:max(8, min(30, count * 3))]
+    cands = ms[:max(8, min(40 if topic else 30, pool))]
+    B.prepare(scan, sig, score, cands)
+    stop = lambda: bool(cancel and cancel.cancelled)
     if judge and cands:
         try:
-            J.judge(scan, cands, weights, lambda f, m: p(0.8 + 0.2 * f, m),
-                    lambda: bool(cancel and cancel.cancelled), title=vod.get("title", ""))
+            J.listen(scan, cands, lambda f, m: p(0.8 + 0.09 * f, m), stop, pad=J.PAD)
+        except Cancelled:
+            raise
+        except Exception as e:
+            log.info("moment words skipped: %s", e)
+    for m in cands:
+        B.snap(m, spec)
+    A.apply_words(cands, weights, ",".join(B.topic_words(topic)))
+    if judge and cands:
+        try:
+            J.rate(scan, cands, lambda f, m: p(0.89 + 0.1 * f, m), stop, vod.get("title", ""), topic)
+        except Cancelled:
+            raise
         except Exception as e:
             if type(e).__name__ == "Cancelled":
                 raise
             log.info("AI judge skipped: %s", e)
-            J.final_scores(cands)
-            cands.sort(key=lambda m: -m["final"])
-    else:
-        J.final_scores(cands)
-        cands.sort(key=lambda m: -m["final"])
+    if topic:
+        for m in cands:
+            m["fit"] = B.topic_fit(m, topic, J.chat_excerpt(scan.chat, m["start"], m["end"], 30))
+    B.finalize(cands, topic)
+    cands = B.dedupe(cands)
     out = []
     for m in cands:
-        key = f"vodmoment:{vod['id']}:{int(m['start'] // 20)}"
+        if topic and m.get("fit") is not None and m["fit"] < 0.15 and len(out) >= 1:
+            continue                          # clearly not about it (the best one always comes back)
+        st0 = float(m.get("start0", m["start"]))
+        key = f"vodmoment:{vod['id']}:{int(st0 // 20)}"
         st = float(m["start"])
         out.append({"kind": "vodmoment", "key": key, "vod_id": vod["id"], "url": vod["url"],
                     "channel": vod["channel"], "start": st, "end": float(m["end"]), "name": vod["title"][:40],
                     "title": f"{vod['title'][:40]} {int(st // 3600)}:{int(st % 3600 // 60):02d}:{int(st % 60):02d}",
-                    "why": J.why(m), "score": float(m.get("final", A.total_score(m))), "ai": m.get("ai"),
+                    "why": J.why(m), "score": float(m["final"]), "score99": m["score99"], "parts": m["parts"],
+                    "ai": m.get("ai"), "peak": float(m.get("peak", st)), "topic": topic, "length": spec["key"],
                     "text": (m.get("text") or "")[:300], "created": vod.get("created", 0), "views": 0})
         if len(out) >= count:
             break
@@ -610,7 +639,7 @@ def download_vod(vod, settings, progress=None, cancel=None):
     return path
 
 
-def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length=30, progress=None, cancel=None):
+def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length="short", progress=None, cancel=None, topic=""):
     """The best moments from the channel's VODs in the time range, minus ones already
     imported. Returns (moments, skipped)."""
     p = progress or (lambda f, m: None)
@@ -621,7 +650,7 @@ def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length=30, progres
     for i, v in enumerate(vods):
         if cancel and cancel.cancelled:
             raise Cancelled()
-        found += vod_moments(v, count=per_vod, length=length, cancel=cancel, skip_got=True,
+        found += vod_moments(v, count=per_vod, length=length, cancel=cancel, skip_got=True, topic=topic,
                              progress=lambda f, m, i=i: p((i + (f or 0)) / len(vods), f"Stream {i + 1} of {len(vods)}: {m}"))
     found.sort(key=lambda m: -m["score"])
     return found[:limit], skipped

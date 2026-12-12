@@ -37,6 +37,32 @@ async function act(action, args = {}) {
 }
 const media = (p) => p ? withT("/media?p=" + encodeURIComponent(p)) : "";
 
+// Find the best: clip lengths and the 0-99 score with its parts (hook, payoff, chat, audio)
+const FIND_LENS = [["short", "15-30 s"], ["medium", "30-60 s"], ["long", "1-3 min"]];
+const PART_NAMES = { hook: "Hook", payoff: "Payoff", chat: "Chat", audio: "Audio" };
+function scorePill(score, parts, cls = "") {
+  const tip = parts ? Object.keys(PART_NAMES).filter((k) => parts[k] != null).map((k) => `${PART_NAMES[k]} ${parts[k]}`).join(" · ") : "";
+  const band = score >= 70 ? "hi" : score >= 45 ? "mid" : "lo";
+  return h("span", { class: `score99 ${band} ${cls}`, title: `Score ${score} of 99` + (tip ? `\n${tip}` : "") }, String(score));
+}
+function scoreParts(parts) {
+  if (!parts) return null;
+  return h("div", { class: "sparts" }, Object.keys(PART_NAMES).filter((k) => parts[k] != null).map((k) =>
+    h("span", { class: "spart", title: `${PART_NAMES[k]} ${parts[k]} of 99` }, h("b", {}, PART_NAMES[k]), h("i", {}, h("u", { style: { width: Math.max(2, parts[k]) + "%" } })), String(parts[k]))));
+}
+
+// how posted reels are doing (stats.py): "1.2K views · 80 likes · 4 comments · 71% stayed"
+const STAT_BITS = [["views", "views", "▶"], ["likes", "likes", "♥"], ["comments", "comments", "💬"], ["shares", "shares", "↗"], ["saves", "saves", "🔖"]];
+const shortN = (n) => { n = +n; for (const [d, u] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) if (Math.abs(n) >= d) return (n / d).toFixed(1).replace(/\.0$/, "") + u; return String(Math.round(n)); };
+const agoT = (ts) => { if (!ts) return ""; const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+function statText(st, icons = false) {
+  if (!st) return "";
+  const b = STAT_BITS.filter(([k]) => st[k] != null).map(([k, l, ic]) => icons ? `${ic} ${shortN(st[k])}` : `${shortN(st[k])} ${l}`);
+  if (st.hook != null) b.push(`${st.hook}% stayed`);
+  if (st.watched != null) b.push(`${st.watched}% watched`);
+  return b.join(icons ? "  " : " · ");
+}
+
 function toast(text, ms = 3200) {
   const t = $("#toast"); t.textContent = text; t.classList.remove("hidden");
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), ms);
@@ -215,7 +241,8 @@ function editAt(pid, player) {
 
 function playClip(player, p, opts = {}) {
   S.playing = p.id;
-  const sub = [p.by && (p.by === "stream moment" ? "stream moment" : `clipped by ${p.by}`), p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
+  const posted = p.stats ? (statText(p.stats, true) ? `Posted: ${statText(p.stats, true)}` : p.stats.error ? "Posted: couldn't read its numbers" : "") : "";
+  const sub = [posted, p.score != null && `score ${p.score}`, p.by && (p.by === "stream moment" ? "stream moment" : `clipped by ${p.by}`), p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
   const m = reelMap(p);
   if (p.reel && !opts.live) {
     player.load({ src: media(p.reel) + "&v=" + (p.added || 0), alt: withT("/proxy.mp4?pid=" + p.id), title: p.title, sub: "Reel · " + sub, ...m,
@@ -326,9 +353,14 @@ PAGES.home = (el) => {
         h("div", { class: "m" }, [v.when || v.date || "", hm(v.duration), v.views ? v.views + " views" : ""].filter(Boolean).join(" · ")));
       list.append(row);
     }
-    let n = store.get("findN", 5);
+    let n = store.get("findN", 5), flen = store.get("findLen", "short");
     const nIn = h("select", { title: "How many moments to find", onchange: (e) => { store.set("findN", +e.target.value); drawStreams(); } },
       [3, 5, 8, 10, 15].map((k) => h("option", { value: k, selected: k === n }, `${k} moments`)));
+    const lenIn = h("select", { title: "How long each clip should be", onchange: (e) => store.set("findLen", e.target.value) },
+      FIND_LENS.map(([k, l]) => h("option", { value: k, selected: k === flen }, l)));
+    const topicIn = h("input", { type: "search", class: "topic-in", placeholder: "About… (optional)", value: store.get("findTopic", ""),
+      title: "Only moments about this, e.g. \"the boss fight\" or \"when chat trolls him\". Leave empty for the best of everything.",
+      oninput: (e) => store.set("findTopic", e.target.value) });
     const need = async (what) => { if (!pick) { toast("Pick a stream first"); return false; } return listenOk(pick, what); };
     fill(streams, 
       h("h3", {}, "Whole streams", h("span", { class: "grow" }), h("button", { class: "ghost small", title: "Look again", onclick: loadStreams }, "↻")),
@@ -336,8 +368,9 @@ PAGES.home = (el) => {
       h("div", { class: "row", style: { marginTop: "10px" } },
         h("button", { class: "btn", onclick: async () => (await need("Reviewing it")) && act("streams.review", { vod: pick, tab: "best" }) }, "Review it"),
         h("button", { class: "btn", onclick: async () => (await need("Finding laughs and TTS")) && act("streams.review", { vod: pick, tab: "tts" }) }, "😂 Laughs & TTS"),
-        h("span", { style: { flex: 1 } }),
-        h("button", { class: "btn primary", onclick: async () => { if (await need("Finding the best moments")) { await act("streams.find", { vod: pick, n: parseInt(nIn.value) || 5 }); toast("Finding the best moments - they appear in My clips"); } } }, "⭐ Find the best"), nIn));
+      ),
+      h("div", { class: "row findrow" },
+        h("button", { class: "btn primary", onclick: async () => { if (await need("Finding the best moments")) { await act("streams.find", { vod: pick, n: parseInt(nIn.value) || 5, length: lenIn.value, topic: topicIn.value.trim() }); toast("Finding the best moments - they appear in My clips"); } } }, "⭐ Find the best"), nIn, lenIn, topicIn));
   }
 
   // ---- my clips + player
@@ -383,8 +416,9 @@ PAGES.home = (el) => {
       }
       if (view === "history" && closed.has(p.group)) continue;
       const tr = h("tr", { class: "clip" + (S.sel.has(p.id) ? " sel" : ""), "data-id": p.id },
-        h("td", { title: p.title }, p.title), h("td", {}, p.by || ""), h("td", { class: "num" }, p.dur ? fmt(p.dur).replace(/\.\d$/, "") : ""),
-        h("td", { class: p.tag || "", title: p.posted || "" }, p.state + (p.posted ? "  " + p.posted : "")));
+        h("td", { title: p.title }, p.title), h("td", {}, p.by || "", p.score != null ? scorePill(p.score, p.parts) : null), h("td", { class: "num" }, p.dur ? fmt(p.dur).replace(/\.\d$/, "") : ""),
+        h("td", { class: p.tag || "", title: [p.posted, p.stats ? (statText(p.stats) || p.stats.error || "") + (p.stats.when ? ` (checked ${agoT(p.stats.when)})` : "") : ""].filter(Boolean).join("\n") },
+          p.state + (p.posted ? "  " + p.posted : ""), p.stats && p.stats.views != null ? h("span", { class: "stat-sm" }, `▶ ${shortN(p.stats.views)}`) : null));
       tr.addEventListener("click", (e) => pickRow(p, e));
       tr.addEventListener("dblclick", () => editAt(p.id, S.playing === p.id ? player : null));
       tbody.append(tr);
@@ -1595,13 +1629,23 @@ PAGES.review = (el) => {
             h("div", { class: "row" }, "Each clip starts", num("before", 2, 60), "s before the laugh and ends", num("after", 2, 60), "s after")]
             : h("div", { class: "row" }, "Message has", (() => { const i = h("input", { type: "search", value: K.q, style: { width: "12em" } }); i.onchange = () => kn("q", i.value); return i; })(), "laugh counts if within", num("win", 3, 40), "s after it's read out"),
           h("div", { class: "muted small" }, L.length ? `${L.length} found${vtab === "tts" && V.n_messages != null ? ` (of ${V.n_messages} TTS messages in the stream)` : ""}` : "Nothing found - slide towards \"small ones too\" or widen the search"));
+      } else if (V) {
+        const K = V.knobs.best || { length: "short", topic: "", n: 10 };
+        const tIn = h("input", { type: "search", class: "topic-in", placeholder: "Moments about… (optional)", value: K.topic || "",
+          title: "Find moments about something, e.g. \"the boss fight\" or \"when chat trolls him\". Empty = the best of everything.",
+          onkeydown: (e) => { if (e.key === "Enter") again(); } });
+        const again = (more = {}) => vact("vod.knob", { knobs: { topic: tIn.value.trim(), ...more } });
+        knobs = h("div", { class: "knobs" },
+          h("div", { class: "row" }, "Length", h("div", { class: "seg" }, FIND_LENS.map(([k, l]) => h("button", { class: (K.length || "short") === k ? "on" : "", disabled: V.busy, onclick: () => again({ length: k }) }, l))),
+            tIn, h("button", { class: "btn small", disabled: V.busy, onclick: () => again() }, V.busy ? "Finding…" : "Find again")),
+          h("div", { class: "muted small" }, L.length ? `${L.length} found${K.topic ? ` about "${K.topic}"` : ""} · hover a score for its hook, payoff, chat and audio` : V.busy ? "Finding…" : "Nothing found - try another topic or length"));
       }
       const why = (it) => vtab === "tts" && it.msg ? `“${it.msg}” - ${it.who}` : (it.why || "-").replace(/^AI \d+\/10: /, "");
       const rows = L.map((it, i) => h("div", { class: "vitem" + (i === sel ? " sel" : "") + (it.use ? "" : " off"), onclick: () => { if (i === sel && player.item) player.toggle(); else pickItem(i); } },
         h("button", { class: "dec " + (it.use ? "keep" : ""), title: "Use it (click to change)", onclick: (e) => { e.stopPropagation(); vact("vod.tick", { i }); } }, it.use ? "✓" : ""),
         h("div", { class: "vi-main" },
           h("div", { class: "vi-top" }, h("span", { class: "tnum" }, stamp(it.at)),
-            h("span", { class: "sbar", title: `Score ${Math.round(it.score * 100)}` }, h("i", { style: { width: Math.min(100, Math.round(it.score * 100)) + "%" } })),
+            it.score99 != null ? scorePill(it.score99, it.parts) : h("span", { class: "sbar", title: `Score ${Math.round(it.score * 100)}` }, h("i", { style: { width: Math.min(100, Math.round(it.score * 100)) + "%" } })),
             it.ai != null ? h("span", { class: "pill aipill", title: "The AI's rating of it as a clip" }, `AI ${Math.round(it.ai * 10)}/10`) : null,
             h("span", { class: "grow" }),
             it.fetching ? h("span", { class: "pill warn" }, "getting…") : it.file ? h("span", { class: "pill ok" }, "got") : null),
@@ -1633,6 +1677,7 @@ PAGES.review = (el) => {
       const it = L[sel];
       fill(right,
         h("h3", {}, it ? (it.msg ? `“${it.msg}” - ${it.who}` : `${stamp(it.start)} - ${(it.why || "moment").split(" · ")[0]}`) : "Pick one on the left"),
+        it && it.score99 != null ? h("div", { class: "row scorerow" }, scorePill(it.score99, it.parts, "big"), scoreParts(it.parts)) : null,
         it && it.text ? h("div", { class: "said" }, h("span", { class: "muted" }, "Said: "), `“${it.text}”`) : null,
         z, h("div", { class: "muted small" }, "Laughter 30 s either side - purple lines are TTS messages"),
         h("div", { class: "vplayer" }, player.root),
@@ -1664,8 +1709,8 @@ PAGES.review = (el) => {
 // ------------------------------------------------------------------------------------------- Upload
 PAGES.upload = (el) => {
   const wrap = h("div", { class: "upload" }); el.append(wrap);
-  const post = h("div", { class: "card" }), opts = h("div", { class: "card" }), abc = h("div", { class: "card ab" });
-  wrap.append(post, opts, abc);
+  const post = h("div", { class: "card" }), opts = h("div", { class: "card" }), abc = h("div", { class: "card ab" }), res = h("div", { class: "card res" });
+  wrap.append(post, opts, abc, res);
   let U = null, pickTest = null;
   const SITE_ICON = { youtube: "▶", tiktok: "♪", instagram: "◎", facebook: "f" };
   async function load() { U = await get("/api/upload"); draw(); }
@@ -1691,7 +1736,8 @@ PAGES.upload = (el) => {
         h("label", { class: "toggle", title: a.ticked ? "New reels are posted here - click to stop" : "Click to post new reels here" }, tick, h("span", { class: "sw" })),
         h("span", { class: "site " + a.platform, title: a.site }, SITE_ICON[a.platform] || "•"),
         h("div", { class: "who" }, h("div", { class: "t" }, a.label),
-          h("div", { class: "m" }, a.site, " · ", a.signed_in ? h("span", { class: "ok" }, "signed in") : h("a", { onclick: () => signinModal(a) }, "sign in"), a.last ? ` · last post ${a.last}` : "")),
+          h("div", { class: "m" }, a.site, " · ", a.signed_in ? h("span", { class: "ok" }, "signed in") : h("a", { onclick: () => signinModal(a) }, "sign in"), a.last ? ` · last post ${a.last}` : ""),
+          U.stats && U.stats.accounts[a.id] && statText(U.stats.accounts[a.id]) ? h("div", { class: "m statline", title: "All its posts together" }, statText(U.stats.accounts[a.id])) : null),
         h("div", { class: "lk" }, h("div", { class: "row", style: { margin: 0, flexWrap: "nowrap" } }, h("span", { class: "muted small" }, "Look"), lookSel(a.preset, (v) => upd("upload.look", { id: a.id, letter: v }))), h("div", { class: "m", title: a.summary }, a.summary)),
         menu));
     }
@@ -1725,14 +1771,32 @@ PAGES.upload = (el) => {
     if (pickTest) {
       det.append(h("div", { class: "row" }, h("b", {}, pickTest.name)), h("div", { class: "muted small" }, pickTest.verdict));
       for (const v of pickTest.variants) det.append(h("div", { class: "variant" }, h("span", { class: "vl" }, v.label),
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "small" }, v.what || "as it is"), h("div", { class: "muted small" }, v.views != null ? `${v.views} views` : v.output ? "made" : "not made yet"))));
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "small" }, v.what || "as it is"), h("div", { class: "muted small" }, statText(v.metrics) ? statText(v.metrics) + (v.auto ? " · read automatically" : "") : v.output ? "made" : "not made yet"))));
       det.append(h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => abStepModal(pickTest.id), disabled: pickTest.key === "done" }, pickTest.next),
         h("span", { class: "grow" }), h("button", { class: "ghost", onclick: async () => { if (await ask("Delete this test?", `"${pickTest.name}" is deleted. Rendered videos are kept.`, "Delete")) upd("ab.delete", { id: pickTest.id }); } }, "Delete")));
     }
     fill(abc, h("h3", {}, h("span", { class: "step" }, "3"), "Test what works", h("span", { class: "muted small" }, "optional"), h("span", { class: "grow" }),
       h("button", { class: "btn primary", onclick: () => abQuickModal() }, "+ New A/B test…")),
-      h("div", { class: "muted small explain" }, "An A/B test posts 2-3 versions of one clip (say, two caption styles) to different accounts. After a few days, enter the views and it tells you which version won."),
+      h("div", { class: "muted small explain" }, "An A/B test posts 2-3 versions of one clip (say, two caption styles) to different accounts. Their views, likes and retention are read by themselves, and after a few days it tells you which version won."),
       h("div", { class: "abgrid" }, list, det));
+    drawResults();
+  }
+  function drawResults() {
+    const R = U.stats;
+    if (!R) { fill(res); return; }
+    const auto = h("input", { type: "checkbox" }); auto.checked = R.auto; auto.onchange = () => upd("stats.auto", { on: auto.checked }).then(load);
+    const rows = R.posts.map((x) => h("div", { class: "resrow" },
+      h("span", { class: "site " + x.platform, title: U.platforms[x.platform] || x.platform }, SITE_ICON[x.platform] || "•"),
+      h("div", { class: "rt", title: x.url || "" }, x.title),
+      h("div", { class: "statline" }, statText(x.last) ? h("span", { class: "st" }, statText(x.last)) : null,
+        x.error ? (x.url ? h("span", { class: "muted", title: x.error }, statText(x.last) ? "(last check failed)" : x.error)
+          : h("a", { onclick: async () => { const u = await promptText("Link to the post", "Paste the post's link so its numbers can be read:", ""); if (u) { await act("stats.link", { ref: x.ref, url: u }); load(); } } }, "no link - add it")) : null,
+        x.when ? h("span", { class: "muted stale" }, agoT(x.when)) : null)));
+    fill(res, h("h3", {}, "📈 How they're doing", h("span", { class: "grow" }),
+      h("label", { class: "toggle small", title: "Check when Chimpanzee starts and every few hours while it's open" }, auto, h("span", { class: "sw" }), "Check by itself"),
+      h("button", { class: "btn", disabled: R.running, onclick: async () => { const r = await act("stats.refresh"); if (r && !r.started && r.note) toast(r.note); load(); } }, R.running ? h("span", {}, h("span", { class: "spinner" }), " Checking…") : "↻ Refresh stats")),
+      h("div", { class: "muted small explain" }, (R.last_run ? `Last checked ${agoT(R.last_run)}. ` : "") + (R.note || "Views, likes and comments are read from each post's page (retention from the creator pages, using each account's own signed-in browser). A/B tests fill in by themselves.")),
+      rows.length ? h("div", { class: "reslist" }, rows) : h("div", { class: "empty-note" }, "Nothing posted yet."));
   }
   load();
   return onSnap(() => { /* posting states change as jobs run */ if (U) get("/api/upload").then((x) => { U = x; draw(); }); });

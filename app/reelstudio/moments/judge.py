@@ -15,13 +15,20 @@ import re
 
 from .util import Cancelled, log
 
-JUDGE_VERSION = 1
+JUDGE_VERSION = 2          # 2: hook / payoff / standalone (and topic fit) instead of one number
+PAD = 6.0                  # seconds of words listened to either side, so cuts can land on line boundaries
 BATCH = 10
 AI_WEIGHT = 0.5          # share of the final score that comes from the AI's rating
 
 
 def _key(m):
-    return f"{int(round(float(m['start'])))}-{int(round(float(m['end'])))}"
+    """The moment's cache key: from where it was first found, so moving the cut points keeps its cache."""
+    return m.get("k0") or f"{int(round(float(m['start'])))}-{int(round(float(m['end'])))}"
+
+
+def _tkey(topic):
+    t = " ".join((topic or "").lower().split())
+    return "|" + t[:60] if t else ""
 
 
 def _stamp(t):
@@ -47,13 +54,16 @@ def _ask(prompt):
     return ai_text._ask(prompt, json_mode=True, timeout=60)[0]
 
 
-def _prompt(items, title=""):
+def _prompt(items, title="", topic=""):
+    fit = f' "fit": <0-10 how much it is about: {topic[:80]}>,' if topic else ""
     lines = [
         "You pick clips from a Twitch gaming stream to post as short vertical videos (YouTube Shorts, TikTok, "
-        "Reels). Below are candidate moments found from the stream's sound and chat. For each, rate 0-10 how good "
-        "it would be as a standalone clip: funny or exciting, understandable without the rest of the stream, with "
-        "a clear payoff. Loud on its own isn't enough. Give a reason of at most 10 words.",
-        'Reply with JSON only: {"clips": [{"i": <number>, "score": <0-10>, "why": "<reason>"}, ...]}',
+        "Reels). Below are candidate moments found from the stream's sound and chat. Rate each 0-10 on: hook (do "
+        "the first 3 seconds grab you), payoff (is there a clear funny or exciting pay-off), standalone (does it "
+        "make sense without the rest of the stream). Loud on its own isn't enough. Give a reason of at most 10 words.",
+        f"The user only wants moments about: {topic[:120]}. Rate fit 0 if it's not about that." if topic else "",
+        'Reply with JSON only: {"clips": [{"i": <number>, "hook": <0-10>, "payoff": <0-10>, "standalone": <0-10>,'
+        + fit + ' "why": "<reason>"}, ...]}',
         f"Stream: {title}" if title else "",
     ]
     for it in items:
@@ -70,21 +80,42 @@ def _parse(text):
     d = json.loads(text)
     rows = d.get("clips") if isinstance(d, dict) else d
     out = {}
+    v = lambda x: max(0.0, min(10.0, float(x))) / 10.0
     for r in rows or []:
         try:
-            out[int(r["i"])] = (max(0.0, min(10.0, float(r["score"]))) / 10.0, str(r.get("why") or "").strip()[:90])
+            parts = {k: v(r[k]) for k in ("hook", "payoff", "standalone", "fit") if r.get(k) is not None}
+            core = [parts[k] for k in ("hook", "payoff", "standalone") if k in parts]
+            if core:
+                ai = 0.25 * parts.get("hook", sum(core) / len(core)) + 0.45 * parts.get("payoff", sum(core) / len(core)) \
+                     + 0.3 * parts.get("standalone", sum(core) / len(core))
+            else:
+                ai = v(r["score"])
+            out[int(r["i"])] = {"ai": round(ai, 3), "why": str(r.get("why") or "").strip()[:90], **parts}
         except (KeyError, TypeError, ValueError):
             continue
     return out
 
 
-def listen(scan, moments, progress=None, cancel=None):
-    """Write down the words of each moment (downloads the small speech model the first time)."""
+def _apply(m, c):
+    m["ai"], m["ai_why"] = c["ai"], c["why"]
+    for k in ("hook", "payoff", "standalone", "fit"):
+        if k in c:
+            m["ai_" + k] = c[k]
+
+
+def listen(scan, moments, progress=None, cancel=None, pad=0.0):
+    """Write down the words of each moment (downloads the small speech model the first time). With `pad`, the
+    timed lines around it too (m['segs'])."""
     from . import speech
     words = scan.state.setdefault("judge_text", {})
     for m in moments:                         # words already written down in an earlier run
-        if not m.get("text_done") and _key(m) in words:
-            m["text"], m["text_done"] = words[_key(m)], True
+        c = words.get(_key(m))
+        if m.get("text_done") or c is None:
+            continue
+        if isinstance(c, dict):
+            m["text"], m["segs"], m["text_done"] = c.get("text", ""), c.get("segs") or [], True
+        elif not pad:                         # old cache: words only, no timings
+            m["text"], m["text_done"] = c, True
     todo = [m for m in moments if not m.get("text_done")]
     if not todo:
         return True
@@ -96,10 +127,10 @@ def listen(scan, moments, progress=None, cancel=None):
                                                                 f"Getting the speech model… {g >> 20} MB"),
                             cancel=lambda: bool(cancel and cancel()))
         speech.transcribe_moments(scan.path, todo, int(scan.meta.get("track") or 0),
-                                  lambda f, m: progress and progress(0.3 + 0.7 * f, m), cancel=cancel)
+                                  lambda f, m: progress and progress(0.3 + 0.7 * f, m), cancel=cancel, pad=pad)
         for m in todo:
             if m.get("text_done"):
-                words[_key(m)] = m.get("text") or ""
+                words[_key(m)] = {"text": m.get("text") or "", "segs": m.get("segs") or []} if pad else (m.get("text") or "")
         return True
     except Cancelled:
         raise
@@ -108,14 +139,16 @@ def listen(scan, moments, progress=None, cancel=None):
         return False
 
 
-def rate(scan, moments, progress=None, cancel=None, title=""):
-    """Fill m['ai'] (0..1) and m['ai_why'] for each moment, using the scan's cache. Returns how many were rated."""
+def rate(scan, moments, progress=None, cancel=None, title="", topic=""):
+    """Fill m['ai'] (0..1), m['ai_why'] and the AI's parts (m['ai_hook'], ['ai_payoff'], ['ai_standalone'],
+    ['ai_fit'] with a topic) for each moment, using the scan's cache. Returns how many were rated."""
     cache = scan.state.setdefault("judge", {})
+    tk = _tkey(topic)
     todo = []
     for m in moments:
-        c = cache.get(_key(m))
+        c = cache.get(_key(m) + tk)
         if c and c.get("v") == JUDGE_VERSION:
-            m["ai"], m["ai_why"] = c["ai"], c["why"]
+            _apply(m, c)
         else:
             todo.append(m)
     rated = 0
@@ -130,14 +163,14 @@ def rate(scan, moments, progress=None, cancel=None, title=""):
                   "text": re.sub(r"\s+", " ", m.get("text") or "")[:450],
                   "chat": chat_excerpt(scan.chat, m["start"], m["end"])} for k, m in enumerate(part)]
         try:
-            res = _parse(_ask(_prompt(items, title)))
+            res = _parse(_ask(_prompt(items, title, topic)))
         except Exception as e:
             log.info("AI rating skipped: %s", e)
             break                             # no internet or busy: keep the signal ranking
         for k, m in enumerate(part):
             if k in res:
-                m["ai"], m["ai_why"] = res[k]
-                cache[_key(m)] = {"ai": m["ai"], "why": m["ai_why"], "v": JUDGE_VERSION}
+                _apply(m, res[k])
+                cache[_key(m) + tk] = dict(res[k], v=JUDGE_VERSION)
                 rated += 1
     if rated:
         try:

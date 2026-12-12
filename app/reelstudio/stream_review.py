@@ -125,14 +125,15 @@ def rank_tts(r, window=12.0, count=10, query="", threshold=0.05):
     return out
 
 
-def analyse(vod, progress=None, cancel=None, count=10):
+def analyse(vod, progress=None, cancel=None, count=10, length="short", topic=""):
     from .moments import analysis as A
     p = progress or (lambda f, m: None)
     scan = importer.scan_vod(vod, lambda f, m: p(0.9 * (f or 0), m), cancel)
     p(0.92, "Working out the funniest bits…")
     sig = A.Signals(scan)
     curve, laugh, fun = _laugh_curve(sig)
-    best = importer.vod_moments(vod, count=count, length=30, skip_got=False)
+    best = importer.vod_moments(vod, count=count, length=length, topic=topic, skip_got=False,
+                                progress=lambda f, m: p(0.92 + 0.06 * (f or 0), m), cancel=cancel)
     msgs = tts_messages(vod, scan)
     r = {"vod": vod, "t": sig.t, "curve": curve, "laugh": laugh, "fun": fun, "bin": A.BIN, "best": best,
          "messages": [(m[0], m[1], m[2]) for m in msgs], "chat": scan.chat,

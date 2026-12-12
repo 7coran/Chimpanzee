@@ -430,6 +430,11 @@ td.empty-cell { text-align: center; padding: 26px 10px; white-space: normal; }
 /* ---------------------------------------------------------------- upload */
 .upload { display: grid; grid-template-columns: 1.4fr 1fr; grid-template-rows: auto 1fr; gap: var(--gap); min-height: 100%; }
 .upload .ab { grid-column: 1 / -1; display: flex; flex-direction: column; min-height: 260px; }
+.upload .res { grid-column: 1 / -1; }
+.reslist { display: flex; flex-direction: column; max-height: 300px; overflow: auto; }
+.resrow { display: grid; grid-template-columns: 26px minmax(10em, 1.2fr) 2fr; gap: 10px; align-items: center; padding: 5px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+.resrow .site { width: 24px; height: 24px; font-size: 11px; }
+.resrow .rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .accounts { display: flex; flex-direction: column; gap: 6px; }
 .acc { display: grid; grid-template-columns: auto 34px minmax(150px, 1fr) minmax(200px, 1.3fr) auto; gap: 12px; align-items: center;
   padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--rsmall); background: var(--field); opacity: .72; transition: opacity .15s; }
@@ -843,6 +848,24 @@ table.viewers td:last-child select { width: auto; }
 .sbar { width: 60px; height: 6px; border-radius: 99px; background: var(--trough); overflow: hidden; display: inline-block; }
 .sbar i { display: block; height: 100%; background: var(--ok); }
 .aipill { color: var(--accent); }
+/* Find the best: 0-99 score and its parts */
+.score99 { display: inline-flex; align-items: center; justify-content: center; min-width: 2.1em; height: 1.45em; padding: 0 5px; margin-left: 6px;
+  border-radius: 6px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; border: 1px solid currentColor; vertical-align: middle; }
+.score99.hi { color: var(--ok); } .score99.mid { color: var(--accent); } .score99.lo { color: var(--muted, #888); }
+.score99.big { font-size: 15px; height: 1.7em; min-width: 2.4em; margin-left: 0; }
+.scorerow { gap: 10px; align-items: center; margin: 2px 0 6px; }
+.sparts { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.spart { display: inline-flex; align-items: center; gap: 5px; }
+.spart b { font-weight: 600; opacity: .8; }
+.spart i { width: 44px; height: 5px; border-radius: 99px; background: var(--trough); overflow: hidden; display: inline-block; }
+.spart u { display: block; height: 100%; background: var(--accent); text-decoration: none; }
+.findrow { margin-top: 6px; flex-wrap: wrap; }
+.topic-in { flex: 1 1 10em; min-width: 8em; }
+/* posted reels: stats */
+.statline { font-size: 11.5px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.statline .st b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.statline .stale { opacity: .6; }
+.stat-sm { font-size: 11px; opacity: .85; margin-left: 6px; font-variant-numeric: tabular-nums; }
 .vi-why { font-size: .9em; margin-top: 3px; line-height: 1.35; color: color-mix(in srgb, var(--fg) 88%, var(--bg));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .said { font-size: .9em; margin: -4px 0 8px; font-style: italic; line-height: 1.4; }
