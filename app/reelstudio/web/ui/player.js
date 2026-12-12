@@ -1,0 +1,289 @@
+// Reel Studio's player: real video playback (the graphics card decodes it), smooth seeking, frame steps,
+// speed, loop, volume, fullscreen, and the reel side by side with the original clip, kept in step.
+const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const fmt = (t) => {
+  if (!isFinite(t) || t < 0) t = 0;
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1)}`;
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("rs." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("rs." + k, JSON.stringify(v)); } catch { /* not kept */ } },
+};
+const FPS = 30;
+
+export class Player {
+  constructor(host, opts = {}) {
+    this.opts = opts;
+    this.item = null;
+    this.mode = store.get("mode", "reel");
+    const root = this.root = $("div", "player");
+    const head = $("div", "head");
+    this.titleEl = $("span", "t");
+    this.subEl = $("span", "s");
+    this.modeSeg = $("div", "seg views");
+    for (const [k, label, tip] of [["reel", "Reel", "The finished reel"], ["orig", "Original", "The clip as it came"],
+                                   ["both", "Side by side", "Both, playing together"]]) {
+      const b = $("button", "", label); b.title = tip; b.dataset.k = k;
+      b.onclick = () => this.setMode(k);
+      this.modeSeg.append(b);
+    }
+    head.append(this.titleEl, this.subEl, this.modeSeg);
+    const stage = this.stage = $("div", "stage");
+    stage.tabIndex = 0;
+    this.va = $("video"); this.vb = $("video");
+    for (const v of [this.va, this.vb]) { v.preload = "auto"; v.playsInline = true; v.disablePictureInPicture = true; }
+    this.vb.muted = true;
+    this.empty = $("div", "empty", opts.emptyText || "Pick a clip to watch it here");
+    this.bigPlay = $("div", "big-play hidden"); this.bigPlay.title = "Play (Space)";
+    this.flashEl = $("div", "flash");
+    this.loadingEl = $("div", "loading hidden", "Loading…");
+    stage.append(this.empty, this.bigPlay, this.flashEl, this.loadingEl);
+    const c = this.controls = $("div", "controls");
+    const btn = (txt, tip, fn) => { const b = $("button", "cbtn", txt); b.title = tip; b.onclick = (e) => { e.stopPropagation(); fn(); this.stage.focus(); }; return b; };
+    this.playBtn = btn("▶", "Play / pause (Space or K)", () => this.toggle());
+    this.backBtn = btn("⏮", "One frame back (,)", () => this.step(-1));
+    this.fwdBtn = btn("⏭", "One frame on (.)", () => this.step(1));
+    this.timeEl = $("span", "time", "0:00.0 / 0:00.0");
+    const seek = this.seek = $("div", "seek");
+    const rail = $("div", "rail");
+    this.bufEl = $("div", "buf"); this.doneEl = $("div", "done");
+    rail.append(this.bufEl, this.doneEl);
+    this.knob = $("div", "knob"); this.tip = $("div", "tip");
+    seek.append(rail, this.knob, this.tip);
+    this.loopBtn = btn("⟲", "Loop (repeat when it ends)", () => this.setLoop(!this.loop));
+    this.speedSel = $("select", "speed");
+    this.speedSel.title = "Playback speed (doesn't change the reel)";
+    for (const r of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]) { const o = $("option", "", r + "×"); o.value = r; this.speedSel.append(o); }
+    this.speedSel.value = "1";
+    this.speedSel.onchange = () => this.setRate(+this.speedSel.value);
+    this.muteBtn = btn("🔊", "Mute (M)", () => this.setMuted(!this.va.muted));
+    this.vol = $("input", "vol"); this.vol.type = "range"; this.vol.min = 0; this.vol.max = 1; this.vol.step = 0.01;
+    this.vol.title = "Volume (↑ ↓)";
+    this.vol.oninput = () => this.setVolume(+this.vol.value);
+    this.fsBtn = btn("⛶", "Full screen (F, or double-click the video)", () => this.fullscreen());
+    c.append(this.playBtn, this.backBtn, this.fwdBtn, this.timeEl, seek, this.loopBtn, this.speedSel, this.muteBtn, this.vol, this.fsBtn);
+    root.append(head, stage, c);
+    host.append(root);
+
+    this.setVolume(store.get("volume", 0.8));
+    this.setMuted(store.get("muted", false));
+    this.setLoop(store.get("loop", false));
+    this._wire();
+    this._paintMode();
+    this.clear();
+  }
+
+  // ---------------------------------------------------------------- loading
+  /** item: {src, alt?, title, sub, live?, map?(reelTime)->origTime, poster?} */
+  load(item, autoplay = true) {
+    this.item = item;
+    this.titleEl.textContent = item.title || "";
+    this.subEl.textContent = item.sub || "";
+    this.empty.classList.add("hidden");
+    this.modeSeg.classList.toggle("hidden", !item.alt || !item.src);
+    const mode = item.src ? (item.alt ? this.mode : "reel") : "orig";
+    this._setSources(mode);
+    this._paintMode(mode);
+    this.loadingEl.classList.remove("hidden");
+    this.loadingEl.textContent = item.live ? "Making the preview… (starts in a moment)" : "Loading…";
+    if (autoplay) this.play(); else this._showBig(true);
+    this.stage.focus({ preventScroll: true });
+  }
+
+  clear(text) {
+    this.item = null;
+    for (const v of [this.va, this.vb]) { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); }
+    this.titleEl.textContent = ""; this.subEl.textContent = "";
+    this.empty.textContent = text || this.opts.emptyText || "Pick a clip to watch it here";
+    this.empty.classList.remove("hidden");
+    this.bigPlay.classList.add("hidden");
+    this.loadingEl.classList.add("hidden");
+    this.modeSeg.classList.add("hidden");
+    this._time();
+  }
+
+  _setSources(mode) {
+    const it = this.item;
+    const keep = this.va.currentSrc && isFinite(this.va.currentTime) ? this._reelTime() : 0;
+    const wasPlaying = !this.main.paused;
+    this.curMode = mode;
+    this.stage.classList.toggle("two", mode === "both");
+    this.va.remove(); this.vb.remove();
+    const a = mode === "orig" ? it.alt || it.src : it.src;
+    if (this.va.dataset.src !== a) { this.va.src = a; this.va.dataset.src = a; }
+    this.stage.insertBefore(this.va, this.empty);
+    if (mode === "both") {
+      if (this.vb.dataset.src !== it.alt) { this.vb.src = it.alt; this.vb.dataset.src = it.alt; }
+      this.stage.insertBefore(this.vb, this.empty);
+    } else {
+      this.vb.pause();
+    }
+    this.va.loop = this.loop && !it.live;
+    this.va.playbackRate = this.vb.playbackRate = this.rate || 1;
+    return { keep, wasPlaying };
+  }
+
+  get main() { return this.va; }
+  _reelTime() { return this.curMode === "orig" && this.item && this.item.map ? this.item.unmap(this.va.currentTime) : this.va.currentTime; }
+
+  setMode(k) {
+    if (!this.item || !this.item.alt) return;
+    this.mode = k; store.set("mode", k);
+    const t = this._reelTime();
+    const playing = !this.va.paused;
+    this._setSources(k);
+    this._paintMode(k);
+    const to = k === "orig" && this.item.map ? this.item.map(t) : t;
+    const go = () => { try { this.va.currentTime = Math.max(0, to); } catch { } this._sync(true); if (playing) this.play(); };
+    if (this.va.readyState >= 1) go(); else this.va.addEventListener("loadedmetadata", go, { once: true });
+  }
+
+  _paintMode(m = this.curMode || this.mode) {
+    for (const b of this.modeSeg.children) b.classList.toggle("on", b.dataset.k === m);
+  }
+
+  // ---------------------------------------------------------------- playback
+  play() {
+    if (!this.item) { this.opts.onEmptyClick && this.opts.onEmptyClick(); return; }
+    const p = this.va.play();
+    if (p && p.catch) p.catch(() => this._showBig(true));
+    if (this.curMode === "both") this._sync(true), this.vb.play().catch(() => { });
+  }
+  pause() { this.va.pause(); this.vb.pause(); }
+  toggle() { if (!this.item) return this.play(); this.va.paused || this.va.ended ? this.play() : this.pause(); this._flash(this.va.paused ? "❚❚" : "▶"); }
+  seekTo(t) {
+    if (!this.item) return;
+    const d = this._dur();
+    if (!isFinite(d)) { t = Math.min(t, this._bufEnd()); }
+    this.va.currentTime = Math.max(0, Math.min(t, isFinite(d) ? d - 0.01 : t));
+    this._sync(true);
+    this._time();
+  }
+  skip(s) { this.seekTo(this.va.currentTime + s); this._flash((s > 0 ? "+" : "−") + Math.abs(s) + "s"); }
+  step(n) {
+    if (!this.item) return;
+    this.pause();
+    this.seekTo(this.va.currentTime + n / FPS);
+    this._flash(n > 0 ? "frame ▸" : "◂ frame");
+  }
+  setRate(r) { this.rate = r; this.va.playbackRate = this.vb.playbackRate = r; this.speedSel.value = String(r); this._flash(r + "×"); }
+  setLoop(on) { this.loop = on; store.set("loop", on); this.va.loop = on && !(this.item && this.item.live); this.loopBtn.classList.toggle("on", on); }
+  setVolume(v) {
+    v = Math.max(0, Math.min(1, v));
+    this.va.volume = v; this.vol.value = v; store.set("volume", v);
+    if (v > 0 && this.va.muted) this.setMuted(false);
+    this._volIcon();
+  }
+  setMuted(m) { this.va.muted = m; store.set("muted", m); this._volIcon(); }
+  _volIcon() { this.muteBtn.textContent = this.va.muted || this.va.volume === 0 ? "🔇" : this.va.volume < 0.4 ? "🔉" : "🔊"; }
+  fullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+    else this.stage.requestFullscreen().catch(() => { });
+  }
+  _dur() { const d = this.va.duration; return this.item && this.item.duration && !isFinite(d) ? this.item.duration : d; }
+  _bufEnd() { const b = this.va.buffered; return b.length ? b.end(b.length - 1) : 0; }
+
+  /** keep the original in step with the reel when side by side */
+  _sync(force) {
+    if (this.curMode !== "both" || !this.item) return;
+    const want = this.item.map ? this.item.map(this.va.currentTime) : this.va.currentTime;
+    if (want == null) return;
+    if (force || Math.abs(this.vb.currentTime - want) > 0.12) { try { this.vb.currentTime = want; } catch { } }
+    if (this.va.paused !== this.vb.paused) { this.va.paused ? this.vb.pause() : this.vb.play().catch(() => { }); }
+  }
+
+  // ---------------------------------------------------------------- ui
+  _flash(text) {
+    this.flashEl.textContent = text;
+    this.flashEl.classList.add("show");
+    clearTimeout(this._ft);
+    this._ft = setTimeout(() => this.flashEl.classList.remove("show"), 520);
+  }
+  _showBig(on) { this.bigPlay.classList.toggle("hidden", !on || !this.item); }
+  _time() {
+    const t = this.item ? this.va.currentTime : 0, d = this.item ? this._dur() : 0;
+    const live = this.item && this.item.live && !isFinite(this.va.duration);
+    this.timeEl.textContent = `${fmt(t)} / ${isFinite(d) && d ? fmt(d) : live ? "preview" : "0:00.0"}`;
+    const D = isFinite(d) && d > 0 ? d : Math.max(this._bufEnd(), t, 0.001);
+    const pct = Math.min(100, (t / D) * 100);
+    this.doneEl.style.width = pct + "%";
+    this.knob.style.left = pct + "%";
+    this.bufEl.style.width = Math.min(100, (this._bufEnd() / D) * 100) + "%";
+    this.playBtn.textContent = this.item && !this.va.paused ? "❚❚" : "▶";
+  }
+
+  _wire() {
+    const v = this.va;
+    const tick = () => { this._time(); this._sync(false); this._raf = requestAnimationFrame(tick); };
+    v.addEventListener("play", () => { this._showBig(false); cancelAnimationFrame(this._raf); tick(); });
+    v.addEventListener("pause", () => { cancelAnimationFrame(this._raf); this._time(); this._sync(false); });
+    v.addEventListener("ended", () => { this._time(); this._showBig(true); this.vb.pause(); this.opts.onEnd && this.opts.onEnd(); });
+    for (const ev of ["timeupdate", "progress", "durationchange", "seeked", "loadedmetadata"]) v.addEventListener(ev, () => this._time());
+    v.addEventListener("waiting", () => { this.loadingEl.classList.remove("hidden"); });
+    v.addEventListener("canplay", () => this.loadingEl.classList.add("hidden"));
+    v.addEventListener("playing", () => this.loadingEl.classList.add("hidden"));
+    v.addEventListener("error", () => {
+      if (!this.item) return;
+      this.loadingEl.classList.remove("hidden");
+      this.loadingEl.textContent = "Couldn't play this one" + (this.item.live ? " - try again in a moment" : "");
+    });
+    this.bigPlay.onclick = (e) => { e.stopPropagation(); this.play(); };
+    // click = play/pause, double-click = full screen (the double-click's two clicks cancel each other out)
+    this.stage.addEventListener("click", (e) => {
+      if (e.target.closest(".big-play")) return;
+      if (!this.item) { this.opts.onEmptyClick && this.opts.onEmptyClick(); return; }
+      this.toggle();
+    });
+    this.stage.addEventListener("dblclick", () => this.item && this.fullscreen());
+    this.stage.addEventListener("wheel", (e) => { if (!this.item) return; e.preventDefault(); this.skip(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+    // seek bar: hover shows the time, click or drag to move
+    const at = (e) => {
+      const r = this.seek.getBoundingClientRect();
+      const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      const d = this._dur();
+      return { f, t: f * (isFinite(d) && d > 0 ? d : this._bufEnd()) };
+    };
+    this.seek.addEventListener("mousemove", (e) => { const { f, t } = at(e); this.tip.style.left = f * 100 + "%"; this.tip.textContent = fmt(t); });
+    this.seek.addEventListener("mousedown", (e) => {
+      if (!this.item) return;
+      const wasPlaying = !v.paused;
+      v.pause();
+      this.seek.classList.add("drag");
+      const move = (ev) => this.seekTo(at(ev).t);
+      move(e);
+      const up = () => {
+        window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+        this.seek.classList.remove("drag");
+        if (wasPlaying) this.play();
+      };
+      window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+    });
+    this.stage.addEventListener("keydown", (e) => this.key(e));
+  }
+
+  /** keyboard: Space/K play, J/L ±5 s, ←/→ ±2 s (Shift ±10), , . frame, ↑/↓ volume, M mute, F full screen, 0-9 jump */
+  key(e) {
+    if (!this.item || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const k = e.key;
+    const map = {
+      " ": () => this.toggle(), k: () => this.toggle(), K: () => this.toggle(),
+      j: () => this.skip(-5), J: () => this.skip(-5), l: () => this.skip(5), L: () => this.skip(5),
+      ArrowLeft: () => this.skip(e.shiftKey ? -10 : -2), ArrowRight: () => this.skip(e.shiftKey ? 10 : 2),
+      ",": () => this.step(-1), ".": () => this.step(1), "<": () => this.step(-1), ">": () => this.step(1),
+      ArrowUp: () => { this.setVolume(this.va.volume + 0.05); this._flash(Math.round(this.va.volume * 100) + "%"); },
+      ArrowDown: () => { this.setVolume(this.va.volume - 0.05); this._flash(Math.round(this.va.volume * 100) + "%"); },
+      m: () => this.setMuted(!this.va.muted), M: () => this.setMuted(!this.va.muted),
+      f: () => this.fullscreen(), F: () => this.fullscreen(),
+      Home: () => this.seekTo(0), End: () => this.seekTo(this._dur() - 0.05),
+    };
+    let fn = map[k];
+    if (!fn && /^[0-9]$/.test(k)) fn = () => { const d = this._dur(); if (isFinite(d)) this.seekTo(d * (+k / 10)); };
+    if (!fn) return false;
+    e.preventDefault();
+    fn();
+    return true;
+  }
+}
+
+export { fmt, store };

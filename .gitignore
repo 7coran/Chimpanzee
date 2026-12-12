@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 uv.exe
 *.zip
+shell/target/
+Reel Studio UI.exe
+Reel-Studio-UI.exe
+shell/gen/

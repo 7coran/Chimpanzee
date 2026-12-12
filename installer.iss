@@ -23,6 +23,7 @@ WizardStyle=modern
 [Files]
 Source: "Reel Studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "uv.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "Reel Studio UI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "How to use.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Quick start.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Third-party notices.txt"; DestDir: "{app}"; Flags: ignoreversion

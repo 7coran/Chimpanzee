@@ -18,6 +18,23 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
       - name: Check the app's code compiles
         run: python -m compileall -q app/reelstudio
+      - name: Cache the window's Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            shell/target
+          key: shell-${{ runner.os }}-${{ hashFiles('shell/Cargo.toml', 'shell/src/**', 'shell/tauri.conf.json') }}
+          restore-keys: shell-${{ runner.os }}-
+      - name: Build the new window (Tauri)
+        shell: pwsh
+        run: |
+          cd shell
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item target/release/reel-studio-ui.exe "../Reel Studio UI.exe"
+          Copy-Item target/release/reel-studio-ui.exe "../Reel-Studio-UI.exe"
       - name: Get uv
         shell: pwsh
         run: |
@@ -34,7 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path "Reel Studio.exe","app","uv.exe","How to use.txt","Quick start.txt","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Reel-Studio-portable.zip
+        run: Compress-Archive -Path "Reel Studio.exe","Reel Studio UI.exe","app","uv.exe","How to use.txt","Quick start.txt","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Reel-Studio-portable.zip
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.version }}
@@ -44,3 +61,4 @@ jobs:
           files: |
             Output/Reel-Studio-Setup.exe
             Reel-Studio-portable.zip
+            Reel-Studio-UI.exe

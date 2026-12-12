@@ -1603,4 +1603,10 @@ def main():
     from ..util import tie_children_to_app
     tie_children_to_app()
     app = App()
+    try:
+        from ..web import launch
+        launch.start(app)
+    except Exception:
+        log.exception("new window")
+        app.root.deiconify()
     app.root.mainloop()

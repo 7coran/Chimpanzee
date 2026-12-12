@@ -18,6 +18,7 @@ DEFAULTS = {
     "loudnorm": True,
     "save_srt": False,
     "parallel_renders": 1,
+    "web_ui": True,               # open in the new window (Tauri); off = the classic window
     "auto_pipeline": True,        # face + transcribe + render when clips are added
     "default_layout": "split_top",
     "default_split": 0.40,
