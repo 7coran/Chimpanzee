@@ -734,7 +734,8 @@ class App:
         for pr in presets.load():
             fake = {"preset": pr["letter"], "platform": (pr.get("sites") or ["youtube"])[0]}
             vp = ab.apply(p, sticky.changes_for(fake, p))
-            out = base.with_name(f"{base.stem} - {pr['letter']} {pr['name']}.mp4")
+            safe = "".join(c for c in pr["name"] if c.isalnum() or c in " -_").strip()
+            out = base.with_name(f"{base.stem} - {pr['letter']} {safe}.mp4")
 
             def work(job, progress, vp=vp, out=out):
                 return render.render(vp, out, self.settings, self.styles, progress, job.cancel)
