@@ -23,6 +23,7 @@ DEFAULT = {
     "game_mode": "",           # "" = clip's, else crop / fit_blur
     "zoom": "",                # "" none / punch (zoom in on the loudest moments) / push (slow push-in)
     "progress": False,         # progress bar along the top
+    "fx": "",                  # "" keep / off / subtle / normal / lots: Auto effects (sounds, stickers, zooms)
     "chat": "",                # "" keep / on / off: chat read out by TTS shown in a little window
     "sounds": "",              # "" keep / on / off: sounds as small captions, (laughing)
     "people": "",              # "" keep / on / off: each person talking in their own colour
@@ -95,6 +96,10 @@ def changes_for(account, project):
         ch["layout.game_mode"] = s["game_mode"]
     ch["edit.zoom"] = s["zoom"] or ""
     ch["edit.progress"] = bool(s["progress"])
+    if s.get("fx") in ("off", "subtle", "normal", "lots") and s["fx"] != (ed.get("fx_level") or "off"):
+        from . import fx
+        ch["edit.fx_level"] = s["fx"]
+        ch["edit.fx"] = fx.auto(project, s["fx"])     # the clip's own effects stay; the automatic ones change
     if s.get("sounds") in ("on", "off"):
         ch["sound_tags"] = s["sounds"] == "on"
     if s.get("people") in ("on", "off"):
@@ -166,6 +171,8 @@ def short_note(s, styles=None):
         bits.append({"punch": "punch-ins", "push": "push-in"}[s["zoom"]])
     if s["progress"]:
         bits.append("progress bar")
+    if s.get("fx") in ("subtle", "normal", "lots"):
+        bits.append(f"{s['fx']} effects")
     if s.get("speed") and s["speed"] not in ("1", "1.0"):
         bits.append(f"{s['speed']}× speed")
     if s.get("hook") == "off":
@@ -204,6 +211,10 @@ def describe(s, styles=None):
         bits.append(ZOOM_WORDS[s["zoom"]])
     if s["progress"]:
         bits.append("progress bar")
+    if s.get("fx") == "off":
+        bits.append("no effects")
+    elif s.get("fx"):
+        bits.append(f"auto effects ({s['fx']})")
     if s["max_len"]:
         bits.append(f"≤{s['max_len']}s")
     if s["trial"]:
