@@ -14,4 +14,5 @@
 - **Settings got two new pages:** Speech engines, and Folders & tools (FFmpeg, backup, where things are kept).
 - **Look → Caption styles** and **Look → Compare on a clip** are now in the Look section.
 - **Better player.** Hover over the seek bar to see a thumbnail of that moment. You can skip anywhere in a preview, even before it has finished making. In Edit, drag the orange "plays first" part on the timeline to move or resize it.
-- The classic window is gone. It only comes back if the new window can't start.
+- The classic window is gone. If the new window ever fails to open, Reel Studio tries it the plain way first and writes the reason to logs\\window.log.
+- Fixed: the new window could close straight away on Windows after the 1.23.0 update.

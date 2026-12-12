@@ -41,8 +41,11 @@ def start(app):
         root.protocol("WM_DELETE_WINDOW", lambda: app._on_close(ask=True))
         return True
 
-    def launch():
-        return subprocess.Popen([str(EXE), "--url", url], cwd=str(INSTALL_DIR))
+    tries = {"n": 0}
+
+    def launch(plain=False):     # plain: no starting screen and no remembered size - the safest way to open
+        extra = ["--no-remember"] if plain else []
+        return subprocess.Popen([str(EXE), "--url", url, *extra], cwd=str(INSTALL_DIR))
 
     def watch(proc, t0):          # checked from the Tk side (Tk mustn't be called from other threads)
         code = proc.poll()
@@ -65,7 +68,11 @@ def start(app):
 
     def closed(code, ran):
         if code != 0 and ran < 4:                       # it failed to open (e.g. WebView2 missing)
-            log.warning("new window closed straight away (code %s); showing the classic window", code)
+            tries["n"] += 1
+            if tries["n"] == 1:
+                log.warning("new window closed straight away (code %s); trying it the plain way", code)
+                return run(launch(plain=True))
+            log.warning("new window closed straight away again (code %s); showing the classic window", code)
             return classic()
         running = [j for j in app.jobs.active() if j.status == "running"]
         if running:
