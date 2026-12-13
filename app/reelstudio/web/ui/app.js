@@ -1630,6 +1630,15 @@ PAGES.tts = (el) => {
         h("span", { class: "muted small", style: { marginLeft: "14px" } }, "Volume"), vol, vl));
     drawBody();
   }
+  // typing in a search box redraws the list straight away (other redraws wait while the box has focus),
+  // and puts the cursor back at the end of the new box
+  let typing = false;
+  function retype() {
+    typing = true; drawnTab = null;
+    try { drawBody(); } finally { typing = false; }
+    const box = body.querySelector(".vsearch");
+    if (box) { box.focus(); const n = box.value.length; try { box.setSelectionRange(n, n); } catch {} }
+  }
   function drawBody() {
     const TABS = [["live", "Live chat"], ["voices", `Voices (${T.pack.length})`], ["viewers", `Viewers (${T.viewers.length})`], ["settings", "Settings"]];
     const bar = h("div", { class: "itabs" }, TABS.map(([k, l]) => h("button", { class: "tab" + (tab === k ? " on" : ""), onclick: () => { tab = k; store.set("ttsTab", k); drawnTab = null; drawBody(); } }, l)));
@@ -1653,9 +1662,9 @@ PAGES.tts = (el) => {
           h("button", { class: "ghost small", onclick: () => { tact("tts.review"); toast("Looking at your recent streams…"); } }, "Gather & review now…"))));
       logBox.scrollTop = logBox.scrollHeight;
     } else if (tab === "voices") {
-      if (document.activeElement && document.activeElement.classList.contains("vsearch")) return;
+      if (!typing && document.activeElement && document.activeElement.classList.contains("vsearch")) return;
       const search = h("input", { type: "search", class: "vsearch", value: q, placeholder: "Search voices", style: { width: "13em" } });
-      search.oninput = () => { q = search.value; drawnTab = null; drawBody(); search.focus(); };
+      search.oninput = () => { q = search.value; retype(); };
       const kinds = [...new Set(T.pack.map((v) => v.kind))];
       const cat = kinds.includes(vcat) ? vcat : "";
       const rows = T.pack.filter((v) => (!cat || v.kind === cat) && (!q || `${v.num} ${v.name} ${v.label} ${v.kind}`.toLowerCase().includes(q.toLowerCase())));
@@ -1694,9 +1703,9 @@ PAGES.tts = (el) => {
           h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Voice"), h("th", { title: "This voice's own volume" }, "Vol"), h("th", {}, ""), h("th", {}, ""))),
           h("tbody", {}, groups.flatMap(([k, r]) => [cat ? null : h("tr", { class: "group" }, h("td", { colspan: 6 }, `${k} · ${r.length}`)), ...r.map(row)]))))));
     } else {
-      if (document.activeElement && (document.activeElement.classList.contains("vsearch") || document.activeElement.type === "range")) return;
+      if (!typing && document.activeElement && (document.activeElement.classList.contains("vsearch") || document.activeElement.type === "range")) return;
       const search = h("input", { type: "search", class: "vsearch", value: vq, placeholder: "Search viewers", style: { width: "13em" } });
-      search.oninput = () => { vq = search.value; drawnTab = null; drawBody(); search.focus(); };
+      search.oninput = () => { vq = search.value; retype(); };
       const vact = async (a, args) => { await act(a, args); poll1(); };
       const BADGE = { broadcaster: ["🎥", "Broadcaster"], mod: ["🗡", "Mod"], vip: ["💎", "VIP"], sub: ["⭐", "Sub"] };
       const list = T.viewers.filter((u) => !vq || `${u.user} ${u.display} ${u.voice}`.toLowerCase().includes(vq.toLowerCase()));

@@ -8,6 +8,7 @@
 
 **New in this version**
 
+- **Chat TTS → Voices and Viewers: search works** - the list filters as you type.
 - **Stream chat is off by default** in every look (yours too, switched off once). Turn it on in a look, or per clip in Review / Editor.
 - The caption engine says "Loading…" instead of claiming it downloads every time (a real first download shows how many GB have come down).
 - The first-time model download no longer gets cut off after 10 minutes (from 1.28.8).
