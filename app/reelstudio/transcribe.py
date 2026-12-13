@@ -1,6 +1,7 @@
 """Speech pipeline: (voice isolation) -> speech to text -> (speaker detection)
 -> (word re-timing) -> transcript on the project."""
 import json
+import os
 import shutil
 import subprocess
 import uuid
@@ -17,7 +18,7 @@ class EngineMissing(RuntimeError):
         super().__init__(f"{info(eid).get('name', eid)} isn't installed yet. Install it from Tools → Transcription engines.")
 
 
-STALL_SECONDS = 600   # an engine that prints nothing for this long has hung (a first-time download prints as it goes)
+STALL_SECONDS = 600   # an engine that prints nothing (and downloads nothing) for this long has hung
 
 
 def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, on_line=None, hf_token=""):
@@ -37,13 +38,34 @@ def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, o
     tail = []
     import threading
     import time as _t
-    seen = {"t": _t.time(), "stalled": False}
+    seen = {"t": _t.time(), "stalled": False, "frac": 0.0}
+
+    def cache_bytes():
+        total = 0
+        for root, _dirs, files in os.walk(paths.MODEL_CACHE):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+        return total
 
     def watch():                   # stop straight away on Cancel, and give up on an engine that has gone quiet
+        size0 = size = cache_bytes()
+        next_look = _t.time() + 10
         while proc.poll() is None:
             if cancel and cancel.cancelled:
                 proc.kill()
                 return
+            if _t.time() >= next_look:     # a model downloading quietly counts as busy, and shows how far it's got
+                next_look = _t.time() + 10
+                now = cache_bytes()
+                if now != size:
+                    seen["t"] = _t.time()
+                    size = now
+                    got = (now - size0) / 1e9
+                    if progress and got > 0.05:
+                        progress(seen["frac"], f"Downloading the model (first time only) - {got:.1f} GB so far")
             if _t.time() - seen["t"] > STALL_SECONDS:
                 seen["stalled"] = True
                 log.info("worker %s: nothing for %d s - stopping it", eid, STALL_SECONDS)
@@ -64,6 +86,7 @@ def run_worker(eid, task, audio, options, workdir, progress=None, cancel=None, o
                     frac = float(parts[1])
                 except ValueError:
                     frac = 0
+                seen["frac"] = frac
                 if progress:
                     progress(frac, parts[2] if len(parts) > 2 else "")
             elif line.startswith("@@L "):

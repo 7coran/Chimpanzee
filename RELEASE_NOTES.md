@@ -8,6 +8,7 @@
 
 **New in this version**
 
+- **First-time caption model download no longer gets cut off after 10 minutes.** A download in progress counts as busy, and the progress shows how many GB have come down so far.
 - **Signing in to YouTube works again.** Google refused to sign in ("This browser or app may not be secure") because the window could be remote-controlled. Signing in now opens a normal browser window: log in, close it, and Chimpanzee checks you're in.
 - **"The browser didn't start"** no longer happens when a new account's browser takes a while to open the first time.
 - **Look for clips:** the pick rating shows as three neat stars (lit ones in gold), with proper tick boxes.
