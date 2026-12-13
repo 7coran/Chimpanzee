@@ -8,6 +8,7 @@
 
 **New in this version**
 
+- **Look for clips:** the pick rating shows as three neat stars (lit ones in gold), with proper tick boxes.
 - **Fixed: the page going blank.** When Chimpanzee asked a question (like "Captions need … - install?"), the window stopped updating and most of it disappeared. The question now shows properly, with Yes / No / Cancel.
 - **Lists keep their scroll position.** Whole streams, Chat TTS → Voices and the other lists no longer jump back to the top.
 - **Find the best and Get the best** show their progress right under the button, with a Stop button.

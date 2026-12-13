@@ -1116,3 +1116,10 @@ table.viewers td:last-child select { width: auto; }
 .findprog .act-bar { height: 6px; }
 .findprog .fp-m { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-skin="retro"] .findprog { border-radius: 0; }
+
+/* Look for clips: the pick rating as three neat stars, and a real tick box */
+.finder-t td.rate { white-space: nowrap; font-size: 13px; letter-spacing: 1px; line-height: 1; }
+.finder-t td.rate span { color: var(--border); }
+.finder-t td.rate span.on { color: #f5b301; }
+.finder-t td.tick { width: 24px; }
+.finder-t td.tick input { pointer-events: none; margin: 0; }

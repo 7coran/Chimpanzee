@@ -3252,7 +3252,9 @@ async function finderModal(channel, hours) {
     fill(list, rows.length ? h("table", { class: "finder-t" }, h("thead", {}, h("tr", {}, th(null, ""), th("pick", "Pick"), th(null, "Clip"), th(null, "Clipped by"), th(null, "Game"), th("views", "Views", "num"), th("len", "Length", "num"), th("made", "Made"), th(null, ""))),
       h("tbody", {}, rows.map((c) => { const on = ticked.has(c.key);
         return h("tr", { class: "clip" + (on ? " sel" : "") + (c.imported ? " have" : ""), onclick: () => { on ? ticked.delete(c.key) : ticked.add(c.key); draw(); }, ondblclick: () => act("open.url", { url: c.url }) },
-          h("td", {}, on ? "☑" : "☐"), h("td", { class: c.star === "★★★" ? "top" : "" }, c.star), h("td", { title: c.title }, c.title), h("td", {}, c.by || "—"), h("td", {}, c.game || "—"),
+          h("td", { class: "tick" }, h("input", { type: "checkbox", checked: on, tabIndex: -1, onclick: (e) => e.preventDefault() })),
+          h("td", { class: "rate", title: c.star ? `${(c.star.match(/★/g) || []).length} of 3 - how good a pick it looks` : "" },
+            [0, 1, 2].map((i) => h("span", { class: i < (c.star.match(/★/g) || []).length ? "on" : "" }, "★"))), h("td", { title: c.title }, c.title), h("td", {}, c.by || "—"), h("td", {}, c.game || "—"),
           h("td", { class: "num" }, String(c.views)), h("td", { class: "num" }, fmtLen(c.dur)), h("td", {}, c.ago), h("td", { class: c.imported ? "muted" : "ok" }, c.imported ? "✓ have it" : "new")); })))
       : h("div", { class: "empty-note" }, F.clips.length ? "Nothing left with these filters." : "No clips in this time range."));
     const nNew = F.clips.filter((c) => !c.imported).length;
