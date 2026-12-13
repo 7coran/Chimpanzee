@@ -8,7 +8,14 @@
 
 **New in this version**
 
-- **Chat TTS → Voices and Viewers: search works** - the list filters as you type.
-- **Stream chat is off by default** in every look (yours too, switched off once). Turn it on in a look, or per clip in Review / Editor.
-- The caption engine says "Loading…" instead of claiming it downloads every time (a real first download shows how many GB have come down).
-- The first-time model download no longer gets cut off after 10 minutes (from 1.28.8).
+- **Home → Review is the main path:**
+  - **✓ Review** is the main button for a clip.
+  - **Review N new clips →** sits under My clips, and a **then review them** switch opens Review once clips arrive.
+  - Double-clicking a clip opens Review.
+- **Review works on My clips:** this session or all of them, with Keep / Skip, the face / game / chat boxes, making reels and **Post the kept ones**.
+- **Looks in Review:** a look dropdown with ▲▼ (or [ ]) on each clip. The preview changes at once and the reel is made again.
+- **Clipped by:** an optional box under Channel on Home, so Get the best only pulls clips made by that person.
+- **Editor is set apart:** the tabs are Home · Review · Upload | Look · Editor (advanced).
+- **Fixes:**
+  - Voice and viewer search works.
+  - Stream chat is off by default.
