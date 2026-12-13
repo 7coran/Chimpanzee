@@ -23,7 +23,33 @@ const h = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 };
-const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+// Redrawing a part of the page keeps where its lists were scrolled to (redraws happen every few seconds).
+const scrollKey = (n) => n.tagName + "." + (typeof n.className === "string" ? n.className.trim().split(/\s+/).filter((c) => !/^(sel|on|active|hover|playing|picked|busy)$/.test(c)).sort().join(".") : "");
+const fill = (el, ...kids) => {
+  const saved = [];
+  if (el.scrollTop > 0 || el.scrollLeft > 0) saved.push([el, null, 0, el.scrollTop, el.scrollLeft]);
+  if (el.isConnected && el.firstChild) {
+    const seen = {};
+    for (const n of el.querySelectorAll("*")) {
+      if (n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1) continue;
+      const k = scrollKey(n), i = (seen[k] = (seen[k] || 0) + 1) - 1;
+      if (n.scrollTop > 0 || n.scrollLeft > 0) saved.push([null, k, i, n.scrollTop, n.scrollLeft]);
+    }
+  }
+  el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+  if (!saved.length) return el;
+  const put = () => {
+    const seen = {}, byKey = {};
+    for (const n of el.querySelectorAll("*")) { const k = scrollKey(n); (byKey[k] = byKey[k] || []).push(n); }
+    for (const [self, k, i, t, l] of saved) {
+      const n = self || (byKey[k] || [])[i];
+      if (n) { n.scrollTop = t; n.scrollLeft = l; }
+    }
+  };
+  put();
+  requestAnimationFrame(put);      // again once the new rows have their sizes
+  return el;
+};
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ------------------------------------------------------------------------------------------- talking to the engine
@@ -38,6 +64,14 @@ async function get(path) {
 // Chimpanzee's window (when it sets __RS_OPENER) opens web links itself, so the browser comes to the front (Windows only lets the program
 // in front do that - the engine runs behind). Older windows don't: then the engine opens them, as before.
 const OPENER = !!window.__RS_OPENER;
+// script errors go into Chimpanzee's log (and a short note), instead of silently leaving part of the page blank
+let lastErr = 0;
+function reportError(msg, stack) {
+  try { fetch("/api/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ui.error", args: { msg: String(msg), stack: String(stack || "") } }) }); } catch {}
+  if (Date.now() - lastErr > 10000) { lastErr = Date.now(); try { toast("Something went wrong on this page - it's in the log. Switching tabs usually brings it back."); } catch {} }
+}
+window.addEventListener("error", (e) => reportError(e.message, e.error && e.error.stack));
+window.addEventListener("unhandledrejection", (e) => { const r = e.reason || {}; if (r && r.name === "AbortError") return; reportError(r.message || r, r.stack); });
 async function act(action, args = {}) {
   try {
     const r = await fetch(withT("/api/do"), { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify({ action, args, opener: OPENER || undefined }) });
@@ -81,6 +115,21 @@ function toast(text, ms = 3200) {
 }
 
 /** a small question box (instead of the browser's own) */
+function ask3(title, text) {          // Yes / No / Cancel (Esc = Cancel)
+  return new Promise((res) => {
+    const back = h("div", { class: "modal-back" });
+    const done = (v) => { back.remove(); document.removeEventListener("keydown", k); res(v); };
+    const k = (e) => { if (e.key === "Escape") done("cancel"); if (e.key === "Enter") done("yes"); };
+    const box = h("div", { class: "modal card" }, h("h3", {}, title), h("p", { class: "muted", style: { whiteSpace: "pre-line" } }, text),
+      h("div", { class: "row", style: { justifyContent: "flex-end" } },
+        h("button", { class: "ghost", onclick: () => done("cancel") }, "Cancel"),
+        h("button", { class: "btn", onclick: () => done("no") }, "No"),
+        h("button", { class: "btn primary", onclick: () => done("yes") }, "Yes")));
+    back.append(box); document.body.append(back);
+    document.addEventListener("keydown", k);
+    box.querySelector(".primary").focus();
+  });
+}
 function ask(title, text, ok = "OK", cancel = "Cancel") {
   return new Promise((res) => {
     const back = h("div", { class: "modal-back" });
@@ -142,7 +191,8 @@ function render() {
   const el = $("#page"); fill(el);
   const key = S.page === "clips" ? S.sub : S.page === "settings" ? "settings." + S.ssub : S.page;
   const fn = PAGES[key] || ((e) => { e.append(h("div", { class: "empty-note" }, "This page isn't here any more.")); });
-  pageCleanup = fn(el) || null;
+  try { pageCleanup = fn(el) || null; }
+  catch (e) { reportError(e.message, e.stack); el.append(h("div", { class: "empty-note" }, "This page hit a problem (it's in the log). Try another tab and back.")); }
 }
 
 // ------------------------------------------------------------------------------------------- activity strip
@@ -267,6 +317,7 @@ function hidpi(cv, H) {
 }
 
 PAGES.home = (el) => {
+  const findProg = h("div", { class: "findprog hidden" });
   const wrap = h("div", { class: "home" });
   const left = h("div", { class: "left" });
   const mid = h("div", { class: "mid" });
@@ -371,7 +422,22 @@ PAGES.home = (el) => {
         h("button", { class: "btn", onclick: async () => (await need("Finding laughs and TTS")) && act("streams.review", { vod: pick, tab: "tts" }) }, "😂 Laughs & TTS"),
       ),
       h("div", { class: "row findrow" },
-        h("button", { class: "btn primary", onclick: async () => { if (await need("Finding the best moments")) { await act("streams.find", { vod: pick, n: parseInt(nIn.value) || 5, length: lenIn.value, topic: topicIn.value.trim() }); toast("Finding the best moments - they appear in My clips"); } } }, "⭐ Find the best"), nIn, lenIn, topicIn));
+        h("button", { class: "btn primary", onclick: async () => { if (await need("Finding the best moments")) { toast("Finding the best moments - progress shows below, and they appear in My clips"); await act("streams.find", { vod: pick, n: parseInt(nIn.value) || 5, length: lenIn.value, topic: topicIn.value.trim() }); } } }, "⭐ Find the best"), nIn, lenIn, topicIn),
+      findProg);
+    drawFindProg(S.snap);
+  }
+  // getting clips (Get the best / Find the best) shows its progress right here, not only in the strip at the bottom
+  function drawFindProg(snap) {
+    const j = snap && (snap.jobs || []).find((x) => x.lane === "import");
+    findProg.classList.toggle("hidden", !j);
+    if (!j) return;
+    const known = j.progress > 0.001;
+    fill(findProg,
+      h("div", { class: "fp-top" }, h("span", { class: "fp-t" }, j.status === "running" ? j.title : j.title + " - waiting"), h("span", { class: "grow" }),
+        h("span", { class: "muted small" }, known ? Math.round(j.progress * 100) + "%" : ""),
+        h("button", { class: "ghost small", title: "Stop", onclick: () => act("jobs.cancel", { id: j.id }) }, "Stop")),
+      h("div", { class: "act-bar" + (known ? "" : " spin") }, h("div", { class: "act-fill", style: { width: Math.round(j.progress * 100) + "%" } })),
+      j.msg ? h("div", { class: "muted small fp-m" }, j.msg) : null);
   }
 
   // ---- my clips + player
@@ -512,6 +578,7 @@ PAGES.home = (el) => {
   }
   const off = onSnap((snap) => {
     drawRows(snap);
+    drawFindProg(snap);
     // the clip being watched: its reel just finished (switch to it), or its captions (now it can be shown in a look)
     const cur = snap.projects.find((p) => p.id === S.playing);
     if (cur && player.item && ((cur.reel && cur.reel !== S.lastReel && (showing === "orig" || showing === "now")) ||
@@ -2725,6 +2792,7 @@ function showNotices(list) {
     if (n.kind === "info" && msg.length < 120 && !msg.includes("\n")) { toast((title !== "Chimpanzee" ? title + ": " : "") + msg, 5000); continue; }
     if (n.kind === "info" || n.kind === "warn" || n.kind === "error") { ask((n.kind === "error" ? "⚠ " : "") + title, msg, "OK", null); continue; }
     if (n.kind === "text") { promptText(title, msg, n.default || "").then((v) => act("notice.answer", { id: n.id, value: v === "" ? "\x00cancel" : v })); continue; }
+    if (n.kind === "ask3") { ask3(title, msg).then((v) => act("notice.answer", { id: n.id, value: v })); continue; }
     ask(title, msg, n.yes || "Yes", n.no || "No").then((v) => act("notice.answer", { id: n.id, value: v ? "yes" : "no" }));
   }
 }

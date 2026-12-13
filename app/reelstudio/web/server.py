@@ -65,9 +65,20 @@ class Bridge:
         self.q = queue.Queue()
         self.version = 0
         self.cond = threading.Condition()
-        app.root.after(30, self._pump)
+        self._pending = False
+        self._schedule()
+
+    def _schedule(self):
+        if not self._pending:
+            self._pending = True
+            self.app.root.after(30, self._pump)
 
     def _pump(self):
+        # the next round is booked first: an action that waits for an answer in the window (a question) keeps
+        # Tk's loop running, and the window's other requests - including the one showing that question - must
+        # still get through, or the whole page goes blank
+        self._pending = False
+        self._schedule()
         try:
             while True:
                 fn, box, ev = self.q.get_nowait()
@@ -79,7 +90,6 @@ class Bridge:
                 ev.set()
         except queue.Empty:
             pass
-        self.app.root.after(30, self._pump)
 
     def call(self, fn, timeout=60):
         box, ev = {}, threading.Event()
@@ -1245,6 +1255,9 @@ def do_action(app, name, a, s_bridge=None):
     pid = a.get("pid")
     p = app.projects.get(pid) if pid else None
     h = app.home
+    if name == "ui.error":           # a script error in the window: into the log, so it can be fixed
+        log.error("window script error: %s\n%s", str(a.get("msg", ""))[:500], str(a.get("stack", ""))[:3000])
+        return True
     if name == "classic":
         return _classic(app, a.get("tab"))
     if name == "home.set":

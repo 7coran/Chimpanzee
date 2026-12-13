@@ -1108,3 +1108,11 @@ table.viewers td:last-child select { width: auto; }
 [data-skin="retro"] .tour-ring { border-radius: 0; box-shadow: 0 0 0 2px var(--select), 0 0 0 9999px rgba(0,0,0,.35); }
 [data-skin="retro"] .tour-ring::after { border-radius: 0; border: 2px dotted var(--select); }
 [data-skin="retro"] .tour-note { margin: 0; border: 2px solid; border-color: var(--hi) var(--lo2) var(--lo2) var(--hi); box-shadow: 3px 3px 0 rgba(0,0,0,.3); }
+
+/* progress of getting clips, inside the Whole streams card */
+.findprog { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2, rgba(127,127,127,.06)); }
+.findprog .fp-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.findprog .fp-t { font-weight: 600; }
+.findprog .act-bar { height: 6px; }
+.findprog .fp-m { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-skin="retro"] .findprog { border-radius: 0; }

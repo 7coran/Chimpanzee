@@ -8,7 +8,7 @@
 
 **New in this version**
 
-- The "How to use" and "Quick start" text files are gone; the in-app tour replaces them (Settings → General → Take the tour).
-- **Pasting a clip link** gets the clip again if you removed it earlier. Before, nothing happened.
-- **Captions that get stuck** stop after 10 quiet minutes with a clear message, instead of "making captions" forever.
-- Every look uses Same colour for people talking, and it's the first option (from 1.28.2).
+- **Fixed: the page going blank.** When Chimpanzee asked a question (like "Captions need … - install?"), the window stopped updating and most of it disappeared. The question now shows properly, with Yes / No / Cancel.
+- **Lists keep their scroll position.** Whole streams, Chat TTS → Voices and the other lists no longer jump back to the top.
+- **Find the best and Get the best** show their progress right under the button, with a Stop button.
+- If something on a page goes wrong, it's noted in the log and the page says so, instead of staying blank.
