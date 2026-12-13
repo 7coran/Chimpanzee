@@ -27,7 +27,7 @@ def _p(style, **kw):
     """Every ready-made preset plays the clip as it happened (no title on screen unless you turn it on, no
     jumping to the best bit, no fast cutting); they differ in the captions AND the look around them."""
     s = {"hook": "off", "cold_open": "off", "tight": "on", "cut_pauses": "clip", "style_id": style,
-         "stream_chat": "on", "chat_theme": "classic",
+         "stream_chat": "off", "chat_theme": "classic",
          "people": "off"}   # one colour for everyone: who's talking makes mistakes (the Who's Talking look's
     #                         own caption style still colours each person)
     s.update(kw)
@@ -187,6 +187,15 @@ def load():
                 data.append(dict(st, letter=letter, settings=dict(st["settings"])))
         save(data)
     _fill_new_keys(data)
+    off = FILE.with_name("presets_chat_off.done")
+    if not off.exists():                                   # once: the stream's chat starts off in every look
+        for p in data:
+            p["settings"] = dict(p.get("settings") or {}, stream_chat="off")
+        save(data)
+        try:
+            off.write_text("1", encoding="utf-8")
+        except OSError:
+            pass
     done = FILE.with_name("presets_same_colour.done")
     if not done.exists():                                  # once: every look starts on Same colour (yours too)
         for p in data:
@@ -207,9 +216,8 @@ def _fill_new_keys(data):
     mine = [p for p in data if p.get("name") == MY_STYLE and "people" not in (p.get("settings") or {})]
     if not todo and not mine:
         return
-    off = load_json(paths.SETTINGS_FILE, {}).get("show_chat") is False if todo else False
     for p in todo:
-        p["settings"] = dict(p.get("settings") or {}, stream_chat="off" if off else "on")
+        p["settings"] = dict(p.get("settings") or {}, stream_chat="off")      # off unless turned on
     for p in mine:
         p["settings"] = dict(p.get("settings") or {}, people="off")
     save(data)

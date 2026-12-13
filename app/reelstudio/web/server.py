@@ -247,9 +247,9 @@ def _look_values(s):
             v = min(opts, key=lambda k: abs(float(k) - float(v or 0.4)))
         elif key == "progress":
             v = "on" if v else "off"
-        elif key == "people":
-            v = "on" if v == "on" else "off"          # unset = Same colour
-        elif key in ("chat", "sounds", "stream_chat"):
+        elif key in ("people", "stream_chat"):
+            v = "on" if v == "on" else "off"          # unset = off (Same colour / no stream chat)
+        elif key in ("chat", "sounds"):
             v = "off" if v == "off" else "on"
         elif key == "chat_theme":
             v = v if v in mp else "classic"

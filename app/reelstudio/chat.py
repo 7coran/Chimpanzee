@@ -232,8 +232,8 @@ def look_on(project):
     except Exception:
         p = None
     if p:
-        return (p.get("settings") or {}).get("stream_chat") != "off"
-    return _saved_settings().get("show_chat", True) is not False
+        return (p.get("settings") or {}).get("stream_chat") == "on"
+    return False
 
 
 def scanned(project):
