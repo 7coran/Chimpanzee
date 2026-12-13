@@ -12,7 +12,7 @@ def run(job):
     mid = opts.get("model") or "OpenMOSS-Team/MOSS-Transcribe-Diarize"
     device = resolve_device("cpu" if opts.get("device") == "cpu" else "auto")
     dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
-    report(0.02, "Loading MOSS-Transcribe-Diarize (first run downloads the model)…")
+    report(0.02, "Loading MOSS-Transcribe-Diarize…")
     try:
         model = AutoModelForCausalLM.from_pretrained(mid, trust_remote_code=True, dtype="auto",
                                                      attn_implementation="sdpa")

@@ -33,7 +33,7 @@ def run(job):
     if job["engine"] == "qwen_aligner":
         return _align(job, opts, dtype, dmap, lang_name)
     from qwen_asr import Qwen3ASRModel
-    report(0.02, "Loading Qwen3-ASR (first run downloads the model)…")
+    report(0.02, "Loading Qwen3-ASR…")
     model = Qwen3ASRModel.from_pretrained(
         opts.get("model") or "Qwen/Qwen3-ASR-1.7B", dtype=dtype, device_map=dmap,
         max_inference_batch_size=4, max_new_tokens=2048,

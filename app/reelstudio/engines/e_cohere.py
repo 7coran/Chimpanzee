@@ -12,7 +12,7 @@ def run(job):
     token = opts.get("hf_token") or os.environ.get("HF_TOKEN") or None
     dev = torch_device(opts)
     dtype = torch.bfloat16 if dev.type == "cuda" else torch.float32
-    report(0.02, "Loading Cohere Transcribe 2 (first run downloads the model)…")
+    report(0.02, "Loading Cohere Transcribe 2…")
     processor = AutoProcessor.from_pretrained(mid, token=token)
     model = AutoModelForSpeechSeq2Seq.from_pretrained(mid, token=token, dtype=dtype).to(dev).eval()
     lang = opts.get("language")
