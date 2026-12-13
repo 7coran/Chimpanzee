@@ -188,6 +188,10 @@ def snapshot(app):
                      "status": j.status, "started": j.started})
     rows = [project_row(app, p) for p in app.projects.values()]
     rows.sort(key=lambda r: -(r["added"] or 0))
+    cr = app.settings.get("clip_review") or {}           # kept / skipped in Review (My clips)
+    kept, skipped = set(cr.get("ticked") or []), set(cr.get("skipped") or [])
+    for r in rows:
+        r["review"] = "keep" if r["id"] in kept else "skip" if r["id"] in skipped else ""
     from ..ui import theme
     return {"jobs": jobs, "projects": rows, "theme": theme.resolve(app.settings.get("theme")),
             "palette": dict(theme.current), "version": VERSION,
@@ -208,7 +212,8 @@ def home_state(app):
             "limit": h._int(h.limit, 10), "min_views": h._int(h.min_views, 0), "top": h._int(h.top, 5),
             "auto": h.auto.get(), "autos": [n for n, _ in __import__("reelstudio.ui.tab_home",
                                                                       fromlist=["AUTO"]).AUTO],
-            "and_post": bool(h.and_post.get()), "running": bool(h.running), "status": str(h.state.cget("text") or ""),
+            "and_post": bool(h.and_post.get()), "clipper": h.clipper.get(),
+            "then_review": bool(s.get("home_then_review")), "running": bool(h.running), "status": str(h.state.cget("text") or ""),
             "detail": str(h.detail.cget("text") or ""), "accounts": len(app.accounts),
             "ticked": len(h.ticked_ids()) if hasattr(h, "ticked_ids") else 0,
             "auto_pipeline": bool(s.get("auto_pipeline"))}
@@ -1264,7 +1269,7 @@ def do_action(app, name, a, s_bridge=None):
         for k, v in (a.get("values") or {}).items():
             var = {"channel": h.channel, "range": h.range, "source": h.source, "best": h.best, "me": h.me,
                    "only_me": h.only_me, "limit": h.limit, "min_views": h.min_views, "top": h.top,
-                   "and_post": h.and_post}.get(k)
+                   "and_post": h.and_post, "clipper": h.clipper}.get(k)
             if var is not None:
                 var.set(v)
         if "best" in (a.get("values") or {}):
@@ -1278,6 +1283,8 @@ def do_action(app, name, a, s_bridge=None):
         if "auto" in (a.get("values") or {}):
             h.auto.set(a["values"]["auto"])
             h._auto_changed()
+        if "then_review" in (a.get("values") or {}):
+            app.settings.set("home_then_review", bool(a["values"]["then_review"]))
         return home_state(app)
     if name == "home.link":
         app.open_link(a.get("link", ""))
@@ -1541,7 +1548,7 @@ def do_action(app, name, a, s_bridge=None):
         return dialogs_web.answer(a["id"], a.get("value", ""))
     if name == "finder.best":
         from . import finder_web
-        return {"keys": finder_web.best(a["channel"], a["hours"], a.get("n") or 5)}
+        return {"keys": finder_web.best(a["channel"], a["hours"], a.get("n") or 5, a.get("by") or "")}
     if name == "finder.get":
         from . import finder_web
         return finder_web.get(app, a["channel"], a["hours"], a.get("keys") or [], a.get("post"))
@@ -1952,6 +1959,9 @@ class Handler(BaseHTTPRequestHandler):
                 from . import review
                 sid = q.get("sid", [""])[0]
                 return self._send(200, s.bridge.call(lambda: review.stream_state(s.app, sid)))
+            if path == "/api/review/fresh":
+                from .review import fresh_session
+                return self._send(200, {"sid": s.bridge.call(lambda: fresh_session(s.app))})
             if path == "/api/review/boxes":
                 from . import review
                 pid = q.get("pid", [""])[0]

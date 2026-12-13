@@ -130,6 +130,7 @@ def _gql_clips(ch, hours):
                     "title": (n.get("title") or n["slug"]).strip(), "views": int(n.get("viewCount") or 0),
                     "duration": float(n.get("durationSeconds") or 0), "created": ts,
                     "by": ((n.get("curator") or {}).get("displayName") or ""),
+                    "by_login": ((n.get("curator") or {}).get("login") or ""),
                     "game": ((n.get("game") or {}).get("name") or "")})
     return out
 
@@ -148,7 +149,7 @@ def clip_from_link(text):
     slug = clip_slug(text)
     if not slug:
         raise RuntimeError("That doesn't look like a Twitch clip link.")
-    q = ('query{clip(slug:"%s"){id slug title viewCount createdAt durationSeconds url curator{displayName} '
+    q = ('query{clip(slug:"%s"){id slug title viewCount createdAt durationSeconds url curator{displayName login} '
          'game{name} broadcaster{login}}}' % slug.replace('"', ""))
     n = None
     try:
@@ -163,7 +164,8 @@ def clip_from_link(text):
         c = {"id": str(n.get("id") or slug), "slug": slug, "url": f"https://clips.twitch.tv/{slug}",
              "title": (n.get("title") or slug).strip(), "views": int(n.get("viewCount") or 0),
              "duration": float(n.get("durationSeconds") or 0), "created": ts,
-             "by": (n.get("curator") or {}).get("displayName") or "", "game": (n.get("game") or {}).get("name") or ""}
+             "by": (n.get("curator") or {}).get("displayName") or "", "by_login": (n.get("curator") or {}).get("login") or "",
+             "game": (n.get("game") or {}).get("name") or ""}
     else:
         with _ydl({}) as ydl:
             info = ydl.extract_info(f"https://clips.twitch.tv/{slug}", download=False)
@@ -175,9 +177,39 @@ def clip_from_link(text):
     return dict(c, kind="twitch", key=f"twitch:{c['id']}", channel=ch)
 
 
-def list_twitch_all(channel, hours=24):
+def clipper_name(text):
+    """A clipper's name as typed (@name, a twitch.tv/name link, any case) -> lower-case name, or ''."""
+    t = (text or "").strip().lstrip("@").strip()
+    m = re.search(r"twitch\.tv/([A-Za-z0-9_]+)", t)
+    return (m.group(1) if m else t).lower()
+
+
+def made_by(c, who):
+    """Did this person make the clip? Their Twitch login or display name, any case ('' = anyone)."""
+    who = clipper_name(who)
+    if not who:
+        return True
+    names = {(c.get("by") or "").strip().lower(), (c.get("by_login") or "").strip().lower()}
+    return who in names or who.replace(" ", "") in {n.replace(" ", "") for n in names}
+
+
+NO_CLIPPER = ("Twitch didn't say who made each clip this time, so 'Clipped by' can't pick them out right now. "
+              "Empty it or try again later.")
+
+
+def only_by(clips, who):
+    """The clips this person made (Clipped by on Home). Twitch sometimes leaves out who made each clip:
+    then there's nothing to go by, so say so rather than quietly finding nothing."""
+    if not clipper_name(who):
+        return clips
+    if clips and not any(c.get("by") or c.get("by_login") for c in clips):
+        raise RuntimeError(NO_CLIPPER)
+    return [c for c in clips if made_by(c, who)]
+
+
+def list_twitch_all(channel, hours=24, by=""):
     """Every clip in the time range, imported or not, with as much detail as Twitch gives.
-    [{..., 'imported': bool}] newest first."""
+    by: only the clips this person made. [{..., 'imported': bool}] newest first."""
     ch = channel_name(channel)
     cutoff = time.time() - hours * 3600
     try:
@@ -194,7 +226,7 @@ def list_twitch_all(channel, hours=24):
         c["imported"] = c["key"] in done
         out.append(c)
     out.sort(key=lambda c: -(c.get("created") or 0))
-    return out
+    return only_by(out, by)
 
 
 def score(c, now=None):
@@ -240,9 +272,9 @@ def ago(ts):
     return f"{m // 1440} days ago"
 
 
-def list_twitch(channel, hours=168, min_views=0, limit=20, include_imported=False):
-    """Top clips made on the channel in the last `hours`, minus ones already imported.
-    Returns (clips, skipped_count)."""
+def list_twitch(channel, hours=168, min_views=0, limit=20, include_imported=False, by=""):
+    """Top clips made on the channel in the last `hours`, minus ones already imported (by: only the ones this
+    person made). Returns (clips, skipped_count)."""
     ch = channel_name(channel)
     url = f"https://www.twitch.tv/{ch}/clips?filter=clips&range={twitch_range(hours)}"
     try:
@@ -265,12 +297,17 @@ def list_twitch(channel, hours=168, min_views=0, limit=20, include_imported=Fals
         if (ts and ts < cutoff) or views < min_views:
             continue
         key = f"twitch:{cid}"
+        c = {"kind": "twitch", "key": key, "id": cid, "url": e["url"], "title": (e.get("title") or cid).strip(),
+             "views": views, "duration": float(e.get("duration") or 0), "created": ts, "channel": ch,
+             "by": e.get("creator") or e.get("uploader") or "", "by_login": e.get("creator_id") or ""}
+        if not made_by(c, by):
+            continue
         if key in done and not include_imported:
             skipped += 1
             continue
-        found.append({"kind": "twitch", "key": key, "id": cid, "url": e["url"], "title": (e.get("title") or cid).strip(),
-                      "views": views, "duration": float(e.get("duration") or 0), "created": ts, "channel": ch,
-                      "by": e.get("creator") or e.get("uploader") or ""})
+        found.append(c)
+    if clipper_name(by) and info.get("entries") and not any(e and (e.get("creator") or e.get("uploader")) for e in info["entries"]):
+        raise RuntimeError(NO_CLIPPER)
     found.sort(key=lambda c: -c["views"])
     return found[:limit], skipped
 

@@ -11,17 +11,54 @@ VODS = {}       # vod id -> {"vod", "review", "lists", "joined", "error", "busy"
 
 
 # ------------------------------------------------------------------------------------------- clips from my stream
+# Review goes through two kinds of list the same way (keep / skip, boxes, look, post the kept ones): a stream
+# session (the clips viewers made), or My clips (sid "clips" = this session, "clips:all" = every clip), whose
+# keep / skip lives in settings "clip_review" as a session's does in its own ticked / skipped.
+CLIP_SCOPES = (("clips", "This session"), ("clips:all", "All my clips"))
+
+
 def _sessions(app):
     return app.settings.get("stream_sessions") or []
 
 
+def _added(p):
+    return p.get("added") or ((p.get("origin") or {}).get("time") or 0)
+
+
+def _clips_sess(app, sid):
+    start = float(app.settings.get("session_start") or 0)
+    ps = [p for p in app.projects.values() if sid == "clips:all" or _added(p) >= start]
+    ps.sort(key=lambda p: -_added(p))
+    st = app.settings.get("clip_review") or {}
+    return {"id": sid, "clips": True, "pids": [p["id"] for p in ps],
+            "ticked": list(st.get("ticked") or []), "skipped": list(st.get("skipped") or [])}
+
+
+def fresh_session(app):
+    """A stream session nobody has reviewed yet (Review opens on it rather than on My clips)."""
+    from ..ui.stream_review import latest_unreviewed
+    s = latest_unreviewed(app)
+    return s["id"] if s else ""
+
+
 def _sess(app, sid):
+    if str(sid or "").startswith("clips"):
+        return _clips_sess(app, sid if sid in dict(CLIP_SCOPES) else "clips")
     from ..ui.stream_review import latest_unreviewed
     ss = _sessions(app)
     return next((s for s in ss if s["id"] == sid), None) or latest_unreviewed(app) or (ss[-1] if ss else None)
 
 
 def _save_sess(app, sess):
+    if sess.get("clips"):
+        # only this list's clips change: the keep / skip of clips outside it (another scope) stay
+        old = app.settings.get("clip_review") or {}
+        here, have = set(sess["pids"]), set(app.projects)
+        out = {}
+        for k in ("ticked", "skipped"):
+            out[k] = sorted(((set(old.get(k) or []) - here) | set(sess.get(k) or [])) & have)
+        app.settings.set("clip_review", out)
+        return
     ss = _sessions(app)
     for i, s in enumerate(ss):
         if s["id"] == sess["id"]:
@@ -34,38 +71,60 @@ def _ready(p):
     return st.get("render") == "done" and p.get("output") and Path(p["output"]).exists()
 
 
+def _state(app, p):
+    """ready / failed / needs a speech engine / being made / not made yet"""
+    st = p.get("status") or {}
+    if _ready(p):
+        return "ready"
+    if "failed" in (st.get("face"), st.get("captions"), st.get("render")):
+        return "failed"
+    if st.get("captions") == "needs_engine":
+        return "needs a speech engine"
+    if st.get("render") in ("queued", "running") or st.get("captions") == "running" or st.get("face") == "running" \
+            or any(j.pid == p["id"] for j in app.jobs.active()):
+        return "being made"
+    return "not made yet"
+
+
+def _row(app, p, ticked, skipped):
+    st = p.get("status") or {}
+    posted = ", ".join(sorted({x["label"] for x in p.get("posts") or []
+                               if x.get("status") in ("posted", "unconfirmed")})) or \
+        ("queued" if any(x.get("status") == "scheduled" for x in p.get("posts") or []) else "")
+    o = p.get("origin") or {}
+    tw = p.get("twitch") or {}
+    return {"id": p["id"], "title": p.get("title") or p.get("name") or "", "by": o.get("by") or "",
+            "views": o.get("views") or 0, "game": o.get("game") or "", "dur": float(p["info"].get("duration") or 0),
+            "state": _state(app, p), "posted": posted,
+            "decision": "keep" if p["id"] in ticked else "skip" if p["id"] in skipped else "",
+            "reel": p["output"] if _ready(p) else "", "w": p["info"].get("width"), "h": p["info"].get("height"),
+            "trim0": float((p.get("trim") or [0])[0] or 0), "stale": bool(p.get("reel_stale")),
+            "rendering": st.get("render") in ("queued", "running"), "look": p.get("look") or "",
+            "captions": st.get("captions") or "", "longer": bool(tw.get("vod") or tw.get("slug"))}
+
+
 def stream_state(app, sid=None):
     from ..upload import browser as ub
     ss = _sessions(app)
     sess = _sess(app, sid)
     out = {"sessions": [{"id": s["id"], "label": sc.fmt_session(s), "n": len(s.get("pids") or []),
                          "reviewed": bool(s.get("reviewed"))} for s in reversed(ss)],
-           "accounts": [], "rows": [], "sid": sess["id"] if sess else None,
+           "accounts": [], "rows": [], "sid": sess["id"] if sess else None, "clips": bool(sess and sess.get("clips")),
            "channel": (app.tts.channel_var.get() if app.tts else "") or app.settings.get("import_channel", "")}
+    if out["clips"]:
+        out["scopes"] = [{"id": k, "label": l, "n": len(_clips_sess(app, k)["pids"])} for k, l in CLIP_SCOPES]
     home = set(app.accounts_tab.ticked_ids())
     out["accounts"] = [{"id": a["id"], "label": a["label"], "site": ub.PLATFORMS[a["platform"]]["name"],
                         "on": a["id"] in home} for a in app.accounts]
     if not sess:
         return out
     ticked, skipped = set(sess.get("ticked") or []), set(sess.get("skipped") or [])
-    rows = []
-    for p in sorted([app.projects[x] for x in sess["pids"] if x in app.projects],
-                    key=lambda p: -int((p.get("origin") or {}).get("views") or 0)):
-        st = p.get("status") or {}
-        state = ("ready" if _ready(p) else "failed" if "failed" in (st.get("face"), st.get("captions"), st.get("render"))
-                 else "needs a speech engine" if st.get("captions") == "needs_engine" else "being made")
-        posted = ", ".join(sorted({x["label"] for x in p.get("posts") or []
-                                   if x.get("status") in ("posted", "unconfirmed")})) or \
-            ("queued" if any(x.get("status") == "scheduled" for x in p.get("posts") or []) else "")
-        o = p.get("origin") or {}
-        rows.append({"id": p["id"], "title": p["title"], "by": o.get("by") or "", "views": o.get("views") or 0,
-                     "game": o.get("game") or "", "dur": float(p["info"].get("duration") or 0), "state": state,
-                     "posted": posted, "decision": "keep" if p["id"] in ticked else "skip" if p["id"] in skipped else "",
-                     "reel": p["output"] if _ready(p) else "", "w": p["info"].get("width"), "h": p["info"].get("height"),
-                     "trim0": float((p.get("trim") or [0])[0] or 0), "stale": bool(p.get("reel_stale")),
-                     "rendering": st.get("render") in ("queued", "running")})
+    ps = [app.projects[x] for x in sess["pids"] if x in app.projects]
+    if not sess.get("clips"):       # a stream's clips: most viewed first (My clips: newest first, as on Home)
+        ps.sort(key=lambda p: -int((p.get("origin") or {}).get("views") or 0))
+    rows = [_row(app, p, ticked, skipped) for p in ps]
     out.update(rows=rows, kept=len(ticked & set(sess["pids"])), skipped=len(skipped & set(sess["pids"])),
-               label=sc.fmt_session(sess), reviewed=bool(sess.get("reviewed")))
+               label="My clips" if sess.get("clips") else sc.fmt_session(sess), reviewed=bool(sess.get("reviewed")))
     return out
 
 
@@ -111,6 +170,10 @@ def stream_action(app, name, a):
     if name == "rs.remake":
         from .. import boxes
         return {"remade": boxes.remake(app, a["pid"])}
+    if name == "rs.look":           # this clip in another look: kept for good, its reel made again (rs.remake)
+        return set_look(app, a["pid"], a["letter"])
+    if name == "rs.make":
+        return make(app, [a["pid"]])
     sess = _sess(app, a.get("sid"))
     if name == "rs.collect":
         app.stream_watch.collect_now(a.get("channel") or None)
@@ -156,6 +219,8 @@ def stream_action(app, name, a):
         sess["reviewed"] = True
         _save_sess(app, sess)
         return {"posting": n}
+    elif name == "rs.make_all":         # every clip in the list whose reel isn't made (and isn't on its way)
+        make(app, [p for p in sess["pids"] if p in app.projects and _state(app, app.projects[p]) == "not made yet"])
     elif name == "rs.remove_skipped":
         gone = [p for p in sess["pids"] if p in skipped and p in app.projects]
         app.remove_clips(gone)
@@ -168,6 +233,35 @@ def stream_action(app, name, a):
     else:
         raise ValueError(f"unknown action {name}")
     return stream_state(app, sess["id"])
+
+
+def set_look(app, pid, letter):
+    from .. import sticky
+    p = app.projects.get(pid)
+    if not p:
+        raise ValueError("That clip is gone")
+    if not sticky.use_look(p, letter):
+        raise ValueError("That look isn't there any more")
+    st = p.get("status") or {}
+    if p.get("output") or st.get("render") in ("queued", "running"):
+        p["reel_stale"] = time.time()       # made (or being made) in the old look: Review makes it again
+    app.project_changed(pid)
+    return {"look": letter, "stale": bool(p.get("reel_stale"))}
+
+
+def make(app, pids):
+    """Make the reels (captions first, if they aren't made yet)."""
+    n = 0
+    for pid in pids:
+        p = app.projects.get(pid)
+        if not p:
+            continue
+        if (p.get("status") or {}).get("captions") == "done":
+            app.render(pid)
+        else:
+            app.transcribe(pid, then_render=True)
+        n += 1
+    return {"making": n}
 
 
 def longer(app, sess, pid, before, after):
@@ -198,12 +292,15 @@ def longer(app, sess, pid, before, after):
 
     def done(job):
         path, item = job.result
-        new = app.add_for_review(path, item, sess["id"])
+        new = app.add_for_review(path, item, "" if sess.get("clips") else sess["id"])
         if not new:
             return
         np_ = app.projects[new]
         np_["title"], np_["name"] = p["title"], p["name"]
         np_["origin"]["label"] = (p.get("origin") or {}).get("label", "")
+        if p.get("look"):           # keeps the look it was given (again once its face is found)
+            from .. import sticky
+            sticky.use_look(np_, p["look"])
         app.save_project(np_)
         s2 = _sess(app, sess["id"])
         s2["pids"] = [new if x == pid else x for x in s2["pids"]]

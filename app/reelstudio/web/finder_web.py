@@ -18,7 +18,8 @@ def listing(app, bridge, channel, hours, refresh=False):
             return {"error": str(e)[:200], "clips": [], "channel": ch}
     clips = CACHE[key]
     stars = importer.stars([c for c in clips if not c.get("imported")])
-    out = [{"key": c["key"], "title": c.get("title", ""), "by": c.get("by") or "", "game": c.get("game") or "",
+    out = [{"key": c["key"], "title": c.get("title", ""), "by": c.get("by") or "", "by_login": c.get("by_login") or "",
+            "game": c.get("game") or "",
             "views": c.get("views") or 0, "dur": c.get("duration") or 0, "created": c.get("created") or 0,
             "ago": importer.ago(c.get("created")), "imported": bool(c.get("imported")), "url": c.get("url", ""),
             "star": stars.get(c["key"], ""), "score": importer.score(c)} for c in clips]
@@ -26,13 +27,15 @@ def listing(app, bridge, channel, hours, refresh=False):
     if clips and not any(c.get("by") for c in clips):
         note = "Twitch didn't say who made them this time."
     me = bridge.call(lambda: app.home.me.get().strip().lstrip("@").lower()) if bridge else ""
-    return {"channel": ch, "clips": out, "note": note, "me": me,
+    who = bridge.call(lambda: app.home.clipper.get().strip()) if bridge else ""
+    return {"channel": ch, "clips": out, "note": note, "me": me, "clipper": who,
             "best_n": int(app.settings.get("import_limit") or 5),
             "ranges": [[n, h] for n, h in importer.RANGES], "hours": int(hours)}
 
 
-def best(channel, hours, n):
+def best(channel, hours, n, by=""):
     clips = CACHE.get((importer.channel_name(channel), int(hours))) or []
+    clips = [c for c in clips if importer.made_by(c, by)]
     return [c["key"] for c in importer.pick_best(clips, int(n))]
 
 

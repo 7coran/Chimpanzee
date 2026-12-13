@@ -1370,9 +1370,7 @@ class App:
             elif opts.get("items"):      # picked by hand in Look for clips
                 items = list(opts["items"])
             elif opts.get("best") and src in ("twitch", "both"):   # let it pick the most promising ones
-                every = importer.list_twitch_all(opts["channel"], opts["hours"])
-                if opts.get("by"):
-                    every = [c for c in every if (c.get("by") or "").lower() == opts["by"]]
+                every = importer.list_twitch_all(opts["channel"], opts["hours"], by=opts.get("by") or "")
                 every = [c for c in every if (c.get("views") or 0) >= opts["min_views"]]
                 skipped = sum(1 for c in every if c["imported"])
                 items = importer.pick_best(every, opts["limit"])
@@ -1381,16 +1379,13 @@ class App:
             if handled:
                 pass
             elif opts.get("by") and src in ("twitch", "both"):   # only the clips this person made
-                every = importer.list_twitch_all(opts["channel"], opts["hours"])
-                mine = [c for c in every if (c.get("by") or "").lower() == opts["by"]]
-                if every and not any(c.get("by") for c in every):
-                    raise RuntimeError("Twitch didn't say who made each clip this time, so 'Only clips I made' "
-                                       "can't work right now. Untick it or try again later.")
+                mine = importer.list_twitch_all(opts["channel"], opts["hours"], by=opts["by"])
                 skipped = sum(1 for c in mine if c["imported"])
                 items = [c for c in mine if not c["imported"] and (c.get("views") or 0) >= opts["min_views"]]
                 items = sorted(items, key=lambda c: -(c.get("created") or 0))[:opts["limit"]]
             elif src in ("twitch", "both"):
-                items, skipped = importer.list_twitch(opts["channel"], opts["hours"], opts["min_views"], opts["limit"])
+                items, skipped = importer.list_twitch(opts["channel"], opts["hours"], opts["min_views"], opts["limit"],
+                                                      by=opts.get("by") or "")
             if src in ("vods", "both") and not (opts.get("link") or opts.get("vod") or opts.get("items")):
                 ms, sk = importer.list_vod_moments(
                     opts["channel"], opts["hours"], opts["top"], opts["limit"],
@@ -1425,6 +1420,12 @@ class App:
         def done(job):
             self.home.import_finished(job, result["found"], result["skipped"])
             self.status(f"Imported {result['found']} new clip(s)")
+            if result["found"] and not opts.get("auto") and self.settings.get("home_then_review") \
+                    and getattr(self, "web", None):     # Home's "then review them": straight on to Review
+                try:
+                    self.web.bridge.nav("clips", "review", mode="clips", sid="clips")
+                except Exception as e:
+                    log.info("then review: %s", e)
             if opts.get("link") and not result["found"]:   # already got it: show it instead
                 slug = importer.clip_slug(opts["link"])
                 pid = next((k for k, p in self.projects.items() if (p.get("twitch") or {}).get("slug") == slug), None)
