@@ -62,32 +62,45 @@ def signin_start(app, bridge, a):
     if old and not old.get("done"):
         return {"id": acc["id"], "state": old["state"]}
     sess = ub.BrowserSession(acc, app.settings.get("browser", "auto"))
-    port = sess.start(ub.PLATFORMS[acc["platform"]]["login"])
-    S = SIGNIN[acc["id"]] = {"sess": sess, "port": port, "state": "Waiting for you to sign in…", "done": False}
+    sess.close()                          # a remote-controlled window Chimpanzee had open for it
+    for _ in range(25):
+        if not sess.profile_open():
+            break
+        time.sleep(0.2)
+    if sess.profile_open():
+        raise RuntimeError("This account's browser window is already open. Close it, then press Sign in again.")
+    # signing in happens in a normal browser window: Google won't sign in a remote-controlled one
+    sess.open_plain(ub.PLATFORMS[acc["platform"]]["login"])
+    S = SIGNIN[acc["id"]] = {"sess": sess, "port": None, "done": False,
+                             "state": "Sign in in the browser window, then close that window."}
 
     def poll():
-        while not S["done"]:
-            time.sleep(2.5)
-            try:
-                ok = ub.cookies_signed_in(port, acc["platform"])
-            except Exception:
-                ok = None
-            if ok:
-                def mark():
-                    acc["signed_in"] = True
-                    acc["last_check"] = time.time()
-                    ub.save_accounts(app.accounts)
-                    app.accounts_tab.refresh()
-                    app.accounts_changed()
-                app.jobs.call(mark)
-                S.update(state="Signed in ✓ - you can close the browser window (or leave it: Chimpanzee closes it).",
-                         done=True, ok=True)
-                bridge.bump()
-                return
-            if ok is None and not sess.is_open():
-                S.update(state="The browser window was closed before signing in.", done=True, ok=False)
-                bridge.bump()
-                return
+        t0 = time.time()
+        while not S["done"] and not sess.profile_open() and time.time() - t0 < 30:   # waiting for it to open
+            time.sleep(0.5)
+        while not S["done"] and sess.profile_open():                                # waiting for it to close
+            time.sleep(1.5)
+        if S["done"]:
+            return
+        S.update(state="Checking the sign-in…")
+        bridge.bump()
+        try:
+            ok = ub.check_signed_in(acc, app.settings.get("browser", "auto"))
+        except Exception as e:
+            log.info("sign-in check for %s: %s", acc["label"], e)
+            ok = False
+        if ok:
+            def mark():
+                acc["signed_in"] = True
+                acc["last_check"] = time.time()
+                ub.save_accounts(app.accounts)
+                app.accounts_tab.refresh()
+                app.accounts_changed()
+            app.jobs.call(mark)
+            S.update(state="Signed in ✓", done=True, ok=True)
+        else:
+            S.update(state="Not signed in yet - press Sign in to open the window again.", done=True, ok=False)
+        bridge.bump()
     threading.Thread(target=poll, daemon=True).start()
     return {"id": acc["id"], "state": S["state"]}
 
@@ -103,9 +116,6 @@ def signin_close(app, aid):
     S = SIGNIN.pop(aid, None)
     if S:
         S["done"] = True
-        acc = next((x for x in app.accounts if x["id"] == aid), None)
-        if acc and acc.get("signed_in"):
-            threading.Thread(target=S["sess"].close, daemon=True).start()
     return True
 
 

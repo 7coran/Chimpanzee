@@ -8,6 +8,8 @@
 
 **New in this version**
 
+- **Signing in to YouTube works again.** Google refused to sign in ("This browser or app may not be secure") because the window could be remote-controlled. Signing in now opens a normal browser window: log in, close it, and Chimpanzee checks you're in.
+- **"The browser didn't start"** no longer happens when a new account's browser takes a while to open the first time.
 - **Look for clips:** the pick rating shows as three neat stars (lit ones in gold), with proper tick boxes.
 - **Fixed: the page going blank.** When Chimpanzee asked a question (like "Captions need … - install?"), the window stopped updating and most of it disappeared. The question now shows properly, with Yes / No / Cancel.
 - **Lists keep their scroll position.** Whole streams, Chat TTS → Voices and the other lists no longer jump back to the top.

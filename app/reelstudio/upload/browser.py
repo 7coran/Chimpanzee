@@ -77,6 +77,37 @@ def find_browser(pref="auto"):
     return None
 
 
+def _free_port():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+def _devtools_up(port):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=0.5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def profile_running(d):
+    """Whether a browser is open on this account's profile (any window, however it was opened)."""
+    d = Path(d)
+    if os.name == "nt":
+        lf = d / "lockfile"              # held open by the running browser; deletable only when it's closed
+        if not lf.exists():
+            return False
+        try:
+            lf.unlink()
+            return False
+        except OSError:
+            return True
+    return (d / "SingletonLock").is_symlink() or (d / "SingletonLock").exists()
+
+
 class BrowserSession:
     """A running browser for one account, reachable over the DevTools port."""
     _running = {}  # account id -> (Popen, port)
@@ -107,8 +138,11 @@ class BrowserSession:
             raise RuntimeError("Couldn't find Microsoft Edge or Google Chrome. Install one, or set the browser "
                                "path in Settings.")
         self.dir.mkdir(parents=True, exist_ok=True)
+        if profile_running(self.dir):
+            raise RuntimeError("This account's browser window is already open. Close it, then try again.")
         self._port_file().unlink(missing_ok=True)
-        args = [exe, f"--user-data-dir={self.dir}", "--remote-debugging-port=0",
+        want = _free_port()
+        args = [exe, f"--user-data-dir={self.dir}", f"--remote-debugging-port={want}",
                 "--no-first-run", "--no-default-browser-check",
                 "--hide-crash-restore-bubble", "--disable-features=Translate,msEdgeSidebarV2",
                 "--window-size=1280,900"]
@@ -123,8 +157,9 @@ class BrowserSession:
         except OSError:
             proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port = None
-        for _ in range(100):
-            time.sleep(0.15)
+        t0 = time.time()
+        while time.time() - t0 < 30:          # a brand-new profile can take a while the first time
+            time.sleep(0.2)
             try:
                 txt = self._port_file().read_text().splitlines()
                 if txt:
@@ -132,14 +167,43 @@ class BrowserSession:
                     break
             except (OSError, ValueError):
                 pass
-            if proc.poll() is not None:
+            if _devtools_up(want):
+                port = want
+                break
+            if proc.poll() is not None and time.time() - t0 > 3 and not profile_running(self.dir):
                 break
         if not port:
-            proc.kill()
-            raise RuntimeError("The browser didn't start. If this account's browser window is already open, "
-                               "close it and try again.")
+            log.warning("browser for %s: no DevTools port after %.0f s (exit code %s)", self.account["label"],
+                        time.time() - t0, proc.poll())
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            raise RuntimeError("The browser didn't start properly. Close any browser window Chimpanzee opened "
+                               "for this account and try again.")
         self._running[self.account["id"]] = (proc, port)
         return port
+
+    def open_plain(self, url):
+        """Open the account's browser as a normal browser - no remote control - for signing in.
+        Google (and some others) refuse to sign in a browser that can be remote-controlled."""
+        exe = find_browser(self.pref)
+        if not exe:
+            raise RuntimeError("Couldn't find Microsoft Edge or Google Chrome. Install one, or set the browser "
+                               "path in Settings.")
+        self.dir.mkdir(parents=True, exist_ok=True)
+        args = [exe, f"--user-data-dir={self.dir}", "--no-first-run", "--no-default-browser-check",
+                "--hide-crash-restore-bubble", "--window-size=1280,900", url]
+        log.info("Opening %s's browser to sign in: %s", self.account["label"], exe)
+        from ..util import BREAKAWAY
+        try:
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=BREAKAWAY if os.name == "nt" else 0)
+        except OSError:
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def profile_open(self):
+        return profile_running(self.dir)
 
     def is_open(self):
         return self.running_port() is not None

@@ -3395,7 +3395,7 @@ async function signinModal(acc) {
   function draw() {
     fill(m.body, aid ? null : [h("div", { class: "lbl" }, "Site"), h("div", { class: "seg", style: { margin: "4px 0 10px" } }, PL.map(([k, l]) => h("button", { class: plat === k ? "on" : "", onclick: () => { plat = k; draw(); } }, l))),
       h("div", { class: "lbl" }, "Name (just for you)"), name],
-      h("p", { class: "muted", style: { marginTop: "12px" } }, "Click Open sign-in and log in normally in the browser window that opens (2-step codes and passkeys all work). Each account gets its own private browser, and this notices when you're in."),
+      h("p", { class: "muted", style: { marginTop: "12px" } }, "Click Open sign-in, log in normally in the browser window that opens (2-step codes and passkeys work), then close that window. Chimpanzee then checks you're in. Each account gets its own private browser."),
       state);
   }
   async function start() {
