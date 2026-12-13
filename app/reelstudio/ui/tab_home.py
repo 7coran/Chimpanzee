@@ -86,6 +86,16 @@ class HomeTab:
                           values=[n for n, _ in importer.RANGES])
         cb.pack(side="left", padx=6)
         cb.bind("<<ComboboxSelected>>", lambda e: s.set("import_hours", self.hours()))
+        rc = ttk.Frame(src)
+        rc.pack(fill="x", pady=(8, 0))
+        ttk.Label(rc, text="Clipped by").pack(side="left")
+        self.clipper = tk.StringVar(value=s.get("import_clipper") or "")
+        ce = ttk.Entry(rc, textvariable=self.clipper, width=20)
+        ce.pack(side="left", padx=(6, 10))
+        self.clipper.trace_add("write", lambda *a: s.set("import_clipper", self.clipper.get().strip()))
+        ttk.Label(rc, text="(optional - only clips this person made)", style="Muted.TLabel").pack(side="left")
+        tip(ce, "Type someone's Twitch name to get only the clips they made. Leave it empty for anyone's. "
+                "Best of streams isn't affected.")
         rm = ttk.Frame(src)
         rm.pack(fill="x", pady=(8, 0))
         ttk.Label(rm, text="My Twitch name").pack(side="left")
@@ -344,7 +354,7 @@ class HomeTab:
                 "which": "top" if "best" in self.which.get() else "ticked", "top": self._int(self.top, 5),
                 "accounts": ids, "gap": dict(GAPS)[self.gap.get()], "review": bool(self.review.get()),
                 "auto": auto, "items": items,
-                "by": (self.me.get().strip().lstrip("@").lower() if self.only_me.get() else ""),
+                "by": self.clipped_by(),
                 "best": bool(self.best.get())}
         if items:
             opts["source"] = "twitch"
@@ -356,6 +366,11 @@ class HomeTab:
             s.set("last_auto_check", time.time())
         self.update_next()
         self.app.start_import(opts)
+
+    def clipped_by(self):
+        """Whose clips to get: Clipped by, else your own name if Only clips I made is on ('' = anyone's)."""
+        who = importer.clipper_name(self.clipper.get())
+        return who or (self.me.get().strip().lstrip("@").lower() if self.only_me.get() else "")
 
     def _go_link(self):
         link = self.link.get().strip()

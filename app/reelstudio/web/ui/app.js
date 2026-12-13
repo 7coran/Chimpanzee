@@ -164,7 +164,8 @@ function applyTheme(pal, name) {
 
 // ------------------------------------------------------------------------------------------- tabs
 const MAIN = [["tts", "Chat TTS"], ["clips", "Clips"], ["tests", "Engines"], ["settings", "Settings"]];
-const SUBS = { clips: [["look", "Look"], ["home", "Home"], ["review", "Review"], ["edit", "Editor"], ["upload", "Upload"]], settings: [["general", "General"], ["engines", "Speech engines"], ["upkeep", "Folders & tools"]] };
+// Clips: the main path first (Home → Review → Upload), then a gap, then Look and the Editor (advanced). null = the gap.
+const SUBS = { clips: [["home", "Home"], ["review", "Review"], ["upload", "Upload"], null, ["look", "Look"], ["edit", "Editor"]], settings: [["general", "General"], ["engines", "Speech engines"], ["upkeep", "Folders & tools"]] };
 
 function drawTabs() {
   const m = $("#mainTabs"); fill(m);
@@ -174,7 +175,12 @@ function drawTabs() {
   s.classList.toggle("hidden", !subs);
   if (subs) {
     const cur = S.page === "clips" ? S.sub : S.ssub;
-    for (const [k, label] of subs) s.append(h("button", { class: "tab" + (cur === k ? " on" : ""), "data-k": S.page + "." + k, onclick: () => go(S.page, k) }, label));
+    for (const it of subs) {
+      if (!it) { s.append(h("span", { class: "tabgap", "aria-hidden": "true" })); continue; }
+      const [k, label] = it;
+      s.append(h("button", { class: "tab" + (cur === k ? " on" : ""), "data-k": S.page + "." + k, onclick: () => go(S.page, k),
+        title: k === "edit" ? "Advanced: trim, move the boxes, fix the captions" : null }, label, k === "edit" ? h("span", { class: "advtag" }, "advanced") : null));
+    }
   }
 }
 
@@ -283,6 +289,14 @@ function editAt(pid, player) {
   go("clips", "edit");
 }
 
+// open clips in Review (My clips), on this one
+function reviewAt(pid) {
+  const p = pid && S.snap && S.snap.projects.find((x) => x.id === pid);
+  const scope = p && (p.added || 0) < (S.snap.session_start || 0) ? "clips:all" : "clips";
+  S.navArgs = { mode: "clips", sid: scope, pid: pid || "" };
+  go("clips", "review");
+}
+
 function clipSub(p) {
   const posted = p.stats ? (statText(p.stats, true) ? `Posted: ${statText(p.stats, true)}` : p.stats.error ? "Posted: couldn't read its numbers" : "") : "";
   return [posted, p.score != null && `score ${p.score}`, p.by && (p.by === "stream moment" ? "stream moment" : `clipped by ${p.by}`), p.views && `${p.views} views`, p.game, p.dur && fmt(p.dur)].filter(Boolean).join(" · ");
@@ -346,6 +360,10 @@ PAGES.home = (el) => {
     if (!HS) return;
     const ch = h("input", { type: "text", value: HS.channel, placeholder: "channel name", style: { flex: 1, minWidth: 0 } });
     ch.onchange = () => { set({ channel: ch.value }); setTimeout(loadStreams, 300); };
+    // Clipped by: only the clips one person made (People's clips and Both; Best of streams finds its own moments)
+    const by = h("input", { type: "text", value: HS.clipper || "", placeholder: "Anyone (optional)", spellcheck: "false", style: { flex: 1, minWidth: 0 },
+      title: "Type someone's Twitch name to get only the clips they made. Leave it empty for anyone's.\nBest of streams isn't affected - it finds its own moments." });
+    by.onchange = () => set({ clipper: by.value.trim() });
     const vods = HS.source !== "twitch";
     const field = (label, ...kids) => h("div", { class: "frow" }, h("label", {}, label), h("div", { class: "fval" }, ...kids));
     fill(gc,
@@ -354,6 +372,7 @@ PAGES.home = (el) => {
       h("div", { class: "row" }, h("button", { class: "ghost small", title: "Add video files from this PC (Ctrl+O)", onclick: () => act("home.files") }, "📁 Video files on this PC…")),
       h("div", { class: "divider" }, h("span", {}, "or from Twitch")),
       field("Channel", ch),
+      field("Clipped by", by),
       field("From the", h("select", { onchange: (e) => set({ range: e.target.value }) }, HS.ranges.map((r) => h("option", { selected: r === HS.range }, r)))),
       h("div", { class: "fstack" }, h("label", {}, "Clips from"), (() => { const g = seg([["twitch", "People's clips", "The channel's Twitch clips, most viewed first."],
         ["vods", "Best of streams", "Listens to each stream and its chat to find the best moments, then downloads just those bits."],
@@ -361,7 +380,9 @@ PAGES.home = (el) => {
       h("div", { class: "row getrow" },
         HS.running ? h("button", { class: "btn big", onclick: () => act("home.stop") }, "■ Stop")
           : h("button", { class: "btn primary big", onclick: () => act("home.get") }, HS.best ? `⬇ Get the best ${HS.limit}` : `⬇ Get up to ${HS.limit}`),
-        toggle("and post them", HS.and_post, (v) => set({ and_post: v }), "Post each new reel to the accounts ticked under Upload")),
+        h("div", { class: "gettoggles" },
+          toggle("and post them", HS.and_post, (v) => set({ and_post: v }), "Post each new reel to the accounts ticked under Upload"),
+          toggle("then review them", HS.then_review, (v) => set({ then_review: v }), "Open Review when the new clips are in: keep or skip each, pick its look, post the kept ones"))),
       h("button", { class: "linkish", onclick: () => { more = !more; store.set("homeMore", more); drawGet(); } }, (more ? "▾ " : "▸ ") + "More options"),
       more ? h("div", { class: "moreopts" },
         field("", toggle("Pick the best ones for me", HS.best, (v) => set({ best: v }))),
@@ -504,6 +525,7 @@ PAGES.home = (el) => {
   let view = store.get("clipsView", "session");
   const viewBar = h("div", { class: "seg" });
   const sessNote = h("div", { class: "muted small sessnote" });
+  const reviewBtn = h("button", { class: "btn small reviewgo hidden", title: "Watch each clip, keep or skip it, pick its look, then post the kept ones", onclick: () => reviewAt(S.sel.size === 1 ? [...S.sel][0] : "") });
   clipsCard.append(h("h3", {}, "🎞 My clips", viewBar, h("span", { class: "grow" }), lookSel, filter), sessNote,
     h("div", { class: "table-wrap" }, h("table", { class: "clipt" }, h("thead", {}, h("tr", {}, h("th", {}, "Clip"), h("th", {}, "Clipped by"), h("th", { class: "num" }, "Length"), h("th", {}, "State"))), tbody)),
     actions);
@@ -517,10 +539,15 @@ PAGES.home = (el) => {
     fill(viewBar, [["session", `This session (${nS})`], ["history", `History (${nH})`]].map(([k, l]) =>
       h("button", { class: view === k ? "on" : "", onclick: () => { view = k; store.set("clipsView", k); drawRows(S.snap); } }, l)));
     const since = snap.session_start ? new Date(snap.session_start * 1000) : null;
-    fill(sessNote, view === "session"
+    fill(sessNote, h("span", { class: "grow" }, view === "session"
       ? [`Clips added since ${since ? since.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "you opened Chimpanzee"}. Older ones move to History. `,
         h("a", { onclick: async () => { if (await ask("Start a new session?", "The clips here move to History. Nothing is deleted.", "Start new session")) act("home.new_session"); } }, "Start a new session")]
-      : "Every clip from before this session, newest first.");
+      : "Every clip from before this session, newest first."), reviewBtn);
+    // Review them →: the main way on from here once clips are in (new = not kept or skipped yet)
+    const fresh = snap.projects.filter((p) => inSession(p, snap) && !p.review).length;
+    reviewBtn.classList.toggle("hidden", !snap.projects.length);
+    reviewBtn.classList.toggle("primary", fresh > 0);
+    reviewBtn.textContent = fresh ? `Review ${fresh} new clip${fresh === 1 ? "" : "s"} →` : "Review them →";
     const rows = snap.projects.filter((p) => (view === "session") === inSession(p, snap) && (!q || (p.title + " " + p.by + " " + p.game).toLowerCase().includes(q)));
     rowsCache = rows;
     fill(tbody);
@@ -539,7 +566,7 @@ PAGES.home = (el) => {
         h("td", { class: p.tag || "", title: [p.posted, p.stats ? (statText(p.stats) || p.stats.error || "") + (p.stats.when ? ` (checked ${agoT(p.stats.when)})` : "") : ""].filter(Boolean).join("\n") },
           p.state + (p.posted ? "  " + p.posted : ""), p.stats && p.stats.views != null ? h("span", { class: "stat-sm" }, `▶ ${shortN(p.stats.views)}`) : null));
       tr.addEventListener("click", (e) => pickRow(p, e));
-      tr.addEventListener("dblclick", () => editAt(p.id, S.playing === p.id ? player : null));
+      tr.addEventListener("dblclick", () => { player.pause(); reviewAt(p.id); });
       tbody.append(tr);
     }
     drawActions();
@@ -566,14 +593,15 @@ PAGES.home = (el) => {
     const ps = selected(), p = ps.length === 1 ? ps[0] : null;
     const b = (label, fn, tip, cls = "btn") => h("button", { class: cls, title: tip || "", disabled: !p, onclick: fn }, label);
     fill(actions, 
-      b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act("clip.render", { pid: p.id }), "Make (or remake) the reel with its look", "btn primary"),
+      h("button", { class: "btn primary", title: "Keep or skip, pick the look, post (double-click a clip does this too)", disabled: !S.snap || !S.snap.projects.length, onclick: () => { player.pause(); reviewAt(p ? p.id : ""); } }, "✓ Review"),
+      b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act("clip.render", { pid: p.id }), "Make (or remake) the reel with its look"),
       b("👁 Preview", () => { lookSeq++; showing = "live"; playClip(player, p, { live: true }); }, "Watch the reel straight away without saving it (lower quality)"),
-      b("✏ Edit", () => editAt(p.id, S.playing === p.id ? player : null), "Trim it, move the crop boxes, fix the captions"),
       b("📤 Post…", () => postModal([p.id])),
+      b("Editor", () => editAt(p.id, S.playing === p.id ? player : null), "Advanced: trim it, move the crop boxes, fix the captions", "ghost adv"),
       b("⇆", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "Compare: see it in every look side by side", "ghost"),
       b("📁", () => act("clip.folder", { pid: p.id }), "Show in folder", "ghost"),
       h("span", { style: { flex: 1 } }),
-      h("span", { class: "muted small" }, ps.length > 1 ? `${ps.length} picked` : ""),
+      ps.length > 1 ? h("span", { class: "muted small" }, `${ps.length} picked`) : null,
       h("button", { class: "ghost", disabled: !ps.length, title: "Remove from My clips (Delete)", onclick: remove }, "🗑"));
   }
   const off = onSnap((snap) => {
@@ -2007,28 +2035,42 @@ function copyText(t) {
 
 // ------------------------------------------------------------------------------------------- Review
 PAGES.review = (el) => {
-  let mode = S.navArgs.mode || store.get("reviewMode", "stream");
+  // which list: asked for (Home's Review, a stream that just ended), else a stream nobody has reviewed yet,
+  // else what was picked here earlier (while that's still the newest stream), else My clips
+  let mode = S.navArgs.mode || "";
   let sid = S.navArgs.sid || "", vid = S.navArgs.vid || store.get("reviewVid", ""), vtab = S.navArgs.tab || "best";
+  const want = S.navArgs.pid || "";
   S.navArgs = {};
   const wrap = h("div", { class: "review" }); el.append(wrap);
   const bar = h("div", { class: "card rbar" }), body = h("div", { class: "rbody" });
   wrap.append(bar, body);
-  let cleanup = null;
+  let cleanup = null, fresh = "", gone = false;
+  const MODES = [["clips", "✂ My clips"], ["stream", "📺 Clips from my stream"], ["vod", "🎞 Whole streams"]];
+  const NOTE = { clips: "Your clips from Home: watch each, keep or skip it, pick its look, then post the kept ones.",
+    stream: "The clips viewers made during your stream: watch each, keep or skip it, then post the kept ones.",
+    vod: "Any past stream: its best moments (picked from sound, chat and an AI's rating), biggest laughs and funniest TTS." };
   function drawBar() {
     fill(bar, h("div", { class: "row", style: { margin: 0, flexWrap: "nowrap" } },
-      h("div", { class: "itabs modetabs" }, [["stream", "📺 Clips from my stream"], ["vod", "🎞 Whole streams"]].map(([k, l]) =>
-        h("button", { class: "tab" + (mode === k ? " on" : ""), onclick: () => { mode = k; store.set("reviewMode", k); show(); } }, l))),
-      h("span", { class: "muted small" }, mode === "stream"
-        ? "The clips viewers made during your stream: watch each, keep or skip it, then post the kept ones."
-        : "Any past stream: its best moments (picked from sound, chat and an AI's rating), biggest laughs and funniest TTS.")));
+      h("div", { class: "itabs modetabs" }, MODES.map(([k, l]) =>
+        h("button", { class: "tab" + (mode === k ? " on" : ""), onclick: () => { if (mode === k) return; mode = k; sid = ""; S.reviewPick = { mode: k, fresh }; show(); } }, l))),
+      h("span", { class: "muted small" }, NOTE[mode])));
   }
-  function show() { drawBar(); if (cleanup) cleanup(); fill(body); cleanup = (mode === "stream" ? streamMode : vodMode)(body); }
-  show();
-  return () => { if (cleanup) cleanup(); };
+  function show() { drawBar(); if (cleanup) cleanup(); fill(body); cleanup = (mode === "vod" ? vodMode : listMode)(body); }
+  if (mode) show();
+  else get("/api/review/fresh").catch(() => ({})).then((r) => {
+    if (gone) return;
+    fresh = (r && r.sid) || "";
+    const pk = S.reviewPick;
+    mode = pk && pk.fresh === fresh ? pk.mode : fresh ? "stream" : "clips";
+    show();
+  });
+  return () => { gone = true; if (cleanup) cleanup(); };
 
-  // ---- clips from my stream
-  function streamMode(host) {
-    let R = null, sel = null, acc = null;
+  // ---- a list to go through: the clips from my stream (a stream session), or My clips (sid "clips" / "clips:all")
+  function listMode(host) {
+    const kind = mode;
+    let sid0 = kind === "clips" ? (sid.startsWith("clips") ? sid : store.get("reviewScope", "clips")) : (sid.startsWith("clips") ? "" : sid);
+    let R = null, sel = null, acc = null, first = want;
     const left = h("div", { class: "card rleft" }), right = h("div", { class: "card rright" });
     fill(host, left, right);
     const player = new Player(right, { emptyText: "Pick a clip to watch it", pageKeys: true });
@@ -2044,7 +2086,7 @@ PAGES.review = (el) => {
       if (still.classList.contains("hidden")) return;
       hideStill();
       const p = R && R.rows.find((x) => x.id === sel), proj = S.snap && S.snap.projects.find((x) => x.id === sel);
-      if (p && p.stale && proj) playClip(player, proj, { live: true });     // the old reel has the old boxes: preview the new ones
+      if (p && p.stale && proj) { lookSeq++; liveFor = null; playClip(player, proj, { live: true }); }     // the old reel has the old boxes: preview the new ones
     });
     async function loadBoxes(id) { const r = await get("/api/review/boxes?pid=" + id).catch(() => null); if (r && sel === id) { B = r; drawBoxes(); } }
     function remakeSoon(id, ms = 2500) {
@@ -2109,17 +2151,95 @@ PAGES.review = (el) => {
       fill(boxBar, group("face", "Face", B.face), group("game", "Game", B.game), chatGroup(), h("span", { class: "grow" }),
         B.swap ? h("button", { class: "ghost small bswap" + (B.swapped ? " on" : ""), title: "Swap the face and gameplay boxes - for when they're the wrong way round (S)", onclick: (e) => { e.currentTarget.blur(); boxAct("swap"); } }, "⇅ Swap", h("kbd", {}, "S")) : null);
     }
-    async function load() { R = await get("/api/review/stream?sid=" + (sid || "")).catch(() => null); if (R) { sid = R.sid; if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id)); draw(); } }
-    const ract = async (a, args = {}) => { const r = await act(a, { sid, ...args }); if (r && r.rows) { R = r; draw(); } return r; };
-    function pick(id, autoplay, fromClick) {
+
+    // ---- the clip's look: a dropdown and ▲ ▼ (or [ ]). The preview changes at once (drawn live from the clip,
+    // as Home's look picker does); the look is kept for the clip and its reel made again in the background.
+    let LOOKS = null, lookSeq = 0, liveFor = null, lookKey = "";
+    const lookReel = new ClipReel(h("div"), player.va);
+    const lookRow = h("div", { class: "row lookrow" });
+    get("/api/looks").then((r) => { LOOKS = r; drawLook(); }).catch(() => { });
+    stylebook();
+    const looksInOrder = () => LOOKS ? [...LOOKS.looks].sort((a, b) => (b.letter === LOOKS.default) - (a.letter === LOOKS.default)) : [];
+    const lookOf = (p) => LOOKS && p && (LOOKS.looks.find((x) => x.letter === p.look) || LOOKS.looks.find((x) => x.letter === LOOKS.default));
+    const lookName = (x) => `${x.letter} · ${x.name}${x.letter === LOOKS.default ? " ★" : ""}`;
+    function drawLook() {
+      const p = R && R.rows.find((x) => x.id === sel), cur = lookOf(p);
+      const key = p && cur ? [p.id, cur.letter, p.state, p.captions, p.stale, p.rendering, LOOKS.default, LOOKS.looks.length].join("|") : "";
+      if (key === lookKey) return;
+      lookKey = key;
+      if (!key) { fill(lookRow); return; }
+      const pickSel = h("select", { class: "rlook", title: "This clip's look ([ and ])", onchange: (e) => { e.target.blur(); setLook(e.target.value); } },
+        looksInOrder().map((x) => h("option", { value: x.letter, selected: x.letter === cur.letter }, lookName(x))));
+      const arrow = (d, t, tip) => h("button", { class: "ghost small larrow", title: tip, onclick: (e) => { e.currentTarget.blur(); stepLook(d); } }, t);
+      const make = p.state === "not made yet" || p.state === "failed";
+      fill(lookRow, h("span", { class: "blbl look" }, "Look"), pickSel,
+        h("span", { class: "larrows" }, arrow(-1, "▲", "The look before ([)"), arrow(1, "▼", "The next look (])")),
+        h("kbd", { title: "[ = the look before, ] = the next one" }, "[ ]"),
+        h("span", { class: "grow" }),
+        p.stale || p.rendering || p.state === "being made" ? h("span", { class: "pill" }, p.stale ? "Making it again…" : "Making the reel…")
+          : make ? h("button", { class: "btn small", title: p.captions === "done" ? "Make the reel in this look" : "Make its captions, then the reel", onclick: async (e) => { e.currentTarget.blur(); await ract("rs.make", { pid: p.id }); toast("Making the reel - it plays here when it's done"); } }, p.state === "failed" ? "🎬 Try again" : "🎬 Make the reel")
+          : p.reel && !p.stale ? h("span", { class: "pill ok" }, "✓ Reel ready") : null);
+    }
+    function stepLook(d) {
+      const p = R && R.rows.find((x) => x.id === sel), cur = lookOf(p);
+      if (!cur) return;
+      const L = looksInOrder(), i = L.findIndex((x) => x.letter === cur.letter);
+      setLook(L[(i + d + L.length) % L.length].letter);
+    }
+    async function setLook(letter) {
+      const id = sel, p = R && R.rows.find((x) => x.id === id), lk = LOOKS && LOOKS.looks.find((x) => x.letter === letter);
+      if (!p || !lk) return;
+      p.look = letter; drawLook();
+      const keep = player.item ? { t: player.sourceTime(), playing: !player.va.paused } : null;
+      const r = await act("rs.look", { pid: id, letter }).catch(() => null);
+      if (!r || sel !== id) return;
+      if (r.stale) { p.stale = true; waitReel = id; remakeSoon(id); }
+      hideStill();
+      if (p.captions === "done") showLive(id, keep, true);
+      else toast(`Look ${lk.letter} · ${lk.name} - you'll see it once the captions are made`);
+    }
+    // the clip as it is now (look, boxes, cuts), drawn live from the clip itself: nothing to wait for
+    async function showLive(id, keep, autoplay) {
+      const n = ++lookSeq;
+      liveFor = id;                 // (asked for: a redraw meanwhile mustn't ask again)
+      const [r] = await Promise.all([get("/api/edit?pid=" + id).catch(() => null), stylebook()]);
+      const p = R && R.rows.find((x) => x.id === id);
+      if (n !== lookSeq || sel !== id || !host.isConnected || !p) return;
+      if (!r || r.none) return;
+      if (r.chat && r.chat.scanning) setTimeout(() => { if (n === lookSeq && sel === id && host.isConnected) showLive(id, player.item ? { t: player.sourceTime(), playing: !player.va.paused } : keep, autoplay); }, 1500);
+      if (keep && player.item && player.item.view === lookReel.root) crossfade(lookReel);
+      lookReel.setClip(r);
+      lookReel.face = r.layout.face_box; lookReel.faceTrack = false;
+      const lk = lookOf(p);
+      player.load({ src: withT("/proxy.mp4?pid=" + id), title: p.title, sub: subOf(p),
+        badge: lk ? `Look ${lk.letter} · ${lk.name}` + (p.reel ? (p.stale ? " (preview)" : "") : " (preview)") : "", at: keep ? keep.t : null,
+        view: lookReel.root, clock: { segs: lookReel.segs, speed: +((r.edit || {}).speed) || 1 }, draw: (t) => lookReel.render(t) }, keep ? keep.playing : autoplay);
+    }
+    const subOf = (p) => [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · ") +
+      (p.reel ? (p.stale ? " · changed - the reel is being made again" : "") : p.captions === "done" ? " · live preview - the reel isn't made yet" : " · reel not made yet");
+
+    async function load() {
+      R = await get("/api/review/stream?sid=" + encodeURIComponent(sid0 || "")).catch(() => null);
+      if (!R || !host.isConnected) return;
+      sid0 = R.sid || sid0;
+      if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id));
+      draw();
+    }
+    const ract = async (a, args = {}) => { const r = await act(a, { sid: sid0, ...args }); if (r && r.rows) { R = r; draw(); } return r; };
+    // keep: carry on from {t (in the clip), playing} - when its new reel takes over from the preview
+    function pick(id, autoplay, fromClick, keep) {
       if (fromClick && id === sel && player.item) { player.toggle(); return; }    // the one playing: pause / play
       if (id !== sel) { if (remakePid) remakeNow(); B = null; fill(boxBar); }
       sel = id; const p = R.rows.find((x) => x.id === id); if (!p) return;
-      hideStill(); waitReel = p.stale ? id : null;
-      const proj = S.snap && S.snap.projects.find((x) => x.id === id);
-      const m = proj ? reelMap(proj) : {};
-      player.load({ src: p.reel ? media(p.reel) + "&v=" + Date.now() : "", alt: withT("/proxy.mp4?pid=" + id), title: p.title,
-        sub: [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · ") + (p.reel ? (p.stale ? " · boxes changed - being made again" : "") : " · reel not made yet"), ...m }, autoplay);
+      hideStill(); waitReel = p.stale || !p.reel ? id : null;
+      if ((!p.reel || p.stale) && p.captions === "done") showLive(id, null, autoplay);     // not made yet, or changed since
+      else {
+        lookSeq++; liveFor = null;
+        const proj = S.snap && S.snap.projects.find((x) => x.id === id);
+        const m = proj ? reelMap(proj) : {};
+        player.load({ src: p.reel ? media(p.reel) + "&v=" + Date.now() : "", alt: withT("/proxy.mp4?pid=" + id), title: p.title, sub: subOf(p), ...m,
+          at: keep && keep.t != null && isFinite(keep.t) ? (p.reel && m.unmap && player.mode !== "orig" ? m.unmap(keep.t) : keep.t) : null }, keep ? keep.playing : autoplay);
+      }
       if (!B || B.pid !== id) loadBoxes(id);
       draw();
     }
@@ -2130,55 +2250,90 @@ PAGES.review = (el) => {
       pick(ids[j], autoplay);
     }
     async function decide(keep) { if (!sel) return; await ract("rs.decide", { pid: sel, keep }); step(1, true); }
-    function draw() {
-      if (!R) return;
-      if (!R.sessions.length) {
+    const decideRow = h("div", { class: "row decide" }), longerRow = h("div", { class: "row" });
+    const khint = h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · [ ] look · B face box · G game box · S swap them · C chat on / off");
+    let infoFor;
+    function drawEmpty() {
+      if (kind === "clips") {
+        const all = (R.scopes || []).find((s) => s.id === "clips:all");
+        fill(left, h("h3", {}, "My clips"), h("div", { class: "empty-note" }, R.sid === "clips" ? "No clips this session yet. Get some on Home and they're here to review." : "No clips yet. Get some on Home and they're here to review."),
+          h("div", { class: "row", style: { justifyContent: "center" } }, h("button", { class: "btn primary", onclick: () => go("clips", "home") }, "Go to Home"),
+            R.sid === "clips" && all && all.n ? h("button", { class: "btn", onclick: () => { sid0 = "clips:all"; store.set("reviewScope", sid0); sel = null; load(); } }, `All my clips (${all.n})`) : null));
+      } else {
         fill(left, h("h3", {}, "Clips from my stream"), h("div", { class: "empty-note" }, "No streams yet. While Chat TTS is connected, the clips viewers make are gathered here when the stream ends."),
           h("div", { class: "row", style: { justifyContent: "center" } }, h("button", { class: "btn primary", onclick: () => ract("rs.collect", { channel: R.channel }) }, "Check my stream now")));
-        return;
       }
-      if (!sel || !R.rows.some((x) => x.id === sel)) { const first = R.rows.find((x) => !x.decision) || R.rows[0]; if (first) setTimeout(() => pick(first.id, false)); }
+      infoFor = null; fill(info); player.clear(); sel = null;
+    }
+    function draw() {
+      if (!R) return;
+      if (kind === "clips" ? !R.rows.length : !R.sessions.length) return drawEmpty();
+      if (first && R.rows.some((x) => x.id === first)) { const f = first; first = ""; setTimeout(() => pick(f, false)); }
+      else if (!sel || !R.rows.some((x) => x.id === sel)) { const f = R.rows.find((x) => !x.decision) || R.rows[0]; first = ""; if (f) setTimeout(() => pick(f.id, false)); }
+      const pill = (p) => p.state === "ready" ? (p.stale ? h("span", { class: "pill" }, "making again") : h("span", { class: "pill ok" }, "✓ ready"))
+        : h("span", { class: "pill " + (p.state === "failed" ? "bad" : p.state === "not made yet" ? "dim" : "") }, p.state === "being made" ? "making…" : p.state);
       const rows = R.rows.map((p) => h("div", { class: "ritem" + (p.id === sel ? " sel" : "") + (p.decision ? " " + p.decision : ""), onclick: () => pick(p.id, true, true) },
         h("button", { class: "dec " + p.decision, title: "Keep / skip (click to change)", onclick: (e) => { e.stopPropagation(); ract("rs.decide", { pid: p.id, keep: p.decision === "keep" ? false : p.decision === "skip" ? null : true }); } }, p.decision === "keep" ? "✓" : p.decision === "skip" ? "✗" : "·"),
-        h("div", { style: { minWidth: 0 } }, h("div", { class: "t" }, p.title), h("div", { class: "m" }, [p.by && "by " + p.by, p.views + " views", fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · "))),
-        h("div", { class: "m", style: { textAlign: "right" } }, h("span", { class: "pill " + (p.state === "ready" ? "ok" : p.state === "failed" ? "bad" : "") }, p.state === "ready" ? "✓ ready" : p.state), p.posted ? h("div", { class: "ok small" }, p.posted) : null)));
+        h("div", { style: { minWidth: 0 } }, h("div", { class: "t" }, p.title), h("div", { class: "m" }, [p.by && "by " + p.by, p.views ? p.views + " views" : "", fmt(p.dur).replace(/\.\d$/, ""), kind === "clips" && p.look ? "look " + p.look : ""].filter(Boolean).join(" · "))),
+        h("div", { class: "m", style: { textAlign: "right" } }, pill(p), p.posted ? h("div", { class: "ok small" }, p.posted) : null)));
       const left_n = R.rows.length - R.kept - R.skipped, total = Math.max(1, R.rows.length);
-      const accBoxes = R.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = acc.has(a.id); c.onchange = () => { c.checked ? acc.add(a.id) : acc.delete(a.id); }; return h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}`); });
-      fill(left,
-        h("section", { class: "esec", style: { paddingTop: 0 } }, h("div", { class: "esec-h" }, h("span", {}, "Stream"), h("span", { class: "muted small" }, "clips viewers made")),
+      const notMade = R.rows.filter((x) => x.state === "not made yet").length;
+      const head = kind === "clips"
+        ? h("section", { class: "esec", style: { paddingTop: 0 } }, h("div", { class: "esec-h" }, h("span", {}, "My clips"), h("span", { class: "muted small" }, "from Home")),
           h("div", { class: "row", style: { margin: 0 } },
-            h("select", { style: { flex: 1, minWidth: 0 }, onchange: (e) => { sid = e.target.value; sel = null; load(); } }, R.sessions.map((s) => h("option", { value: s.id, selected: s.id === R.sid }, `${s.label} · ${s.n} clips${s.reviewed ? " ✓" : ""}`))),
-            h("button", { class: "ghost", title: "Look at your recent streams again (all parts, if one crashed) and get any new clips", onclick: () => { ract("rs.collect", { channel: R.channel }); toast("Looking at your recent streams…"); } }, "↻ Gather again"))),
+            h("select", { style: { flex: 1, minWidth: 0 }, onchange: (e) => { sid0 = e.target.value; store.set("reviewScope", sid0); sel = null; load(); } }, (R.scopes || []).map((s) => h("option", { value: s.id, selected: s.id === R.sid }, `${s.label} · ${s.n} clip${s.n === 1 ? "" : "s"}`))),
+            notMade ? h("button", { class: "ghost", title: "Make the reels that aren't made yet, each in its own look", onclick: async () => { const r = await ract("rs.make_all"); if (r) toast(`Making ${notMade} reel${notMade === 1 ? "" : "s"}`); } }, `🎬 Make ${notMade}`) : null))
+        : h("section", { class: "esec", style: { paddingTop: 0 } }, h("div", { class: "esec-h" }, h("span", {}, "Stream"), h("span", { class: "muted small" }, "clips viewers made")),
+          h("div", { class: "row", style: { margin: 0 } },
+            h("select", { style: { flex: 1, minWidth: 0 }, onchange: (e) => { sid0 = e.target.value; sel = null; load(); } }, R.sessions.map((s) => h("option", { value: s.id, selected: s.id === R.sid }, `${s.label} · ${s.n} clips${s.reviewed ? " ✓" : ""}`))),
+            h("button", { class: "ghost", title: "Look at your recent streams again (all parts, if one crashed) and get any new clips", onclick: () => { ract("rs.collect", { channel: R.channel }); toast("Looking at your recent streams…"); } }, "↻ Gather again")));
+      const removeSkipped = h("button", { class: "ghost", onclick: async () => { if (!R.skipped) return toast("Nothing skipped yet - press X on the ones you don't want."); if (await ask("Remove the skipped clips?", `${R.skipped} skipped clip(s) are taken off your clip list. The downloaded files stay in the Imported clips folder.`, "Remove")) ract("rs.remove_skipped"); } }, "Remove the skipped ones");
+      const accBoxes = R.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = acc.has(a.id); c.onchange = () => { c.checked ? acc.add(a.id) : acc.delete(a.id); }; return h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}`); });
+      const post = kind === "clips"
+        // My clips: the usual post box (accounts, title, caption), with the kept ones
+        ? h("section", { class: "esec racc" }, h("div", { class: "esec-h" }, h("span", {}, "Post the kept clips"), h("span", { class: "muted small" }, `${R.kept} clip${R.kept === 1 ? "" : "s"}`)),
+          h("div", { class: "row" },
+            h("button", { class: "btn primary", disabled: !R.kept, onclick: () => postModal(R.rows.filter((x) => x.decision === "keep").map((x) => x.id)) }, "📤 Post the kept ones…"), removeSkipped))
+        : h("section", { class: "esec racc" }, h("div", { class: "esec-h" }, h("span", {}, "Post the kept clips"), h("span", { class: "muted small" }, `${R.kept} clip${R.kept === 1 ? "" : "s"}`)),
+          R.accounts.length ? h("div", { class: "accgrid" }, accBoxes) : h("div", { class: "muted small" }, "No accounts yet - add them under Clips → Upload."),
+          h("div", { class: "row" },
+            h("button", { class: "btn primary", disabled: !R.kept, onclick: async () => { const r = await ract("rs.post", { accounts: [...acc] }); if (r) toast(`Posting ${r.posting} clip(s)`); } }, "📤 Post the kept ones"), removeSkipped));
+      fill(left, head,
         h("div", { class: "rprog" },
           h("div", { class: "rbarline" }, h("i", { class: "k", style: { width: R.kept / total * 100 + "%" } }), h("i", { class: "s", style: { width: R.skipped / total * 100 + "%" } })),
           h("div", { class: "row", style: { margin: "6px 0 0" } }, h("span", { class: "pill ok" }, `✓ ${R.kept} kept`), h("span", { class: "pill bad" }, `✗ ${R.skipped} skipped`), h("span", { class: "pill" }, `${left_n} to go`),
             h("span", { class: "grow" }), h("a", { onclick: () => ract("rs.all", { on: true }) }, "Keep all"))),
-        h("div", { class: "rlist" }, rows),
-        h("section", { class: "esec racc" }, h("div", { class: "esec-h" }, h("span", {}, "Post the kept clips"), h("span", { class: "muted small" }, `${R.kept} clip${R.kept === 1 ? "" : "s"}`)),
-          R.accounts.length ? h("div", { class: "accgrid" }, accBoxes) : h("div", { class: "muted small" }, "No accounts yet - add them under Clips → Upload."),
-          h("div", { class: "row" },
-            h("button", { class: "btn primary", disabled: !R.kept, onclick: async () => { const r = await ract("rs.post", { accounts: [...acc] }); if (r) toast(`Posting ${r.posting} clip(s)`); } }, "📤 Post the kept ones"),
-            h("button", { class: "ghost", onclick: async () => { if (!R.skipped) return toast("Nothing skipped yet - press X on the ones you don't want."); if (await ask("Remove the skipped clips?", `${R.skipped} skipped clip(s) are taken off your clip list. The downloaded files stay in the Imported clips folder.`, "Remove")) ract("rs.remove_skipped"); } }, "Remove the skipped ones"))));
+        h("div", { class: "rlist" }, rows), post);
       const p = R.rows.find((x) => x.id === sel);
       if (p) {
-        // the reel was made again (new boxes): play the new one
-        if (waitReel === p.id && p.reel && !p.stale && !p.rendering) { waitReel = null; setTimeout(() => pick(p.id, false)); }
+        // the reel was made again (new boxes or look): play the new one
+        if (waitReel === p.id && p.reel && !p.stale && !p.rendering) {
+          waitReel = null;
+          const keep = player.item && still.classList.contains("hidden") ? { t: player.sourceTime(), playing: !player.va.paused } : null;
+          setTimeout(() => pick(p.id, false, false, keep));
+        }
         else if (p.stale && !p.rendering && p.state === "ready" && remakePid !== p.id) remakeSoon(p.id, 800);
         if (B && B.pid === p.id && ((B.looking && p.state !== "being made") || (B.chat && !B.chat.scanned))) loadBoxes(p.id);
+        // its captions just got made: now it can be shown in its look
+        if (!p.reel && p.captions === "done" && liveFor !== p.id && player.va.paused) setTimeout(() => pick(p.id, false));
       }
-      fill(info, p ? [
-        h("div", { class: "row decide" },
-          h("button", { class: "btn primary big", onclick: () => decide(true) }, "✓ Keep", h("kbd", {}, "K")),
-          h("button", { class: "btn big", onclick: () => decide(false) }, "✗ Skip", h("kbd", {}, "X")),
-          h("button", { class: "ghost", title: "Previous (↑)", onclick: () => step(-1, true) }, "◀"), h("button", { class: "ghost", title: "Next (↓)", onclick: () => step(1, true) }, "▶"),
-          h("span", { class: "grow" }),
-          h("button", { class: "ghost", title: "Opens at the moment you're watching", onclick: () => editAt(p.id, player) }, "✏ Edit")),
-        boxBar,
-        h("div", { class: "row" }, h("span", { class: "muted" }, "Starts or ends too soon?"),
-          h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 5, after: 0 }); toast("Getting a longer version from the stream…"); } }, "+5 s before"),
-          h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 0, after: 10 }); toast("Getting a longer version from the stream…"); } }, "+10 s after"),
-          h("span", { class: "muted small" }, "(from the saved stream, then the reel is made again)")),
-        h("div", { class: "khint" }, "K keep · X or Delete skip · ↑ ↓ previous / next · Space play / pause · B face box · G game box · S swap them · C chat on / off")] : null);
+      if (infoFor !== (p ? p.id : null)) {
+        infoFor = p ? p.id : null;
+        if (p) {
+          fill(decideRow,
+            h("button", { class: "btn primary big", onclick: () => decide(true) }, "✓ Keep", h("kbd", {}, "K")),
+            h("button", { class: "btn big", onclick: () => decide(false) }, "✗ Skip", h("kbd", {}, "X")),
+            h("button", { class: "ghost", title: "Previous (↑)", onclick: () => step(-1, true) }, "◀"), h("button", { class: "ghost", title: "Next (↓)", onclick: () => step(1, true) }, "▶"),
+            h("span", { class: "grow" }),
+            h("button", { class: "ghost adv", title: "Advanced: trim it, fix the captions - opens at the moment you're watching", onclick: () => editAt(p.id, player) }, "Editor"));
+          fill(longerRow, kind === "stream" || p.longer ? [h("span", { class: "muted" }, "Starts or ends too soon?"),
+            h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 5, after: 0 }); toast("Getting a longer version from the stream…"); } }, "+5 s before"),
+            h("button", { class: "btn small", onclick: () => { ract("rs.longer", { pid: p.id, before: 0, after: 10 }); toast("Getting a longer version from the stream…"); } }, "+10 s after"),
+            h("span", { class: "muted small" }, "(from the saved stream, then the reel is made again)")] : null);
+        }
+        fill(info, p ? [decideRow, boxBar, lookRow, longerRow.firstChild ? longerRow : null, khint] : null);
+      }
+      drawLook();
     }
     const keys = (e) => {
       if (S.page !== "clips" || S.sub !== "review" || e.target.closest("input,select,textarea") || e.ctrlKey || e.altKey) return;
@@ -2186,6 +2341,7 @@ PAGES.review = (el) => {
       const k = e.key.toLowerCase();
       if (k === "k") { e.preventDefault(); decide(true); } else if (k === "x" || e.key === "Delete") { e.preventDefault(); decide(false); }
       else if (e.key === "ArrowDown") { e.preventDefault(); step(1, true); } else if (e.key === "ArrowUp") { e.preventDefault(); step(-1, true); }
+      else if (e.key === "[" || e.key === "]") { e.preventDefault(); stepLook(e.key === "]" ? 1 : -1); }
       else if (k === "b" || k === "g") { e.preventDefault(); if (!e.repeat) boxAct(e.shiftKey ? "prev" : "next", k === "b" ? "face" : "game"); }
       else if (k === "s") { e.preventDefault(); if (!e.repeat && B && B.swap) boxAct("swap"); }
       else if (k === "c") { e.preventDefault(); if (!e.repeat && B && B.chat && B.chat.rect) boxAct("chat", null); }
@@ -2194,7 +2350,7 @@ PAGES.review = (el) => {
     document.addEventListener("keydown", keys);
     const off = onSnap(() => load());
     load();
-    return () => { off(); document.removeEventListener("keydown", keys); if (remakePid) remakeNow(); player.clear(); still.remove(); };
+    return () => { off(); document.removeEventListener("keydown", keys); if (remakePid) remakeNow(); lookSeq++; player.clear(); still.remove(); };
   }
 
   // ---- whole streams
@@ -3233,7 +3389,10 @@ function modal(title, cls = "") {
 // ---- Look for clips: every clip on the channel, tick the good ones, get them (and post them)
 async function finderModal(channel, hours) {
   const m = modal("Look for clips", "wide finder");
-  let F = null, ticked = new Set(), sortBy = "made", hideGot = false, onlyMine = false;
+  let F = null, ticked = new Set(), sortBy = "made", hideGot = false, onlyMine = false, byWho = null;
+  // Clipped by (Home's, to start with): their Twitch login or display name, any case
+  const norm = (x) => String(x || "").trim().replace(/^@/, "").toLowerCase();
+  const madeBy = (c, who) => !who || [c.by, c.by_login].some((n) => norm(n) === who || norm(n).replace(/ /g, "") === who.replace(/ /g, ""));
   hours = hours || store.get("finderHours", 24);
   const list = h("div", { class: "table-wrap", style: { maxHeight: "56vh" } });
   const msg = h("span", { class: "muted small" });
@@ -3247,7 +3406,8 @@ async function finderModal(channel, hours) {
     if (!F) { fill(list, h("div", { class: "empty-note" }, "Couldn't reach Twitch - try again.")); return; }
     if (F.error) { fill(list, h("div", { class: "empty-note" }, F.error)); return; }
     const key = { views: (c) => -c.views, len: (c) => -c.dur, made: (c) => -c.created, pick: (c) => -c.score }[sortBy];
-    const rows = F.clips.filter((c) => !(hideGot && c.imported) && !(onlyMine && F.me && c.by.toLowerCase() !== F.me)).sort((a, b) => key(a) - key(b));
+    const who = norm(byIn.value);
+    const rows = F.clips.filter((c) => !(hideGot && c.imported) && !(onlyMine && F.me && c.by.toLowerCase() !== F.me) && madeBy(c, who)).sort((a, b) => key(a) - key(b));
     const th = (k, label, cls) => h("th", { class: (cls || "") + (k ? " sortable" : "") + (sortBy === k ? " sorted" : ""), onclick: k ? () => { sortBy = k; draw(); } : null }, label);
     fill(list, rows.length ? h("table", { class: "finder-t" }, h("thead", {}, h("tr", {}, th(null, ""), th("pick", "Pick"), th(null, "Clip"), th(null, "Clipped by"), th(null, "Game"), th("views", "Views", "num"), th("len", "Length", "num"), th("made", "Made"), th(null, ""))),
       h("tbody", {}, rows.map((c) => { const on = ticked.has(c.key);
@@ -3258,18 +3418,21 @@ async function finderModal(channel, hours) {
           h("td", { class: "num" }, String(c.views)), h("td", { class: "num" }, fmtLen(c.dur)), h("td", {}, c.ago), h("td", { class: c.imported ? "muted" : "ok" }, c.imported ? "✓ have it" : "new")); })))
       : h("div", { class: "empty-note" }, F.clips.length ? "Nothing left with these filters." : "No clips in this time range."));
     const nNew = F.clips.filter((c) => !c.imported).length;
-    msg.textContent = `${F.clips.length} clips, ${nNew} new · ${ticked.size} ticked${F.note ? " · " + F.note : ""}`;
+    msg.textContent = `${F.clips.length} clips, ${nNew} new${rows.length < F.clips.length ? ` · ${rows.length} shown` : ""} · ${ticked.size} ticked${F.note ? " · " + F.note : ""}`;
   }
   const rng = h("select", { onchange: (e) => { hours = +e.target.value; store.set("finderHours", hours); ticked.clear(); load(); } });
   const hide = h("input", { type: "checkbox" }); hide.onchange = () => { hideGot = hide.checked; draw(); };
   const mine = h("input", { type: "checkbox" }); mine.onchange = () => { onlyMine = mine.checked; draw(); };
+  const byIn = h("input", { type: "search", class: "finder-by", placeholder: "anyone", spellcheck: "false", title: "Only the clips this person made (their Twitch name)", oninput: () => draw() });
   await load();
+  if (byWho === null) { byWho = (F && F.clipper) || ""; byIn.value = byWho; if (byWho) draw(); }
   if (F && F.ranges) fill(rng, F.ranges.map(([n, hh]) => h("option", { value: hh, selected: hh === hours }, n)));
   channel = (F && F.channel) || channel;
   m.box.querySelector("h3").firstChild.textContent = `Clips on ${channel || "the channel"}`;
   fill(m.body,
     h("div", { class: "row", style: { marginTop: 0 } }, rng,
       h("label", { class: "toggle" }, hide, h("span", { class: "sw" }), "Hide ones I already have"),
+      h("span", { class: "muted" }, "Clipped by"), byIn,
       F && F.me ? h("label", { class: "toggle" }, mine, h("span", { class: "sw" }), `Only ones ${F.me} made`) : null,
       h("span", { class: "grow" }), h("button", { class: "ghost small", onclick: () => load(true) }, "↻ Refresh")),
     h("div", { class: "muted small", style: { margin: "2px 0 6px" } }, "Click a clip to tick it, double-click to watch it on Twitch. Click Pick, Views, Length or Made to sort."),
@@ -3283,7 +3446,7 @@ async function finderModal(channel, hours) {
     if (r) { m.close(); toast(`Getting ${r.started} clip${r.started > 1 ? "s" : ""} - they appear in My clips`); }
   };
   fill(m.foot, msg, h("span", { class: "grow" }),
-    h("button", { class: "ghost", onclick: async () => { const r = await act("finder.best", { channel, hours, n: F ? F.best_n : 5 }); if (r) { ticked = new Set(r.keys); sortBy = "pick"; draw(); } }, title: "Ticks the most promising new clips: views that came in fast, plenty of views, and a length that suits a short." }, "★ Tick the best for me"),
+    h("button", { class: "ghost", onclick: async () => { const r = await act("finder.best", { channel, hours, n: F ? F.best_n : 5, by: byIn.value.trim() }); if (r) { ticked = new Set(r.keys); sortBy = "pick"; draw(); } }, title: "Ticks the most promising new clips: views that came in fast, plenty of views, and a length that suits a short." }, "★ Tick the best for me"),
     h("button", { class: "btn", onclick: () => go2(false) }, "Get ticked"),
     h("button", { class: "btn primary", onclick: () => go2(true) }, "Get ticked and post"));
 }
@@ -3549,11 +3712,11 @@ function drawGhDot(r) {
 // The first start (welcome, Twitch channel, tools) and a short tour with pictures. The engine keeps
 // settings.onboarding; anyone below the current steps (new or old users) gets them once (web/onboard_web.py).
 const TOUR = [
-  { img: "home", title: "Get the best clips", text: "Type a channel or paste a link, then Get the best 10 - captions and reels are made by themselves.", go: ["clips", "home"], spot: ".getcard .getrow" },
-  { img: "review", title: "Keep or skip", text: "After a stream, watch each clip viewers made: keep it or skip it, and swap the face and game boxes if they're the wrong way round.", go: ["clips", "review"], spot: ".rinfo" },
-  { img: "editor", title: "Boxes and live preview", text: "Drag the yellow, blue and green boxes onto the face, game and chat. The reel preview beside it follows along.", go: ["clips", "edit"], spot: ".esrc .srcbox" },
-  { img: "look", title: "Pick your style", text: "A look is a caption style, a layout and a few extras. Make your own, or start from one of ours.", go: ["clips", "look"], spot: ".look .card.opts" },
+  { img: "home", title: "Get the best clips", text: "Type a channel or paste a link, then Get the best 10 - captions and reels are made by themselves. Then Review them.", go: ["clips", "home"], spot: ".getcard .getrow" },
+  { img: "review", title: "Keep or skip", text: "Watch each new clip: keep it or skip it, give it a look with [ and ], and swap the face and game boxes if they're the wrong way round. Then post the kept ones.", go: ["clips", "review"], spot: ".rinfo" },
   { img: "upload", title: "Accounts post by themselves", text: "Add YouTube, TikTok, Instagram or Facebook once. New reels go up on their own, each account in its own look.", go: ["clips", "upload"], spot: ".upload > .card" },
+  { img: "look", title: "Pick your style", text: "A look is a caption style, a layout and a few extras. Make your own, or start from one of ours.", go: ["clips", "look"], spot: ".look .card.opts" },
+  { img: "editor", title: "The Editor, for the fiddly bits", text: "Trim, drag the yellow, blue and green boxes onto the face, game and chat, and fix captions. The reel preview beside it follows along.", go: ["clips", "edit"], spot: ".esrc .srcbox" },
   { img: "tts", title: "Voices for your viewers", text: "Connect to your channel and chat is read aloud. Viewers pick their own voice by typing !voice 3.", go: ["tts"], spot: ".ttop" },
   { img: "keys", title: "Keys and help", text: "Press ? in the Editor for every key and mouse move. You can replay this tour from Settings → General.", go: ["clips", "edit"], spot: ".keysbtn" },
 ];
