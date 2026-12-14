@@ -1585,6 +1585,9 @@ def do_action(app, name, a, s_bridge=None):
     if name.split(".")[0] in ("post", "signin", "sticky"):
         from . import dialogs
         return dialogs.action(app, s_bridge, name, a)
+    if name.startswith("abpost."):
+        from . import abpost_web
+        return abpost_web.action(app, name, a)
     if name.startswith("stats."):
         from . import stats_web
         return stats_web.action(app, name, a)
@@ -2065,6 +2068,16 @@ class Handler(BaseHTTPRequestHandler):
                     res = {"prompt": ai_text.make_prompt((body.get("args") or {}).get("idea") or "")}
                 except Exception as e:
                     res = {"error": str(e)}
+                return self._send(200, {"ok": True, "result": res})
+            if u.path == "/api/do" and body.get("action") == "abpost.titles":
+                # the AI can take a while: on this thread, so the window doesn't wait for it
+                import copy
+                from . import abpost_web
+                a = body.get("args") or {}
+                p = s.bridge.call(lambda: copy.deepcopy(s.app.projects.get(a.get("pid"))))
+                if not p:
+                    return self._send(200, {"ok": True, "result": {"titles": [], "who": "", "error": "That clip is gone"}})
+                res = abpost_web.titles_for(p, a.get("main") or "", int(a.get("n") or 0))
                 return self._send(200, {"ok": True, "result": res})
             if u.path == "/api/do" and body.get("action") == "app.check_update":
                 res = _check_update(s)            # on this thread: a network call mustn't hold up the window

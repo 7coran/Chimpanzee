@@ -341,6 +341,21 @@ class BrowserReader:
             except Exception:
                 pass
 
+    def hrefs(self, url, wait_ms=4500):
+        """Every link on a page (with each link's text), as the account sees it."""
+        ctx = self._br.contexts[0]
+        page = ctx.new_page()
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(wait_ms)
+            return page.eval_on_selector_all(
+                "a[href]", "els => els.map(e => [e.href, (e.innerText || e.getAttribute('aria-label') || '').trim()])")
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
+
     def __exit__(self, *exc):
         try:
             if self._pw:
@@ -448,3 +463,57 @@ def short(n):
             s = f"{n / div:.1f}".rstrip("0").rstrip(".")
             return s + suf
     return str(int(n))
+
+
+# ------------------------------------------------------------------------------------------ finding links
+def own_links(platform, reader):
+    """The account's own recent posts, newest first: [link]. Used for posts whose link wasn't caught as they went
+    up. Looks where only the account's own posts are listed."""
+    from .upload import platforms as up
+    pat = up.LINK_PATTERNS.get(platform)
+    if not pat:
+        return []
+
+    def ids_from(pairs):
+        out = []
+        for h, _ in pairs:
+            m = re.search(pat, h or "")
+            if m and m.group(1) not in out:
+                out.append(m.group(1))
+        return out
+
+    user = ""
+    if platform == "tiktok":
+        pairs = reader.hrefs("https://www.tiktok.com/tiktokstudio/content")
+        user = up.tiktok_user([" ".join(h for h, _ in pairs)])
+        ids = ids_from(pairs)
+        if not ids and user:
+            ids = ids_from(reader.hrefs(f"https://www.tiktok.com/@{user}"))
+        ids.sort(key=lambda x: -int(x))
+    elif platform == "instagram":
+        home = reader.hrefs("https://www.instagram.com/")
+        prof = next((h for h, t in home if t.lower() == "profile" and re.search(r"instagram\.com/[\w.]+/?$", h)), "")
+        if not prof:
+            return []
+        ids = ids_from(reader.hrefs(prof.rstrip("/") + "/reels/"))
+        ids.sort(key=lambda x: -up.ig_order(x))
+    elif platform == "facebook":
+        ids = ids_from(reader.hrefs("https://www.facebook.com/me/reels/"))
+        ids.sort(key=lambda x: -int(x))
+    else:              # YouTube gives the link as it posts
+        return []
+    return [up.post_url(platform, i, user) for i in ids]
+
+
+def match_links(linkless, links, taken):
+    """Give the posts without a link the account's newest links nobody has yet: newest post <-> newest link.
+    linkless: [(posted time, ref)], newest first. Returns [(ref, link)]."""
+    free = [u for u in links if u and post_key_any(u) not in taken]
+    return [(ref, u) for (_, ref), u in zip(linkless, free)]
+
+
+def post_key_any(url):
+    for pl in ("youtube", "tiktok", "instagram", "facebook"):
+        if pl in url or (pl == "youtube" and "youtu.be" in url):
+            return post_key(pl, url)
+    return url

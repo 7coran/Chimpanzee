@@ -23,7 +23,7 @@ def quick_info(app, pid=None):
             "clips": [{"id": k, "name": p.get("title") or p["name"], "tested": k in tested}
                       for k, p in reversed(list(app.projects.items()))],
             "presets": [{"key": k, "name": v["name"], "why": v["why"], "suggested": k == sug}
-                        for k, v in ab.PRESETS.items() if k != "custom"],
+                        for k, v in ab.PRESETS.items() if k != "custom" and not v.get("retired")],
             "suggested": sug,
             "accounts": [{"id": a["id"], "label": a["label"], "site": ub.PLATFORMS[a["platform"]]["name"],
                           "on": (a["id"] in home) if home else a["platform"] == "instagram"} for a in app.accounts],

@@ -55,8 +55,33 @@ def of(account):
     return s
 
 
-def changes_for(account, project):
-    """Project changes (ab.apply format) for posting this clip to this account."""
+# A/B versions keep the clip itself: no part of it is cut, it plays at its own speed, and the face and gameplay
+# frames stay exactly as picked. What a version MAY change: a preview of the best bit before the clip, the captions'
+# look, the title on screen, the little extras on top (progress bar, chat window, sound tags) - and swapping
+# which frame is on top.
+CUTS_CLIP = ("edit.tight", "edit.cut_pauses", "edit.pause", "edit.speed", "trim")
+MOVES_FRAMES = ("layout.ratio", "layout.game_mode", "edit.zoom")
+SWAPS = {"split_top", "split_bottom"}
+
+
+def keep_clip(changes, project, account=None):
+    """changes_for's changes without anything that cuts the clip or changes its frames."""
+    out = {k: v for k, v in changes.items() if k not in CUTS_CLIP and k not in MOVES_FRAMES}
+    lay = (project.get("layout") or {}).get("type")
+    new = out.pop("layout.type", None)
+    if not new and account is not None:      # a layout set by hand is still swapped: its frames stay as picked
+        s = of(account)
+        new = s["layout"] if s["enabled"] else None
+    if new and new != lay and {new, lay} <= SWAPS:
+        out["layout.type"] = new          # top <-> bottom: the same two frames, just swapped over
+    return out
+
+
+def changes_for(account, project, keep=False):
+    """Project changes (ab.apply format) for posting this clip to this account.
+    keep: an A/B version - the clip is never cut and its frames never change (see keep_clip)."""
+    if keep:
+        return keep_clip(changes_for(account, project), project, account)
     s = of(account)
     if not s["enabled"]:
         return {}

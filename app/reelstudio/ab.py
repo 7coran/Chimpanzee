@@ -38,15 +38,16 @@ PRESETS = {
         "why": "A big title for the first 2.5 s gives people a reason to stay. B adds one.",
         "variable": "Title on the video",
     },
-    "dead_air": {
+    "dead_air": {          # retired: an A/B version never cuts the clip (kept so older tests still show)
         "name": "Pace: cut the silences",
         "why": "Pauses are where people swipe; a tight end also loops better. B starts on the first word "
                "and cuts silences over 0.7 s.",
-        "variable": "Silences",
+        "variable": "Silences", "retired": True,
     },
     "max_retention": {
         "name": "Everything for retention",
-        "why": "B stacks the tricks that keep people watching: best bit first + a title + no silences.",
+        "why": "B stacks the tricks that keep people watching without cutting anything: a preview of the best bit "
+               "first, then the whole clip, with a title over the opening.",
         "variable": "Retention package",
     },
     "caption_style": {
@@ -55,12 +56,19 @@ PRESETS = {
         "variable": "Caption style",
     },
     "layout": {
-        "name": "Layout",
-        "why": "How much face vs gameplay. B uses a different split.",
+        "name": "Frames: swap top and bottom",
+        "why": "Face on top or gameplay on top. B swaps them over - the frames themselves stay exactly as you "
+               "picked them.",
         "variable": "Layout",
     },
     "custom": {"name": "Custom (set each version yourself)", "why": "", "variable": "Custom"},
 }
+
+
+def keep_clip_changes(changes, project):
+    """A version's changes, minus anything that would cut the clip or change its frames (see sticky.keep_clip)."""
+    from . import sticky
+    return sticky.keep_clip(changes, project)
 
 
 def load_tests():
@@ -83,7 +91,10 @@ def apply(project, changes):
             d[sub] = val
         else:
             p[key] = val
-    if any(k.startswith("layout.") for k in (changes or {})) and p.get("info") and p.get("layout"):
+    lay_keys = [k for k in (changes or {}) if k.startswith("layout.")]
+    swap_only = lay_keys == ["layout.type"] and {changes["layout.type"], (project.get("layout") or {}).get("type")} \
+        <= {"split_top", "split_bottom"}       # top <-> bottom: same panel sizes, so the picked frames stay as they are
+    if lay_keys and not swap_only and p.get("info") and p.get("layout"):
         from . import project as projmod   # new face size / layout: reshape the crops so nothing is stretched
         projmod.refresh_boxes(p)
     return p
@@ -128,11 +139,10 @@ def make_test(project, preset, styles, hook_text="", alt_style=None, alt_layout=
     elif preset == "hook_text":
         b = {"edit.hook_text": hook_text or (project.get("title") or project["name"])[:60]}
     elif preset == "dead_air":
-        b = {"edit.tight": True, "edit.cut_pauses": True, "edit.pause": 0.7}
+        raise RuntimeError("Cutting the silences isn't an A/B test any more: a version never cuts the clip.")
     elif preset == "max_retention":
         hl = edit_mod.find_highlight(project)
-        b = {"edit.tight": True, "edit.cut_pauses": True, "edit.pause": 0.7,
-             "edit.hook_text": hook_text or (project.get("title") or project["name"])[:60]}
+        b = {"edit.hook_text": hook_text or (project.get("title") or project["name"])[:60]}
         if hl:
             b["edit.cold_open"] = list(hl)
     elif preset == "caption_style":
@@ -142,10 +152,11 @@ def make_test(project, preset, styles, hook_text="", alt_style=None, alt_layout=
         lay = project["layout"]
         if alt_layout:
             b = dict(alt_layout)
-        elif lay["type"] == "split_top":
-            b = {"layout.ratio": 0.5 if float(lay.get("ratio", 0.4)) < 0.45 else 0.33}
+        elif lay["type"] in ("split_top", "split_bottom"):
+            b = {"layout.type": "split_bottom" if lay["type"] == "split_top" else "split_top"}
         else:
-            b = {"layout.type": "split_top"}
+            raise RuntimeError("Swapping the frames needs a clip with the face and gameplay one above the other.")
+    b = keep_clip_changes(b, project)
     variants.append({"id": "B", "label": "B", "changes": b})
     if third:
         variants.append({"id": "C", "label": "C", "changes": dict(b)})
@@ -245,7 +256,7 @@ def learnings(tests):
 
 
 # ------------------------------------------------------------------ one-click tests
-QUICK_ORDER = ["cold_open", "hook_text", "dead_air", "caption_style", "layout", "max_retention"]
+QUICK_ORDER = ["cold_open", "hook_text", "caption_style", "layout", "max_retention"]
 
 
 def suggest_preset(tests):
