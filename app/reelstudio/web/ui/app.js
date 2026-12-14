@@ -3473,6 +3473,7 @@ async function abPostModal(pid) {
   if (I.accounts.length < 2) return toast("Add at least 2 channels on Upload first - an A/B test needs two or more");
   const m = modal("A/B test", "wide");
   let order = [], mode = I.mode, who = "", busy = false, B = null, alive = true, cur = 0, shown = "", wrote = "";
+  let mix = [], gen = 0;                           // mixed mode: one random version per ticked channel, in order (🎲 picks again)
   const titles = {};                      // account id -> title (the first one in `order` has the main title)
   const main = h("input", { type: "text", maxlength: 100, placeholder: "The title for the first channel", style: { flex: 1, minWidth: 0 } });
   function startFrom(info) {
@@ -3480,7 +3481,12 @@ async function abPostModal(pid) {
     order = I.accounts.filter((a) => a.on).map((a) => a.id);
     if (order.length < 2) order = I.accounts.filter((a) => a.signed_in).map((a) => a.id).slice(0, 4);
     for (const k of Object.keys(titles)) delete titles[k];
-    wrote = ""; who = "";
+    wrote = ""; who = ""; mix = [];
+  }
+  async function randomize(redraw = true) {
+    const r = await act("abpost.mix", { pid: I.pid, n: Math.max(2, order.length) }).catch(() => null);
+    if (r && r.versions) mix = r.versions;
+    if (redraw && alive && !B) setup();
   }
   startFrom(I);
   m.onClose = () => { alive = false; };
@@ -3503,25 +3509,29 @@ async function abPostModal(pid) {
     const rows = I.accounts.map((a) => {
       const on = order.includes(a.id), first = order[0] === a.id;
       const c = h("input", { type: "checkbox" }); c.checked = on;
-      c.onchange = () => { order = c.checked ? [...order, a.id] : order.filter((x) => x !== a.id); setup(); writeTitles(false); };
+      c.onchange = () => { order = c.checked ? [...order, a.id] : order.filter((x) => x !== a.id); setup(); writeTitles(false); if (mode === "mix" && mix.length < order.length) randomize(); };
       const t = first ? h("span", { class: "muted small" }, "the main title")
         : on ? h("input", { type: "text", value: titles[a.id] || "", maxlength: 100, placeholder: busy ? "Writing…" : "Its own title", style: { width: "100%" }, oninput: (e) => { titles[a.id] = e.target.value; } })
           : null;
-      const v = on && mode !== "looks" ? `Version ${"AB"[order.indexOf(a.id) % 2]}` : a.look;
+      const k = order.indexOf(a.id);
+      const v = mode === "mix" ? (on ? (mix[k] ? `${"ABCDEFGHIJKL"[k]}: ${mix[k].what}` : "picking…") : "")
+        : on && mode !== "looks" ? `Version ${"AB"[k % 2]}` : a.look;
       return h("tr", { class: on ? "" : "muted" },
         h("td", {}, h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}${a.signed_in ? "" : " (not signed in)"}`)),
-        h("td", { class: "small" }, on || mode === "looks" ? v : ""), h("td", { style: { width: "42%" } }, t));
+        h("td", { class: "small" }, on || mode === "looks" ? v : ""), h("td", { style: { width: "36%" } }, t));
     });
     fill(m.body,
       h("div", { class: "frow" }, h("label", {}, "Clip"), h("select", { onchange: async (e) => { const r = await act("abpost.info", { pid: e.target.value }); if (r) { startFrom(r); setup(); writeTitles(false); } } },
         I.clips.map((c) => h("option", { value: c.id, selected: c.id === I.pid }, c.name + (c.tested ? "  (tested before)" : ""))))),
       !I.made ? h("div", { class: "warn small" }, "This clip's captions aren't made yet - make its reel first (the versions are made from it).") : null,
-      h("div", { class: "frow" }, h("label", {}, "What differs"), h("select", { onchange: (e) => { mode = e.target.value; setup(); } },
-        I.modes.map((x) => h("option", { value: x.key, selected: x.key === mode }, x.name + (x.suggested ? "  ★ not tested yet" : ""))))),
-      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, M.why, mode !== "looks" ? " Version A is the clip as it is; the channels take turns: A, B, A, B." : "")),
+      h("div", { class: "frow" }, h("label", {}, "What differs"), h("div", { class: "row", style: { margin: 0, flex: 1 } },
+        h("select", { style: { flex: 1, minWidth: 0 }, onchange: (e) => { mode = e.target.value; setup(); if (mode === "mix" && mix.length < order.length) randomize(); } },
+          I.modes.map((x) => h("option", { value: x.key, selected: x.key === mode }, x.name + (x.suggested ? "  ★ not tested yet" : "")))),
+        h("button", { class: "ghost", title: "Pick a new random look for every version (fonts, caption position, which frame is on top, a preview on one) - the clip itself stays exactly the same", onclick: () => { mode = "mix"; randomize(); } }, "🎲 Randomize"))),
+      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, M.why, mode !== "looks" && mode !== "mix" ? " Version A is the clip as it is; the channels take turns: A, B, A, B." : "")),
       h("div", { class: "frow" }, h("label", {}, "Main title"), h("div", { class: "row", style: { margin: 0, flex: 1 } }, main,
         h("button", { class: "ghost", disabled: busy || order.length < 2, title: "Write the other channels' titles again", onclick: () => writeTitles(true) }, busy ? "Writing…" : "✨ New titles"))),
-      h("table", { class: "abgrid-t", style: { width: "100%", marginTop: "8px" } }, h("thead", {}, h("tr", {}, h("th", {}, `Channels (${order.length})`), h("th", {}, mode === "looks" ? "Its look" : "Posts"), h("th", {}, "Title"))), h("tbody", {}, rows)),
+      h("table", { class: "abgrid-t", style: { width: "100%", marginTop: "8px" } }, h("thead", {}, h("tr", {}, h("th", {}, `Channels (${order.length})`), h("th", {}, mode === "looks" ? "Its look" : mode === "mix" ? "Its version" : "Posts"), h("th", {}, "Title"))), h("tbody", {}, rows)),
       h("div", { class: "muted small", style: { marginTop: "8px" } },
         (who ? `Titles by ${who} - change any of them. ` : "") + "Nothing is ever cut: every version is the whole clip at its own speed, with your frames. Each one is checked when it's made and again once it's up."));
     fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
@@ -3529,18 +3539,21 @@ async function abPostModal(pid) {
   }
 
   async function prepare() {
-    const items = order.map((id, i) => ({ account: id, title: i === 0 ? main.value.trim() : (titles[id] || "").trim() }));
+    const items = order.map((id, i) => ({ account: id, title: i === 0 ? main.value.trim() : (titles[id] || "").trim(),
+      changes: mode === "mix" && mix[i] ? mix[i].changes : undefined }));
     const miss = items.find((x) => !x.title);
     if (miss) return toast(miss === items[0] ? "Type the main title" : `${accName(miss.account)} needs a title - press ✨ or type one`);
-    B = await act("abpost.prepare", { pid: I.pid, mode, items }).catch(() => null);
-    if (!B) return;
+    const nb = await act("abpost.prepare", { pid: I.pid, mode, items }).catch(() => null);
+    if (!nb) return;
+    B = nb; shown = ""; cur = 0; vid.removeAttribute("src");
     m.box.querySelector("h3").firstChild.textContent = "A/B test - watch them back to back";
-    preview(); poll();
+    preview(); poll(++gen);
   }
 
-  async function poll() {
-    if (!alive || !B) return;
+  async function poll(g) {
+    if (!alive || !B || g !== gen) return;
     const r = await act("abpost.state", { id: B.id }).catch(() => null);
+    if (g !== gen) return;
     if (r) {
       const sig = (x) => x.stage + JSON.stringify(x.items.map((i) => [i.status, i.video, i.url, i.error, i.check, i.post_check]));
       const was = shown, first = !B.items.every((x) => x.video) && r.items.every((x) => x.video);
@@ -3548,7 +3561,7 @@ async function abPostModal(pid) {
       if (shown !== was) preview(first);       // redrawn only when something changed, so the video keeps playing
     }
     const waiting = B.items.some((x) => x.post_check && x.post_check[0] !== "ok" && /waiting/.test(JSON.stringify(x.post_checks || [])));
-    if (B.stage !== "done" || waiting) setTimeout(poll, 1500);
+    if (B.stage !== "done" || waiting) setTimeout(() => poll(g), 1500);
   }
 
   const vid = h("video", { playsinline: true, controls: true, style: { width: "100%", maxHeight: "62vh", background: "#000", borderRadius: "6px" } });
@@ -3585,13 +3598,24 @@ async function abPostModal(pid) {
         B.stage === "uploading" ? h("div", { class: "muted small", style: { marginTop: "8px" } }, "Posting one after another - public, nothing for you to click. You can close this.") : null,
         B.stage === "done" ? h("div", { class: "ok small", style: { marginTop: "8px" } }, "All posted. Each post is checked once the site shows it, and the numbers come in by themselves - the test is on the Upload page.") : null)));
     const upNow = B.stage === "ready";
+    const canShuffle = B.stage === "ready" || B.stage === "making";
     fill(m.foot,
       h("button", { class: "ghost", disabled: !made, onclick: () => play(0) }, "▶ Play all"),
+      canShuffle ? h("button", { class: "ghost", title: "Make every version again with a new random look - fonts, caption position, which frame is on top, a preview on one. Titles stay; the clip itself stays exactly the same.", onclick: reshuffle }, "🎲 Randomize") : null,
       h("span", { class: "grow" }),
       h("button", { class: "btn", onclick: () => m.close() }, B.stage === "ready" || B.stage === "making" ? "Not now" : "Close"),
       B.stage === "done" || B.stage === "uploading" ? null : h("button", { class: "btn primary", disabled: !upNow, title: upNow ? "Each version goes straight up on its channel, public" : "Wait until every version is made", onclick: upload }, `⬆ Upload all ${B.items.length} (public)`));
     if (start) play(0);
     else if (!vid.src && B.items[0] && B.items[0].video) play(0, false);
+  }
+
+  async function reshuffle() {
+    mode = "mix";
+    await randomize(false);
+    const ids = B.items.map((x) => x.account), ts = B.items.map((x) => x.title);
+    order = ids; ids.forEach((id, i) => { if (i) titles[id] = ts[i]; }); main.value = ts[0];
+    toast("New random versions - making them now");
+    await prepare();
   }
 
   async function upload() {
@@ -3602,6 +3626,7 @@ async function abPostModal(pid) {
 
   setup();
   writeTitles(false);
+  if (mode === "mix") randomize();
 }
 
 // ---- A/B tests: start one, post the versions, enter results, pick the winner

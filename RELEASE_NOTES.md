@@ -8,6 +8,12 @@
 
 **New in this version**
 
+- **YouTube posts go up public, not into drafts.** YouTube lets you press Publish while the video is still uploading, and closing the window then leaves it as a draft. Chimpanzee now waits for the upload to finish, makes sure **Public** is really ticked, and only closes the window once YouTube says it's published. TikTok and Facebook get the same care: any "Post now?" box is answered, and a post the site doesn't confirm is reported, with its window left open, instead of turning into a draft.
+- **A/B versions are all different now, without touching the clip.** The A/B window starts on **Mixed**: each version gets its own caption font and style, its own caption spot, about half have the gameplay on top, and one opens with a preview of the best bit. Each channel's row shows what its version has. Timing, cuts, speed and your frames stay exactly the same.
+- **🎲 Randomize.** In the A/B window, before or after making the versions: it picks a new random look for every version and makes them again. Titles stay as they are.
+
+**Earlier (1.31)**
+
 - **One A/B test window.** 🧪 A/B… on a clip, in Review or in the Editor, or **+ New A/B test** on Upload, opens one window that does everything. Pick the clip, the channels and **what differs**: each channel's own look, or just one thing (captions, a preview of the best bit, a title on screen, swapped frames, or the retention package). Titles for the other channels are written by themselves from your main title. Watch every version back to back, then **Upload all**: each one goes up public. The old Quick A/B test is now part of this window.
 - **Checked automatically.** Each version is checked as soon as it's made: whole clip (nothing cut), own speed, frames as picked, every look setting in, and the right length. Each post is checked again once the site shows it: public, has its title, and the whole video is there. Anything that's off is flagged in the window and on the A/B test on Upload.
 - **A/B versions never cut the clip.** Each one plays the whole clip at its own speed with your frames. A version may only add a preview of the best bit at the start, swap the top and bottom frames, or change the captions, the title on screen and the extras on top.

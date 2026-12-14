@@ -146,3 +146,88 @@ def test_post_check_reads_youtube_and_tiktok_pages():
     got = {c["what"]: c["ok"] for c in abcheck.post("tiktok", tt, "", "Gone. Just gone.", 14)}
     assert got == {"Public": False, "Title": True, "Length": False}
     assert abcheck.post("instagram", "<html></html>", "", "x")[0]["ok"] is None
+
+
+def test_mixed_versions_all_differ_and_keep_the_clip(monkeypatch):
+    import random
+    from reelstudio import abcheck
+    monkeypatch.setattr(edit, "find_highlight", lambda p, *a, **k: (6.0, 8.6))
+    styles = [{"id": x, "name": x} for x in ab.MIX_STYLES]
+    for seed in range(25):
+        p = clip()
+        vs = ab.mix(p, styles, 4, random.Random(seed))
+        assert len({ab._sig(v) for v in vs}) == 4                      # every version different
+        assert all(v.get("style_id") for v in vs)                     # each with its own captions look
+        assert sum(1 for v in vs if v.get("edit.cold_open")) == 1      # a preview on one of them
+        assert any(v.get("layout.type") == "split_bottom" for v in vs)  # some with the frames swapped
+        for v in vs:
+            assert sticky.keep_clip(dict(v), p) == v                  # nothing that cuts or moves frames
+            vp = ab.apply(p, v)
+            checks = {c["what"]: c["ok"] for c in abcheck.version(p, vp, v)}
+            assert checks["Whole clip"] and checks["Speed"] and checks["Frames"] and checks["Look"], (v, checks)
+
+
+def test_randomize_gives_new_versions(monkeypatch):
+    import random
+    monkeypatch.setattr(edit, "find_highlight", lambda p, *a, **k: None)
+    p = clip()
+    a = ab.mix(p, [], 3, random.Random(1))
+    b = ab.mix(p, [], 3, random.Random(2))
+    assert [ab._sig(x) for x in a] != [ab._sig(x) for x in b]
+    assert ab.describe(a[0]).startswith("captions:")
+
+
+class _Loc:
+    def __init__(self, checked=False, text="Publish"):
+        self.checked, self.text, self.clicks = checked, text, 0
+
+    def get_attribute(self, k):
+        return "true" if (k == "aria-checked" and self.checked) else None
+
+    def click(self):
+        self.clicks += 1
+
+    def inner_text(self):
+        return self.text
+
+
+def test_checked_reads_youtube_radio():
+    assert up._checked(_Loc(True)) and not up._checked(_Loc(False))
+
+
+class _Page:
+    """Pretends to be a site: says 'posted' only after the post button has been pressed `need` times."""
+    def __init__(self, button, need, url="https://www.tiktok.com/tiktokstudio/upload"):
+        self.button, self.need, self.url = button, need, url
+
+    def is_closed(self):
+        return False
+
+    def locator(self, sel):
+        page = self
+
+        class L:
+            def inner_text(self, timeout=0):
+                return "Manage your posts" if page.button.clicks >= page.need else "Uploading…"
+        return L()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+def test_confirm_needs_the_site_to_say_so(monkeypatch):
+    monkeypatch.setattr(up, "_click_any", lambda *a, **k: False)
+    btn = _Loc()
+    btn.clicks = 1
+    assert up._confirm(_Page(btn, 1), [r"Manage your posts"], 5, None)
+    t = [0.0]
+    monkeypatch.setattr(up.time, "time", lambda: t.__setitem__(0, t[0] + 1) or t[0])
+    btn2 = _Loc()
+    btn2.clicks = 1
+    btn2.count = lambda: 1
+    btn2.is_visible = lambda: True
+    btn2.is_enabled = lambda: True
+    assert up._confirm(_Page(btn2, 2), [r"Manage your posts"], 60, None, again=btn2)   # pressed again: then posted
+    assert btn2.clicks == 2
+    btn3 = _Loc()
+    assert not up._confirm(_Page(btn3, 99), [r"Manage your posts"], 30, None)          # never says so: not posted

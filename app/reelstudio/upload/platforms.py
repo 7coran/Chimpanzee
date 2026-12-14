@@ -65,6 +65,59 @@ def _wait_enabled(page, loc, timeout, cancel=None, status=None, what="upload"):
     return False
 
 
+def _checked(loc):
+    try:
+        return loc.get_attribute("aria-checked") == "true" or loc.get_attribute("checked") is not None
+    except Exception:
+        return False
+
+
+def _click_any(page, names, timeout=1.0, cancel=None):
+    """Click a follow-up button (a 'Post now?' / 'Continue?' box) if one is showing. True if it clicked one."""
+    b = _first_visible(page, [lambda p, n=n: p.get_by_role("button", name=re.compile(n, re.I)) for n in names],
+                       timeout, cancel)
+    if b:
+        try:
+            b.click()
+            return True
+        except Exception:
+            pass
+    return False
+
+
+def _confirm(page, patterns, timeout, cancel, again=None, extra=(), left=None):
+    """After the final click: wait for the site to say it's posted. Meanwhile click any 'Post now' / 'Continue'
+    box it pops up, and press the post button again if the first click didn't take. left(page): True once the
+    page has moved on from the upload form (also counts as posted). Returns True only when it's sure."""
+    end = time.time() + timeout
+    rx = re.compile("|".join(patterns), re.I)
+    pressed_again = False
+    start = time.time()
+    while time.time() < end:
+        if cancel and cancel.cancelled:
+            raise Cancelled()
+        try:
+            if page.is_closed():
+                return False
+            if left and left(page):
+                return True
+            if rx.search(page.locator("body").inner_text(timeout=2000) or ""):
+                return True
+        except Exception:
+            pass
+        if extra:
+            _click_any(page, extra, 0.5, cancel)
+        if again is not None and not pressed_again and time.time() - start > 12:
+            try:
+                if again.count() and again.is_visible() and _enabled(again):
+                    again.click()          # the first click didn't take (something was in the way)
+                    pressed_again = True
+            except Exception:
+                pass
+        page.wait_for_timeout(1500)
+    return False
+
+
 def _type_into(page, loc, text, clear=True):
     loc.click()
     if clear:
@@ -242,6 +295,29 @@ LINK_PATTERNS = {"tiktok": r"/video/(\d{15,22})", "instagram": r"/(?:reel|reels|
 
 
 # ------------------------------------------------------------------ YouTube
+YT_UPLOADING = re.compile(r"Uploading\s+\d{1,3}\s*%|Upload(ing)? (is )?(still )?in progress|\d{1,3}\s*% uploaded", re.I)
+
+
+def _youtube_uploaded(page, timeout, cancel, status):
+    """YouTube lets you press Publish while the video is still uploading - and if the window then closes, the
+    video is left behind as a draft. So wait until the upload itself is finished."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if cancel and cancel.cancelled:
+            raise Cancelled()
+        try:
+            txt = " ".join(page.locator("ytcp-video-upload-progress, .progress-label, #dialog .footer").all_inner_texts())
+        except Exception:
+            txt = ""
+        m = YT_UPLOADING.search(txt or "")
+        if not m:
+            return True
+        status(f"Waiting for YouTube to finish uploading ({m.group(0).strip()})…")
+        page.wait_for_timeout(2000)
+    raise RuntimeError("YouTube was still uploading after an hour - left open so it can finish.")
+
+
+
 def _youtube(page, video, meta, review, status, cancel, user_done):
     status("Opening YouTube Studio…")
     page.goto("https://www.youtube.com/upload", wait_until="domcontentloaded")
@@ -279,6 +355,17 @@ def _youtube(page, video, meta, review, status, cancel, user_done):
                                   lambda p: p.get_by_role("radio", name=re.compile(f"^{vis}$", re.I))], 20, cancel)
     if radio:
         radio.click()
+    if not review:      # nothing set here = YouTube keeps it as a draft: make sure it really took
+        for _ in range(4):
+            if radio and _checked(radio):
+                break
+            page.wait_for_timeout(800)
+            radio = radio or _first_visible(page, [f"tp-yt-paper-radio-button[name='{vis}']"], 5, cancel)
+            if radio:
+                radio.click()
+        if not (radio and _checked(radio)):
+            raise RuntimeError(f"Couldn't set YouTube's visibility to {vis.title()}, so it wasn't published "
+                               "(YouTube would only have kept it as a draft).")
     url = ""
     link = _first_visible(page, ["span.video-url-fadeable a", "a.ytcp-video-info"], 30, cancel)
     if link:
@@ -288,17 +375,26 @@ def _youtube(page, video, meta, review, status, cancel, user_done):
     if not done:
         raise RuntimeError("Couldn't find YouTube's Publish button.")
     _wait_enabled(page, done, 1800, cancel, status, "YouTube upload")
+    if not review:
+        _youtube_uploaded(page, 3600, cancel, status)
     meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the YouTube window and click Publish there.")
         done.scroll_into_view_if_needed()
         r = _wait_for_text(page, [r"Video published", r"Video saved", r"Short published"], 3600, cancel, user_done)
         return PostResult(r in ("text", "user"), url, "Posted" if r else "Not confirmed")
+    try:
+        label = (done.inner_text() or "").strip().lower()
+    except Exception:
+        label = ""
+    if vis == "PUBLIC" and label.startswith("save"):
+        raise RuntimeError("YouTube's button says Save, not Publish - Public didn't take, so it wasn't published "
+                           "(it would only have been kept as a draft).")
     status("Publishing…")
     done.click()
-    r = _wait_for_text(page, [r"Video published", r"Video saved", r"Short published", r"Processing will begin"],
-                       180, cancel)
-    return PostResult(True, url, "Published" if r else "Publish clicked")
+    ok = _confirm(page, [r"Video published", r"Short published"] + ([r"Video saved"] if vis != "PUBLIC" else []),
+                  180, cancel, again=done, extra=(r"^Publish( anyway)?$",))
+    return PostResult(ok, url, "Published" if ok else "YouTube didn't say it was published - check the window")
 
 
 # ------------------------------------------------------------------ TikTok
@@ -342,13 +438,13 @@ def _tiktok(page, video, meta, review, status, cancel, user_done):
         return PostResult(r in ("text", "user"), "", "Posted" if r else "Not confirmed")
     status("Posting…")
     post.click()
-    page.wait_for_timeout(2500)
-    now = _first_visible(page, [lambda p: p.get_by_role("button", name=re.compile("Post now", re.I))], 4, cancel)
-    if now:
-        now.click()
-    r = _wait_for_text(page, [r"Your video (has been|is being) (uploaded|posted)", r"Manage your posts",
-                              r"Video published"], 240, cancel)
-    return PostResult(True, "", "Posted" if r else "Post clicked")
+    # TikTok can ask again ("Post now?", "Continue to post?") - if nobody answers and the window closes,
+    # it keeps the video as a draft. So answer it, and only call it posted once TikTok says so.
+    ok = _confirm(page, [r"Your video (has been|is being) (uploaded|posted)", r"Manage your posts", r"Video published",
+                         r"Your video is (now )?(live|public)"], 240, cancel, again=post,
+                  extra=(r"^Post now$", r"^Post anyway$", r"^Continue( to post)?$", r"^Confirm$"),
+                  left=lambda pg: "/tiktokstudio/content" in pg.url)
+    return PostResult(ok, "", "Posted" if ok else "TikTok didn't say it was posted - check the window")
 
 
 # ------------------------------------------------------------------ Instagram
@@ -468,10 +564,12 @@ def _facebook(page, video, meta, review, status, cancel, user_done):
                            cancel, user_done)
         return PostResult(r in ("text", "user"), "", "Posted" if r else "Not confirmed")
     status("Publishing…")
+    at = page.url
     pub.click()
-    r = _wait_for_text(page, [r"reel (is|has been) (published|shared|posted)", r"Your reel is live",
-                              r"Reel published"], 300, cancel)
-    return PostResult(True, "", "Published" if r else "Publish clicked")
+    ok = _confirm(page, [r"reel (is|has been) (published|shared|posted)", r"Your reel is live", r"Reel published"],
+                  300, cancel, again=pub, extra=(r"^Publish now$", r"^Publish anyway$", r"^Continue$"),
+                  left=lambda pg: "/reels/create" in at and "/reels/create" not in pg.url)
+    return PostResult(ok, "", "Published" if ok else "Facebook didn't say it was published - check the window")
 
 
 POSTERS = {"youtube": _youtube, "tiktok": _tiktok, "instagram": _instagram, "facebook": _facebook}

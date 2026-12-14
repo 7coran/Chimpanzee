@@ -1317,7 +1317,7 @@ class App:
             self.accounts_tab.refresh()
             self.project_changed(p["id"])
             self.ab_tab.acc_panel.refresh()
-            if not review:
+            if not review and res.ok:      # not sure it's up? leave the window open (closing it leaves a draft)
                 ub.BrowserSession(acc).close()
             if job_done:
                 job_done(res.ok)

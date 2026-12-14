@@ -65,6 +65,67 @@ PRESETS = {
 }
 
 
+# ------------------------------------------------------------------ mixed versions
+# Every version a little different, the clip itself never touched: its own captions font/style, where the captions
+# sit, which frame is on top, how the title on the video looks, a progress bar or not - and a preview of the best
+# bit before the clip on one of them. Timing, cuts, speed and the frames themselves stay exactly as they are.
+MIX_STYLES = ["bold_pop", "highlight_box", "beast", "one_word", "condensed", "comic", "karaoke", "minimal", "bubble",
+              "tiktok", "neon", "rainbow", "big_word", "hormozi", "mrbeast", "green_box", "gamer_glow", "spotlight"]
+MIX_POS = ["split", "lower", "upper"]
+MIX_HOOK = ["box", "red", "bold"]
+
+
+def _sig(ch):
+    return tuple(sorted((k, str(v)) for k, v in ch.items()))
+
+
+def mix(project, styles, n, rng=None, preview=True):
+    """n sets of changes, all different from each other (and from the clip as it is)."""
+    import random
+    rng = rng or random.Random()
+    have = {x["id"] for x in (styles or [])}
+    pool = [x for x in MIX_STYLES if x in have or not have]
+    cur = project.get("style_id") or "bold_pop"
+    pool = [x for x in pool if x != cur] or [cur]
+    rng.shuffle(pool)
+    lay = (project.get("layout") or {}).get("type")
+    can_swap = lay in ("split_top", "split_bottom")
+    swaps = [i % 2 == 1 for i in range(n)]          # about half with the frames swapped
+    rng.shuffle(swaps)
+    hook = bool((edit_mod.settings_of(project).get("hook_text") or "").strip())
+    hl = None
+    if preview and n >= 2:
+        try:
+            hl = edit_mod.find_highlight(project)
+        except Exception:
+            hl = None
+    with_preview = rng.randrange(n) if hl else -1    # a preview of the best bit on one of them
+    spots = (MIX_POS * n)[:n]
+    rng.shuffle(spots)
+    out, seen = [], {_sig({})}
+    for i in range(n):
+        for tries in range(30):
+            ch = {"style_id": pool[(i + tries) % len(pool)]}
+            if can_swap:          # where the captions sit (split layouts only)
+                pos = spots[i] if not tries else rng.choice(MIX_POS)
+                if pos != (project.get("caption_pos") or "split"):
+                    ch["caption_pos"] = pos
+            if can_swap and swaps[i]:
+                ch["layout.type"] = "split_bottom" if lay == "split_top" else "split_top"
+            if hook:
+                ch["edit.hook_style"] = rng.choice(MIX_HOOK)
+            if rng.random() < 0.35:
+                ch["edit.progress"] = True
+            if i == with_preview:
+                ch["edit.cold_open"] = list(hl)
+            ch = keep_clip_changes(ch, project)
+            if _sig(ch) not in seen:
+                break
+        seen.add(_sig(ch))
+        out.append(ch)
+    return out
+
+
 def keep_clip_changes(changes, project):
     """A version's changes, minus anything that would cut the clip or change its frames (see sticky.keep_clip)."""
     from . import sticky
@@ -106,7 +167,7 @@ def describe(changes, styles=None):
     bits = []
     for k, v in changes.items():
         if k == "edit.cold_open" and v:
-            bits.append(f"opens on {v[0]:.1f}–{v[1]:.1f}s")
+            bits.append(f"preview of {v[0]:.1f}–{v[1]:.1f}s first")
         elif k == "edit.hook_text" and v:
             bits.append(f"title “{v}”")
         elif k == "edit.tight" and v:
@@ -123,6 +184,13 @@ def describe(changes, styles=None):
             bits.append(f"face {int(float(v) * 100)}%")
         elif k == "title":
             bits.append(f"title “{v}”")
+        elif k == "caption_pos":
+            bits.append({"split": "captions in the middle", "lower": "captions low", "upper": "captions high",
+                         "center": "captions centred"}.get(v, f"captions {v}"))
+        elif k == "edit.hook_style" and v:
+            bits.append({"box": "white title box", "red": "red title box", "bold": "big bold title"}.get(v, f"{v} title"))
+        elif k == "edit.progress" and v:
+            bits.append("progress bar")
     return ", ".join(bits) or "As it is"
 
 

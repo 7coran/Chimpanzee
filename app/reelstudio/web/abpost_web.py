@@ -19,6 +19,7 @@ from ..util import log, now_stamp
 
 BATCHES = {}          # batch id -> {"pid", "mode", "items": [...], "stage": making / ready / uploading / done}
 OWN = "looks"         # mode: each channel's own look
+MIX = "mix"           # mode: every version a little different, picked at random (🎲 Randomize picks again)
 CHECK_WAIT = (45, 90, 180)   # seconds before each look at a new post (sites take a moment to show it)
 
 
@@ -39,7 +40,11 @@ def _look_name(acc):
 
 def modes(app):
     sug = ab.suggest_preset(app.ab_tab.tests)
-    out = [{"key": OWN, "name": "Each channel's own look", "why": "Every channel posts the clip in the look it "
+    out = [{"key": MIX, "name": "Mixed: every version a bit different 🎲", "why": "Each version gets its own "
+            "caption font and style, caption position and which frame is on top, and one of them opens with a "
+            "preview of the best bit. The clip itself is never cut - same timing, same frames. 🎲 Randomize picks "
+            "again.", "suggested": False}]
+    out += [{"key": OWN, "name": "Each channel's own look", "why": "Every channel posts the clip in the look it "
             "already has (Upload → its look), so the channels compare looks.", "suggested": False}]
     out += [{"key": k, "name": v["name"], "why": v["why"], "suggested": k == sug}
             for k, v in ab.PRESETS.items() if k != "custom" and not v.get("retired")]
@@ -59,7 +64,7 @@ def info(app, pid=None):
             "made": (p.get("status") or {}).get("captions") == "done",
             "clips": [{"id": k, "name": x.get("title") or x["name"], "tested": k in tested}
                       for k, x in reversed(list(app.projects.items()))],
-            "modes": modes(app), "mode": OWN,
+            "modes": modes(app), "mode": MIX,
             "accounts": [{"id": a["id"], "label": a["label"], "site": ub.PLATFORMS[a["platform"]]["name"],
                           "look": _look_name(a), "signed_in": bool(a.get("signed_in")),
                           "on": a["id"] in home if home else bool(a.get("signed_in"))} for a in app.accounts]}
@@ -72,18 +77,33 @@ def titles_for(project, main, n):
     return {"titles": got, "who": who}
 
 
+def mix_for(app, pid, n):
+    """n random versions, all different: [{"changes", "what"}]."""
+    p = app.projects.get(pid)
+    if not p:
+        raise ValueError("That clip is gone")
+    return {"versions": [{"changes": ch, "what": ab.describe(ch, app.styles)}
+                         for ch in ab.mix(p, app.styles, max(1, int(n)))]}
+
+
 def plan(app, pid, mode, items):
     """What each channel posts: [(account, title, version label, changes)]."""
     p = app.projects[pid]
     vs = None
-    if mode != OWN:      # one thing differs: A as the clip is, B with the change
+    if mode == MIX and any(not it.get("changes") for it in items):     # none picked in the window: pick them now
+        got = ab.mix(p, app.styles, len(items))
+        items = [dict(it, changes=it.get("changes") or got[i]) for i, it in enumerate(items)]
+    if mode not in (OWN, MIX):      # one thing differs: A as the clip is, B with the change
         t = ab.make_test(p, mode, app.styles, hook_text=items[0]["title"][:60])
         vs = [(v["label"], v["changes"]) for v in t["variants"]]
     out = []
     for i, it in enumerate(items):
         acc = _acc(app, it["account"])
         title = it["title"].strip()[:100]
-        if vs is None:
+        if mode == MIX:
+            label = "ABCDEFGHIJKL"[i]
+            changes = sticky.keep_clip(dict(it.get("changes") or {}), p)
+        elif vs is None:
             label = "ABCDEFGHIJKL"[i]
             changes = sticky.changes_for(acc, dict(p, title=title), keep=True)
         else:
@@ -188,10 +208,11 @@ def _record(app, B, p, group):
             v = vs[it["version"]] = {"id": it["version"], "label": it["version"], "changes": it["changes"],
                                      "output": it["video"], "posts": [], "titles": []}
         v["titles"].append(it["title"])
-    name = "Each channel's own look" if mode == OWN else ab.PRESETS[mode]["name"]
+    name = {OWN: "Each channel's own look", MIX: "Mixed versions"}.get(mode) or ab.PRESETS[mode]["name"]
     t = {"id": uuid.uuid4().hex[:10], "pid": p["id"], "clip": p["name"], "preset": mode,
          "name": f"{p.get('title') or p['name']} — {name}",
-         "variable": "Look" if mode == OWN else ab.PRESETS[mode]["variable"], "created": time.time(),
+         "variable": {OWN: "Look", MIX: "Mixed look"}.get(mode) or ab.PRESETS[mode]["variable"],
+         "created": time.time(),
          "status": "posted", "variants": list(vs.values()), "winner": None, "notes": "", "check_after_hours": 48,
          "abpost": group}
     app.ab_tab.tests.append(t)
@@ -232,7 +253,8 @@ def upload(app, bid):
             item["status"] = "up" if ok else "failed"
             item["url"] = entry.get("url") or ""
             if not ok:
-                item["error"] = entry.get("error") or "Not confirmed"
+                item["error"] = entry.get("error") or ("The site didn't confirm it's posted - its window is left "
+                                                       "open so you can press Post there (nothing saved as a draft)")
             vpost.update(status=entry.get("status") or ("posted" if ok else "failed"), url=item["url"],
                          posted=entry.get("posted") or now_stamp())
             app.ab_tab.save()
@@ -324,6 +346,8 @@ def _meta(app, p, acc, title):
 def action(app, name, a):
     if name == "abpost.info":
         return info(app, a.get("pid"))
+    if name == "abpost.mix":
+        return mix_for(app, a["pid"], a.get("n") or 2)
     if name == "abpost.prepare":
         return prepare(app, a["pid"], a.get("mode") or OWN, a.get("items") or [])
     if name == "abpost.state":
