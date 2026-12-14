@@ -53,7 +53,7 @@ class App:
         except tk.TclError:
             pass
         theme.apply(self.root, self.settings.get("theme"))
-        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1, "stats": 1,
+        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1, "stats": 1, "check": 1,
                                            "render": max(1, int(self.settings.get("parallel_renders") or 1))},
                                self._job_changed)
         self.user_post_done = {}
@@ -1249,40 +1249,6 @@ class App:
                 continue
             for acc in accounts:
                 self._post_one(p, acc, review, (overrides or {}).get(pid))
-
-    def version_for(self, p, acc, keep=False, title=None):
-        """(project for this account's version, its changes, render key). keep: an A/B version, which never cuts the
-        clip or changes its frames. title: this version's own title (also used if its look puts the title on
-        screen)."""
-        from .. import ab, sticky
-        base = p if title is None else dict(p, title=title)
-        changes = sticky.changes_for(acc, base, keep=keep)
-        return ab.apply(base, changes) if changes else base, changes, sticky.render_key(base, changes)
-
-    def render_version(self, p, acc, keep=False, title=None, progress=None, cancel=None):
-        """This account's version of the clip, made (or taken from the ones already made). Returns its file."""
-        vp, changes, key = self.version_for(p, acc, keep, title)
-        if not changes and title is None:
-            video = p.get("output")
-            if video and Path(video).exists() and not p.get("reel_stale"):
-                return video
-        renders = p.setdefault("account_renders", {})
-        mine = renders.get(acc["id"]) or {}
-        cache = next((c for c in [mine] + list(renders.values())
-                      if c.get("key") == key and Path(c.get("path", "")).exists()), None)
-        if cache:
-            video = cache["path"]
-        else:
-            tag = f"Preset {acc['preset']}" if acc.get("preset") else acc["label"]
-            if keep:
-                tag = f"A-B {acc['label']}"
-            if progress:
-                progress(0, f"Making the {tag} version…")
-            base = render.output_name(p, self.settings)
-            out = base.with_name(f"{base.stem} - {tag}.mp4".replace("/", "-"))
-            video = str(render.render(vp, out, self.settings, self.styles, progress or (lambda *a: None), cancel))
-        renders[acc["id"]] = {"key": key, "path": video}
-        return video
 
     def _post_one(self, p, acc, review, override, entry=None, keep=False, prepared=None, job_done=None):
         """prepared: the version's file, already made (the A/B preview). job_done(ok): told when it's up / failed."""

@@ -247,7 +247,7 @@ async function poll() {
         if (A.modal === "post") postModal(A.pids || []);
         else if (A.modal === "finder") finderModal("");
         else if (A.modal === "update") $("#updateNote").click();
-        else if (A.modal === "ab_quick") abQuickModal(A.pid);
+        else if (A.modal === "ab_quick") abPostModal(A.pid);
         else if (A.modal === "ab_step") abStepModal(A.id);
         else if (A.modal === "signin") signinModal(A.account || null);
         else { S.navArgs = A; if (A.lookmode) store.set("lookMode", A.lookmode); if (snap.nav.page) go(snap.nav.page, snap.nav.sub); }
@@ -2617,13 +2617,14 @@ PAGES.upload = (el) => {
     if (pickTest) {
       det.append(h("div", { class: "row" }, h("b", {}, pickTest.name)), h("div", { class: "muted small" }, pickTest.verdict));
       for (const v of pickTest.variants) det.append(h("div", { class: "variant" }, h("span", { class: "vl" }, v.label),
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "small" }, v.what || "as it is"), h("div", { class: "muted small" }, statText(v.metrics) ? statText(v.metrics) + (v.auto ? " · read automatically" : "") : v.output ? "made" : "not made yet"))));
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "small" }, v.what || "as it is"), h("div", { class: "muted small" }, statText(v.metrics) ? statText(v.metrics) + (v.auto ? " · read automatically" : "") : v.output ? "made" : "not made yet"),
+        (v.checks || []).map((c) => h("div", { class: "small " + (c.bad ? "bad" : "muted"), title: c.line }, `${c.bad ? "⚠" : "✓"} ${c.where}: ${c.line}`)))));
       det.append(h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => abStepModal(pickTest.id), disabled: pickTest.key === "done" }, pickTest.next),
         h("span", { class: "grow" }), h("button", { class: "ghost", onclick: async () => { if (await ask("Delete this test?", `"${pickTest.name}" is deleted. Rendered videos are kept.`, "Delete")) upd("ab.delete", { id: pickTest.id }); } }, "Delete")));
     }
     fill(abc, h("h3", {}, h("span", { class: "step" }, "3"), "Test what works", h("span", { class: "muted small" }, "optional"), h("span", { class: "grow" }),
-      h("button", { class: "btn primary", onclick: () => abQuickModal() }, "+ New A/B test…")),
-      h("div", { class: "muted small explain" }, "An A/B test posts 2-3 versions of one clip (say, two caption styles) to different accounts. Their views, likes and retention are read by themselves, and after a few days it tells you which version won."),
+      h("button", { class: "btn primary", onclick: () => abPostModal() }, "+ New A/B test…")),
+      h("div", { class: "muted small explain" }, "An A/B test posts one clip to several channels - each in its own look, or with one thing changed - and never cuts the clip. Each post is checked once it's up, its views, likes and retention are read by themselves, and after a few days it tells you which version won."),
       h("div", { class: "abgrid" }, list, det));
     drawResults();
   }
@@ -3462,86 +3463,97 @@ async function finderModal(channel, hours) {
     h("button", { class: "btn primary", onclick: () => go2(true) }, "Get ticked and post"));
 }
 
-// ---- A/B post: one clip to several channels, each in its own look - nothing cut, frames as picked. Main title on
-// the first channel, AI titles for the rest, watch all the versions back to back, then up they go, public.
+// ---- A/B test: one window for the whole thing. Pick the clip, the channels and what differs (each channel's own
+// look, or one thing only); main title on the first channel, AI titles for the rest; watch the versions back to back;
+// Upload posts them all, public. Every version is checked as it's made (nothing cut, frames as picked, look in) and
+// every post once it's up (public, its title, the whole video). Numbers then come in by themselves (Upload page).
 async function abPostModal(pid) {
-  const I = await act("abpost.info", { pid });
+  let I = await act("abpost.info", { pid });
   if (!I) return;
   if (I.accounts.length < 2) return toast("Add at least 2 channels on Upload first - an A/B test needs two or more");
-  const m = modal("A/B test across channels", "wide");
-  let order = I.accounts.filter((a) => a.on).map((a) => a.id);
-  if (order.length < 2) order = I.accounts.filter((a) => a.signed_in).map((a) => a.id).slice(0, 4);
+  const m = modal("A/B test", "wide");
+  let order = [], mode = I.mode, who = "", busy = false, B = null, alive = true, cur = 0, shown = "", wrote = "";
   const titles = {};                      // account id -> title (the first one in `order` has the main title)
-  const main = h("input", { type: "text", value: I.title || "", maxlength: 100, placeholder: "The title for the first channel", style: { width: "100%" } });
-  let who = "", busy = false, B = null, alive = true, cur = 0, shown = "";
+  const main = h("input", { type: "text", maxlength: 100, placeholder: "The title for the first channel", style: { flex: 1, minWidth: 0 } });
+  function startFrom(info) {
+    I = info; main.value = I.title || "";
+    order = I.accounts.filter((a) => a.on).map((a) => a.id);
+    if (order.length < 2) order = I.accounts.filter((a) => a.signed_in).map((a) => a.id).slice(0, 4);
+    for (const k of Object.keys(titles)) delete titles[k];
+    wrote = ""; who = "";
+  }
+  startFrom(I);
   m.onClose = () => { alive = false; };
   const accName = (id) => { const a = I.accounts.find((x) => x.id === id); return a ? `${a.site} - ${a.label}` : "?"; };
-  const accOf = (id) => I.accounts.find((x) => x.id === id) || {};
 
-  async function writeTitles() {
-    const n = order.length - 1;
-    if (!main.value.trim()) return toast("Type the main title first");
-    if (n < 1) return toast("Tick at least 2 channels");
+  // the other channels' titles are written by themselves (and again when the main title or the channels change)
+  async function writeTitles(force) {
+    const n = order.length - 1, want = main.value.trim() + "|" + n;
+    if (!main.value.trim() || n < 1 || busy || (!force && wrote === want)) return;
     busy = true; setup();
-    const r = await act("abpost.titles", { pid, main: main.value.trim(), n }).catch(() => null);
-    busy = false;
-    if (r && r.titles) { order.slice(1).forEach((id, i) => { if (r.titles[i]) titles[id] = r.titles[i]; }); who = r.who; }
-    setup();
+    const r = await act("abpost.titles", { pid: I.pid, main: main.value.trim(), n }).catch(() => null);
+    busy = false; wrote = want;
+    if (r && r.titles) { order.slice(1).forEach((id, i) => { if (r.titles[i] && (force || !titles[id])) titles[id] = r.titles[i]; }); who = r.who; }
+    if (alive && !B) setup();
   }
+  main.onchange = () => writeTitles(true);
 
   function setup() {
+    const M = I.modes.find((x) => x.key === mode) || I.modes[0];
     const rows = I.accounts.map((a) => {
       const on = order.includes(a.id), first = order[0] === a.id;
       const c = h("input", { type: "checkbox" }); c.checked = on;
-      c.onchange = () => { order = c.checked ? [...order, a.id] : order.filter((x) => x !== a.id); setup(); };
-      const t = first ? h("span", { class: "muted small" }, "main title ↑")
-        : on ? h("input", { type: "text", value: titles[a.id] || "", maxlength: 100, placeholder: busy ? "Writing…" : "Its own title (✨ writes them)", style: { width: "100%" }, oninput: (e) => { titles[a.id] = e.target.value; } })
+      c.onchange = () => { order = c.checked ? [...order, a.id] : order.filter((x) => x !== a.id); setup(); writeTitles(false); };
+      const t = first ? h("span", { class: "muted small" }, "the main title")
+        : on ? h("input", { type: "text", value: titles[a.id] || "", maxlength: 100, placeholder: busy ? "Writing…" : "Its own title", style: { width: "100%" }, oninput: (e) => { titles[a.id] = e.target.value; } })
           : null;
+      const v = on && mode !== "looks" ? `Version ${"AB"[order.indexOf(a.id) % 2]}` : a.look;
       return h("tr", { class: on ? "" : "muted" },
         h("td", {}, h("label", { class: "toggle" }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}${a.signed_in ? "" : " (not signed in)"}`)),
-        h("td", { class: "small" }, a.look), h("td", { style: { width: "45%" } }, t));
+        h("td", { class: "small" }, on || mode === "looks" ? v : ""), h("td", { style: { width: "42%" } }, t));
     });
     fill(m.body,
-      !I.made ? h("div", { class: "warn small" }, "This clip's captions aren't made yet - make the reel first (its versions are made from it).") : null,
-      h("h4", { style: { marginTop: 0 } }, "Main title", h("span", { class: "muted small" }, order.length ? `  - goes on ${accName(order[0])}` : "")),
-      h("div", { class: "row", style: { margin: 0 } }, main,
-        h("button", { class: "btn", disabled: busy || order.length < 2, title: "AI writes a title for each other channel: close to the main one, but worded differently", onclick: writeTitles }, busy ? "Writing…" : "✨ Write the other titles")),
-      who ? h("div", { class: "muted small" }, `Titles by ${who} - change any of them.`) : null,
-      h("h4", {}, "Channels", h("span", { class: "muted small" }, `  ${order.length} ticked - each one posts its own version`)),
-      h("table", { class: "abgrid-t", style: { width: "100%" } }, h("thead", {}, h("tr", {}, h("th", {}, "Channel"), h("th", {}, "Its look"), h("th", {}, "Title"))), h("tbody", {}, rows)),
-      h("div", { class: "muted small", style: { marginTop: "10px" } },
-        "Every version keeps the whole clip at its own speed with the frames you picked - nothing is cut. A look may only add a preview of the best bit at the start, swap the top and bottom frames, and change the captions, the title on screen and the extras on top."));
+      h("div", { class: "frow" }, h("label", {}, "Clip"), h("select", { onchange: async (e) => { const r = await act("abpost.info", { pid: e.target.value }); if (r) { startFrom(r); setup(); writeTitles(false); } } },
+        I.clips.map((c) => h("option", { value: c.id, selected: c.id === I.pid }, c.name + (c.tested ? "  (tested before)" : ""))))),
+      !I.made ? h("div", { class: "warn small" }, "This clip's captions aren't made yet - make its reel first (the versions are made from it).") : null,
+      h("div", { class: "frow" }, h("label", {}, "What differs"), h("select", { onchange: (e) => { mode = e.target.value; setup(); } },
+        I.modes.map((x) => h("option", { value: x.key, selected: x.key === mode }, x.name + (x.suggested ? "  ★ not tested yet" : ""))))),
+      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, M.why, mode !== "looks" ? " Version A is the clip as it is; the channels take turns: A, B, A, B." : "")),
+      h("div", { class: "frow" }, h("label", {}, "Main title"), h("div", { class: "row", style: { margin: 0, flex: 1 } }, main,
+        h("button", { class: "ghost", disabled: busy || order.length < 2, title: "Write the other channels' titles again", onclick: () => writeTitles(true) }, busy ? "Writing…" : "✨ New titles"))),
+      h("table", { class: "abgrid-t", style: { width: "100%", marginTop: "8px" } }, h("thead", {}, h("tr", {}, h("th", {}, `Channels (${order.length})`), h("th", {}, mode === "looks" ? "Its look" : "Posts"), h("th", {}, "Title"))), h("tbody", {}, rows)),
+      h("div", { class: "muted small", style: { marginTop: "8px" } },
+        (who ? `Titles by ${who} - change any of them. ` : "") + "Nothing is ever cut: every version is the whole clip at its own speed, with your frames. Each one is checked when it's made and again once it's up."));
     fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
-      h("button", { class: "btn primary", disabled: !I.made || busy || order.length < 2, onclick: prepare }, "Make the versions and watch them ▶"));
+      h("button", { class: "btn primary", disabled: !I.made || busy || order.length < 2, onclick: prepare }, "Make and watch them ▶"));
   }
 
   async function prepare() {
     const items = order.map((id, i) => ({ account: id, title: i === 0 ? main.value.trim() : (titles[id] || "").trim() }));
     const miss = items.find((x) => !x.title);
     if (miss) return toast(miss === items[0] ? "Type the main title" : `${accName(miss.account)} needs a title - press ✨ or type one`);
-    B = await act("abpost.prepare", { pid, items }).catch(() => null);
+    B = await act("abpost.prepare", { pid: I.pid, mode, items }).catch(() => null);
     if (!B) return;
     m.box.querySelector("h3").firstChild.textContent = "A/B test - watch them back to back";
     preview(); poll();
   }
 
   async function poll() {
-    if (!alive || !B || B.stage === "done") return;
+    if (!alive || !B) return;
     const r = await act("abpost.state", { id: B.id }).catch(() => null);
     if (r) {
-      const sig = (x) => x.stage + JSON.stringify(x.items.map((i) => [i.status, i.video, i.url, i.error]));
+      const sig = (x) => x.stage + JSON.stringify(x.items.map((i) => [i.status, i.video, i.url, i.error, i.check, i.post_check]));
       const was = shown, first = !B.items.every((x) => x.video) && r.items.every((x) => x.video);
       B = r; shown = sig(r);
       if (shown !== was) preview(first);       // redrawn only when something changed, so the video keeps playing
     }
-    setTimeout(poll, 1500);
+    const waiting = B.items.some((x) => x.post_check && x.post_check[0] !== "ok" && /waiting/.test(JSON.stringify(x.post_checks || [])));
+    if (B.stage !== "done" || waiting) setTimeout(poll, 1500);
   }
 
   const vid = h("video", { playsinline: true, controls: true, style: { width: "100%", maxHeight: "62vh", background: "#000", borderRadius: "6px" } });
   const cap = h("div", { class: "small", style: { margin: "6px 0" } });
   function play(i, go = true) {
-    const ready = B.items.filter((x) => x.video);
-    if (!ready.length) return;
     cur = ((i % B.items.length) + B.items.length) % B.items.length;
     const it = B.items[cur];
     if (!it.video) return;
@@ -3552,24 +3564,29 @@ async function abPostModal(pid) {
   }
   vid.onended = () => { if (B && cur < B.items.length - 1) play(cur + 1); };
 
+  const mark = (c) => !c ? null : h("span", { class: "small " + (c[0] === "ok" ? "ok" : c[0] === "warn" ? "bad" : "muted"), title: c[1] }, (c[0] === "ok" ? "✓ " : c[0] === "warn" ? "⚠ " : "… ") + c[1]);
   function preview(start) {
     if (!B) return;
-    const made = B.items.filter((x) => x.status !== "waiting" && x.status !== "making" && x.status !== "failed").length;
+    const made = B.items.filter((x) => x.video).length;
     const pill = (x) => ({ waiting: ["", "waiting"], making: ["", "making…"], ready: ["ok", "✓ made"], failed: ["bad", "✗ failed"], uploading: ["", "uploading…"], up: ["ok", "✓ up"] }[x.status] || ["", x.status]);
     const list = h("div", {}, B.items.map((x, i) => { const [c, t] = pill(x);
       return h("div", { class: "ritem abv" + (i === cur ? " sel" : ""), onclick: () => x.video && play(i) },
         h("div", { style: { minWidth: 0 } }, h("div", { class: "t" }, `${i + 1}. ${x.site} - ${x.label}`), h("div", { class: "m" }, x.title),
+          x.check ? h("div", { class: "muted small" }, "Version: ", mark(x.check)) : null,
+          x.post_check ? h("div", { class: "muted small" }, "Post: ", mark(x.post_check)) : null,
           x.error ? h("div", { class: "bad small" }, x.error.split("\n")[0]) : null,
-          x.url ? h("div", { class: "small" }, h("a", { onclick: (e) => { e.stopPropagation(); act("open.url", { url: x.url }); } }, "open the post")) : x.status === "up" ? h("div", { class: "muted small" }, "link found on the next stats check") : null),
+          x.url ? h("div", { class: "small" }, h("a", { onclick: (e) => { e.stopPropagation(); act("open.url", { url: x.url }); } }, "open the post")) : null),
         h("span", { class: "pill " + c }, t)); }));
+    const problems = B.items.filter((x) => x.check && x.check[0] === "warn");
     fill(m.body, h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1fr)", gap: "14px" } },
-      h("div", {}, B.items.some((x) => x.video) ? [vid, cap] : h("div", { class: "empty-note" }, h("span", { class: "spinner" }), ` Making the versions… ${made} of ${B.items.length}`)),
+      h("div", {}, made ? [vid, cap] : h("div", { class: "empty-note" }, h("span", { class: "spinner" }), ` Making the versions… ${made} of ${B.items.length}`)),
       h("div", {}, list,
+        problems.length && (B.stage === "ready" || B.stage === "making") ? h("div", { class: "warn small", style: { marginTop: "8px" } }, `⚠ ${problems.length} version${problems.length > 1 ? "s" : ""} didn't come out as set - see above. You can still upload.`) : null,
         B.stage === "uploading" ? h("div", { class: "muted small", style: { marginTop: "8px" } }, "Posting one after another - public, nothing for you to click. You can close this.") : null,
-        B.stage === "done" ? h("div", { class: "ok small", style: { marginTop: "8px" } }, "All posted. Their views, likes and retention are checked by themselves (first in about 20 minutes) - see Upload.") : null)));
+        B.stage === "done" ? h("div", { class: "ok small", style: { marginTop: "8px" } }, "All posted. Each post is checked once the site shows it, and the numbers come in by themselves - the test is on the Upload page.") : null)));
     const upNow = B.stage === "ready";
     fill(m.foot,
-      h("button", { class: "ghost", disabled: !B.items.some((x) => x.video), onclick: () => play(0) }, "▶ Play all from the start"),
+      h("button", { class: "ghost", disabled: !made, onclick: () => play(0) }, "▶ Play all"),
       h("span", { class: "grow" }),
       h("button", { class: "btn", onclick: () => m.close() }, B.stage === "ready" || B.stage === "making" ? "Not now" : "Close"),
       B.stage === "done" || B.stage === "uploading" ? null : h("button", { class: "btn primary", disabled: !upNow, title: upNow ? "Each version goes straight up on its channel, public" : "Wait until every version is made", onclick: upload }, `⬆ Upload all ${B.items.length} (public)`));
@@ -3580,36 +3597,14 @@ async function abPostModal(pid) {
   async function upload() {
     if (!(await ask("Upload them all?", `${B.items.length} posts go up now, public, one on each channel:\n\n` + B.items.map((x) => `${x.site} - ${x.label}: “${x.title}”`).join("\n"), "Upload"))) return;
     const r = await act("abpost.upload", { id: B.id }).catch(() => null);
-    if (r) { B = r; preview(); toast("Uploading - see the activity bar"); poll(); }
+    if (r) { B = r; preview(); toast("Uploading - see the activity bar"); }
   }
 
   setup();
+  writeTitles(false);
 }
 
 // ---- A/B tests: start one, post the versions, enter results, pick the winner
-async function abQuickModal(pid) {
-  const I = await act("ab.quick_info", { pid });
-  if (!I) return;
-  if (!I.clips.length) return toast("Add a clip first");
-  const m = modal("Quick A/B test", "wide");
-  let cur = I.pid, preset = I.suggested; const accs = new Set(I.accounts.filter((a) => a.on).map((a) => a.id));
-  const rv = h("input", { type: "checkbox" }); rv.checked = I.review;
-  function draw() {
-    const P = I.presets.find((x) => x.key === preset);
-    fill(m.body,
-      h("div", { class: "muted small" }, "Makes 2 versions of one clip that differ in one thing, posts them, and reminds you to enter the results after 48 hours."),
-      h("div", { class: "frow" }, h("label", {}, "Clip"), h("select", { onchange: (e) => { cur = e.target.value; } }, I.clips.map((c) => h("option", { value: c.id, selected: c.id === cur }, c.name + (c.tested ? "  (tested before)" : ""))))),
-      h("div", { class: "frow" }, h("label", {}, "What to test"), h("div", { class: "stylegrid two" }, I.presets.map((x) => h("button", { class: x.key === preset ? "on" : "", onclick: () => { preset = x.key; draw(); } }, x.name + (x.suggested ? " ★" : ""))))),
-      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, (P && P.why) || "", P && P.suggested ? " ★ = Chimpanzee's suggestion (not tested yet)." : "")),
-      h("div", { class: "frow" }, h("label", {}, "Post to"), I.accounts.length ? h("div", {}, I.accounts.map((a) => { const c = h("input", { type: "checkbox" }); c.checked = accs.has(a.id); c.onchange = () => c.checked ? accs.add(a.id) : accs.delete(a.id);
-        return h("label", { class: "toggle", style: { display: "flex", margin: "3px 0" } }, c, h("span", { class: "sw" }), `${a.site} - ${a.label}`); })) : h("span", { class: "muted" }, "No accounts yet - add them on Upload. You can post the versions later.")),
-      h("div", { class: "frow" }, h("label", {}, ""), h("div", { class: "muted small" }, "2+ accounts: each gets a different version at the same time (fairest). 1 account: every version goes there - as Instagram Trial Reels together, or a day apart elsewhere.")),
-      h("div", { class: "frow" }, h("label", {}, ""), h("label", { class: "toggle" }, rv, h("span", { class: "sw" }), "Let me check each post before it goes live")));
-  }
-  draw();
-  fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
-    h("button", { class: "btn primary", onclick: async () => { const r = await act("ab.quick_start", { pid: cur, preset, accounts: [...accs], review: rv.checked }); if (r) { m.close(); toast(r.note); } } }, "Start the test"));
-}
 
 async function abStepModal(id) {
   const T = await act("ab.step", { id });

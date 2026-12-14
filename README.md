@@ -13,7 +13,7 @@ Reads your chat aloud, finds the best moments in your streams, and turns them in
 - **Review in seconds:** keep or skip each clip, and swap the face and game boxes with one key.
 - **Optional green screen:** CorridorKey 2.0 keys your facecam (one-click download).
 - **Posts it:** to YouTube, TikTok, Instagram and Facebook. You sign in to each site normally, with no API keys. Gemini writes the caption in your chosen style.
-- **A/B tests across channels:** one clip to several channels, each in its own look and with its own title (AI writes them from yours). Nothing is cut and your frames stay as picked. Watch every version back to back, then one click posts them all, public.
+- **A/B tests across channels:** one clip to several channels, each in its own look or with one thing changed, each with its own title (AI writes them from yours). Nothing is cut and your frames stay as picked. Watch every version back to back, then one click posts them all, public. Each version and each post is checked by itself.
 - **Tracks results:** each post's link is caught as it goes up, and its views, likes, shares and retention are read back by themselves every few hours. A/B tests pick their own winner.
 - **Chat TTS:** a voice per viewer (`!voice <name>`) from Microsoft, Kokoro, Piper and newer local voices, or your own voice from a 10 s recording. Reads subs and donos (Twitch and Streamlabs), with per-viewer volume, mutes and badges.
 

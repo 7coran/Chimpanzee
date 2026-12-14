@@ -108,3 +108,41 @@ def test_match_links_newest_first_skipping_known():
     taken = {stats.post_key("instagram", "https://www.instagram.com/reel/NEW2/")}
     got = stats.match_links([("2026-12-14 15:00", "b"), ("2026-12-14 14:00", "a")], links, taken)
     assert got == [("b", links[1]), ("a", links[2])]
+
+
+# ------------------------------------------------------------------ checks
+from reelstudio import abcheck  # noqa: E402
+
+
+def test_version_check_passes_a_kept_version_and_catches_a_cut_one():
+    p = clip()
+    ch = sticky.changes_for(look(style_id="karaoke", layout="split_bottom", cold_open="auto"), p, keep=True)
+    ch["edit.cold_open"] = [6.0, 8.0]
+    vp = ab.apply(p, ch)
+    fake = lambda v: {"duration": 16.0, "width": 1080, "height": 1920, "has_audio": True}
+    got = {c["what"]: c for c in abcheck.version(p, vp, ch, "x.mp4", probe=fake)}
+    assert all(c["ok"] for c in got.values()), got
+    assert "preview" in got["Whole clip"]["detail"] and "swapped" in got["Frames"]["detail"]
+    cut = sticky.changes_for(look(tight="on", cut_pauses="0.7", speed="1.2", ratio="0.33"), p)
+    bad = {c["what"]: c for c in abcheck.version(p, ab.apply(p, cut), cut, "x.mp4", probe=fake)}
+    assert bad["Whole clip"]["ok"] is False and bad["Speed"]["ok"] is False and bad["Frames"]["ok"] is False
+    assert bad["File"]["ok"] is False                      # 16 s file for a shorter, faster reel
+    assert abcheck.summary(list(bad.values()))[0] == "warn"
+
+
+def test_look_check_spots_a_setting_that_didnt_go_in():
+    p = clip()
+    assert abcheck.version(p, p, {"style_id": "karaoke"})[-1]["ok"] is False
+
+
+def test_post_check_reads_youtube_and_tiktok_pages():
+    yt = ('<title>He fell off the map - YouTube</title>"playabilityStatus":{"status":"OK"} "isUnlisted":false '
+          '"lengthSeconds":"14"')
+    got = {c["what"]: c["ok"] for c in abcheck.post("youtube", yt, "", "He fell off the map", 14.2)}
+    assert got == {"Public": True, "Title": True, "Length": True}
+    priv = '"playabilityStatus":{"status":"LOGIN_REQUIRED"} This video is private'
+    assert abcheck.post("youtube", priv, "", "He fell off the map")[0]["ok"] is False
+    tt = '{"desc":"Gone. Just gone. #x","privateItem":true,"video":{"height":1920,"duration":9}}'
+    got = {c["what"]: c["ok"] for c in abcheck.post("tiktok", tt, "", "Gone. Just gone.", 14)}
+    assert got == {"Public": False, "Title": True, "Length": False}
+    assert abcheck.post("instagram", "<html></html>", "", "x")[0]["ok"] is None

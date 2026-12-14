@@ -1,4 +1,4 @@
-"""A/B tests in the window: start a quick test, post the versions, enter results, pick the winner.
+"""A/B tests in the window: post an older test's versions, enter results, pick the winner (new tests: abpost_web).
 These were the classic A/B step windows (QuickTestDialog, PostTestDialog, ResultsDialog, WinnerDialog)."""
 import time
 
@@ -11,43 +11,6 @@ def _test(app, tid):
     if not t:
         raise ValueError("That test isn't there any more.")
     return t
-
-
-def quick_info(app, pid=None):
-    tested = {t["pid"] for t in app.ab_tab.tests}
-    pids = list(app.projects)
-    pid = pid if pid in app.projects else next((k for k in reversed(pids) if k not in tested), pids[-1] if pids else None)
-    sug = ab.suggest_preset(app.ab_tab.tests)
-    home = set(app.settings.get("home_accounts") or [])
-    return {"pid": pid,
-            "clips": [{"id": k, "name": p.get("title") or p["name"], "tested": k in tested}
-                      for k, p in reversed(list(app.projects.items()))],
-            "presets": [{"key": k, "name": v["name"], "why": v["why"], "suggested": k == sug}
-                        for k, v in ab.PRESETS.items() if k != "custom" and not v.get("retired")],
-            "suggested": sug,
-            "accounts": [{"id": a["id"], "label": a["label"], "site": ub.PLATFORMS[a["platform"]]["name"],
-                          "on": (a["id"] in home) if home else a["platform"] == "instagram"} for a in app.accounts],
-            "review": bool(app.settings.get("review_before_post", True))}
-
-
-def quick_start(app, pid, preset, accounts, review):
-    p = app.projects[pid]
-    note = ""
-    try:
-        t = ab.make_test(p, preset, app.styles, hook_text=(p.get("title") or "")[:60])
-    except Exception as e:
-        if preset == "hook_text":
-            raise
-        t = ab.make_test(p, "hook_text", app.styles, hook_text=(p.get("title") or p["name"])[:60])
-        note = f"{e} - testing a title on the video instead."
-    accs = [a for a in app.accounts if a["id"] in set(accounts or [])]
-    if accs:
-        ab.plan_posts(t, accs, review=bool(review))
-    app.ab_tab.tests.append(t)
-    app.ab_tab.save()
-    app.ab_tab.render_versions(t)
-    return {"id": t["id"], "note": note or ("Rendering the versions" + (", then posting them." if accs else
-                                                                       ". Post them when they're ready."))}
 
 
 def step_info(app, tid):
@@ -134,10 +97,6 @@ def winner(app, tid, wid, apply):
 
 
 def action(app, name, a):
-    if name == "ab.quick_info":
-        return quick_info(app, a.get("pid"))
-    if name == "ab.quick_start":
-        return quick_start(app, a["pid"], a["preset"], a.get("accounts"), a.get("review"))
     if name == "ab.step":
         return step_info(app, a["id"])
     if name == "ab.render":

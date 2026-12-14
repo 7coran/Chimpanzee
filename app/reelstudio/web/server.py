@@ -1149,6 +1149,19 @@ def tts_action(app, name, a):
     return tts_state(app, int(a.get("since", 0)))
 
 # ---------------------------------------------------------------------------- Upload
+def _ab_checks(app, v):
+    """Each posted version's checks, one line per channel: "TikTok - Alt: all 3 checks passed"."""
+    out = []
+    for x in v.get("posts") or []:
+        ref = x.get("clip_ref")
+        cp = (app.projects.get(ref[0]) or {}).get("posts") or [] if ref else []
+        e = cp[int(ref[1])] if ref and int(ref[1]) < len(cp) else {}
+        if e.get("check"):
+            bad = any(c.get("ok") is False for c in e.get("checks") or [])
+            out.append({"where": x.get("label") or "", "line": e["check"], "bad": bad})
+    return out
+
+
 def upload_state(app):
     from .. import ab, presets, sticky
     from ..upload import browser as ub
@@ -1170,7 +1183,8 @@ def upload_state(app):
                       "verdict": verdict, "winner": t.get("winner") or "", "created": t.get("created"),
                       "variants": [{"id": v["id"], "label": v["label"], "what": ab.describe(v.get("changes") or {}, app.styles),
                                     "output": v.get("output") or "", "views": (v.get("metrics") or {}).get("views"),
-                                    "metrics": v.get("metrics") or {}, "auto": bool(v.get("metrics_auto"))}
+                                    "metrics": v.get("metrics") or {}, "auto": bool(v.get("metrics_auto")),
+                                    "checks": _ab_checks(app, v)}
                                    for v in t["variants"]]})
     tests.sort(key=lambda t: -(t["created"] or 0))
     return {"accounts": accs, "looks": [{"letter": p["letter"], "label": presets.label(p)} for p in items],
@@ -1670,7 +1684,7 @@ def do_action(app, name, a, s_bridge=None):
         app.accounts_tab.refresh()
         app.accounts_changed()
         return upload_state(app)
-    if name in ("ab.quick_info", "ab.quick_start", "ab.step", "ab.render", "ab.post_versions", "ab.results",
+    if name in ("ab.step", "ab.render", "ab.post_versions", "ab.results",
                 "ab.winner"):
         from . import ab_web
         return ab_web.action(app, name, a)

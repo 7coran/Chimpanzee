@@ -30,6 +30,8 @@ def posts(app):
     out = []
     for pid, p in list(app.projects.items()):
         for i, x in enumerate(p.get("posts") or []):
+            if x.get("ab_test"):
+                continue          # an A/B version: followed through its test (below), not twice
             if x.get("status") in ("posted", "unconfirmed"):
                 out.append({"kind": "clip", "pid": pid, "i": i, "platform": x.get("platform"), "account": x.get("account"),
                             "url": x.get("url") or "", "label": x.get("label") or "", "posted": x.get("posted") or "",
@@ -70,6 +72,17 @@ def _put_link(app, ref, url):
         if not post.get("url"):
             post["url"], post["url_found"] = url, "own page"
             app.ab_tab.save()
+            _to_clip(app, post, url)
+
+
+def _to_clip(app, post, url):
+    """An A/B version's link also goes on the clip's own post (so the clip's totals count it)."""
+    ref = post.get("clip_ref")
+    if ref and ref[0] in app.projects:
+        cp = app.projects[ref[0]].get("posts") or []
+        if int(ref[1]) < len(cp) and not cp[int(ref[1])].get("url"):
+            cp[int(ref[1])]["url"] = url
+            app.project_changed(ref[0])
 
 
 def soon(app, minutes=20):
@@ -273,6 +286,8 @@ def set_link(app, ref, url):
         post = v["posts"][int(ref["j"])]
         post["url"] = url
         app.ab_tab.save()
+        if url:
+            _to_clip(app, post, url)
     if url:
         refresh(app, manual=True, only=[stats.post_key(post.get("platform"), url)])
     return True
