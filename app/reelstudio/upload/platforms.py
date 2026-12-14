@@ -108,6 +108,139 @@ def _wait_for_text(page, patterns, timeout, cancel=None, user_done=None):
     return None
 
 
+# ------------------------------------------------------------------ the new post's link
+# Caught as the post goes up, so its numbers can be followed without anyone pasting a link. The sites answer the
+# final Post/Share/Publish click with the new post's id; failing that, the newest post on the account's own pages.
+ID_PATTERNS = {
+    "tiktok": [r'"(?:item_id|aweme_id|itemId|post_id)"\s*:\s*"?(\d{15,22})'],
+    "instagram": [r'"code"\s*:\s*"([A-Za-z0-9_-]{8,14})"'],
+    "facebook": [r'"(?:video_id|videoID|reel_id)"\s*:\s*"?(\d{9,20})', r'/reel/(\d{9,20})'],
+    "youtube": [r'"videoId"\s*:\s*"([\w-]{11})"'],
+}
+HINTS = {"tiktok": ("post", "publish", "item"), "instagram": ("configure",), "facebook": ("graphql", "video", "reel"),
+         "youtube": ("upload", "create_video", "metadata_update")}
+IG_ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def ig_order(code):
+    """An Instagram post's code is its id in base 64: bigger = newer."""
+    n = 0
+    for ch in code[:11]:
+        n = n * 64 + max(0, IG_ABC.find(ch))
+    return n
+
+
+def post_url(platform, vid, user=""):
+    if not vid:
+        return ""
+    if platform == "tiktok":
+        return f"https://www.tiktok.com/@{user}/video/{vid}" if user else f"https://www.tiktok.com/@/video/{vid}"
+    if platform == "instagram":
+        return f"https://www.instagram.com/reel/{vid}/"
+    if platform == "facebook":
+        return f"https://www.facebook.com/reel/{vid}"
+    if platform == "youtube":
+        return f"https://youtube.com/shorts/{vid}"
+    return ""
+
+
+def ids_in(platform, text):
+    out = []
+    for pat in ID_PATTERNS.get(platform, []):
+        for m in re.finditer(pat, text or ""):
+            if m.group(1) not in out:
+                out.append(m.group(1))
+    return out
+
+
+def newest(platform, ids):
+    if not ids:
+        return ""
+    if platform == "instagram":
+        return max(ids, key=ig_order)
+    if platform in ("tiktok", "facebook"):
+        return max(ids, key=lambda x: int(x) if x.isdigit() else 0)
+    return ids[0]
+
+
+def tiktok_user(texts):
+    for t in texts:
+        m = re.search(r'"(?:uniqueId|unique_id)"\s*:\s*"([\w.]{2,30})"', t or "") or \
+            re.search(r'tiktok\.com/@([\w.]{2,30})(?:[/?"]|$)', t or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
+class Catcher:
+    """Keeps the site's answers after the final click, and reads the new post's id out of them."""
+
+    def __init__(self, page, platform):
+        self.page, self.platform, self.armed, self.got = page, platform, False, []
+        try:
+            page.on("response", self._on)
+        except Exception:
+            pass
+
+    def _on(self, resp):
+        try:
+            if self.armed and resp.request.method in ("POST", "PUT"):
+                self.got.append(resp)      # read later: a page's answers can't be read inside this callback
+        except Exception:
+            pass
+
+    def arm(self):
+        self.armed = True
+
+    def url(self, wait_ms=4000):
+        """The new post's link, or "" if it couldn't be told."""
+        try:
+            self.page.wait_for_timeout(wait_ms)
+        except Exception:
+            pass
+        texts, hinted = [], []
+        for r in list(self.got):
+            try:
+                t = r.text()
+            except Exception:
+                continue
+            texts.append(t)
+            if any(h in r.url.lower() for h in HINTS.get(self.platform, ())):
+                hinted.append(t)
+        ids = []
+        # (Instagram says "code" for other things too: only its posting answer counts there)
+        for t in hinted + (texts if self.platform != "instagram" else []):
+            for i in ids_in(self.platform, t):
+                if i not in ids:
+                    ids.append(i)
+        user = ""
+        if self.platform == "tiktok":
+            try:
+                texts.append(self.page.content())
+                texts.append("\n".join(self.page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)")))
+            except Exception:
+                pass
+            user = tiktok_user(texts)
+        if not ids and self.platform == "tiktok":
+            try:          # TikTok Studio goes on to the list of your posts: the newest one there
+                hrefs = self.page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)")
+                for h in hrefs:
+                    m = re.search(LINK_PATTERNS.get(self.platform, r"$^"), h)
+                    if m and m.group(1) not in ids:
+                        ids.append(m.group(1))
+            except Exception:
+                pass
+        vid = ids[0] if hinted and ids else newest(self.platform, ids)
+        url = post_url(self.platform, vid, user)
+        if url:
+            log.info("New %s post: %s", self.platform, url)
+        return url
+
+
+LINK_PATTERNS = {"tiktok": r"/video/(\d{15,22})", "instagram": r"/(?:reel|reels|p)/([A-Za-z0-9_-]{8,14})",
+                 "facebook": r"/reel/(\d{9,20})", "youtube": r"(?:/video/|shorts/|v=)([\w-]{11})"}
+
+
 # ------------------------------------------------------------------ YouTube
 def _youtube(page, video, meta, review, status, cancel, user_done):
     status("Opening YouTube Studio…")
@@ -155,6 +288,7 @@ def _youtube(page, video, meta, review, status, cancel, user_done):
     if not done:
         raise RuntimeError("Couldn't find YouTube's Publish button.")
     _wait_enabled(page, done, 1800, cancel, status, "YouTube upload")
+    meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the YouTube window and click Publish there.")
         done.scroll_into_view_if_needed()
@@ -199,6 +333,7 @@ def _tiktok(page, video, meta, review, status, cancel, user_done):
     if not post:
         raise RuntimeError("Couldn't find TikTok's Post button.")
     _wait_enabled(page, post, 1800, cancel, status, "TikTok upload")
+    meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the TikTok window and click Post there.")
         post.scroll_into_view_if_needed()
@@ -286,6 +421,7 @@ def _instagram(page, video, meta, review, status, cancel, user_done):
                            30, cancel)
     if not share:
         raise RuntimeError("Couldn't find Instagram's Share button.")
+    meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the Instagram window and click Share there.")
         r = _wait_for_text(page, [r"(reel|post) has been shared", r"Reel shared", r"Your reel has been shared"],
@@ -325,6 +461,7 @@ def _facebook(page, video, meta, review, status, cancel, user_done):
     if not pub:
         raise RuntimeError("Couldn't find Facebook's Publish button.")
     _wait_enabled(page, pub, 1200, cancel, status, "Facebook upload")
+    meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the Facebook window and click Publish there.")
         r = _wait_for_text(page, [r"reel (is|has been) (published|shared|posted)", r"Your reel is live"], 3600,
@@ -366,8 +503,13 @@ def post(account, video, meta, settings, review=True, status=None, cancel=None, 
         ctx = br.contexts[0] if br.contexts else br.new_context()
         page = ctx.new_page()
         page.set_default_timeout(30000)
+        catcher = Catcher(page, platform)
+        meta = dict(meta, _arm=catcher.arm)
         try:
             res = POSTERS[platform](page, Path(video), meta, review, status, cancel, user_done or threading.Event())
+            if res.ok and not res.url:
+                status("Getting the new post's link…")
+                res.url = catcher.url()
             log.info("Posted %s to %s (%s): %s", video, platform, account["label"], res.message)
             return res
         except (NotSignedIn, Cancelled):

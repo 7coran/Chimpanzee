@@ -597,6 +597,7 @@ table.spk tr.seekrow:hover .tplay, table.spk tr.seekrow.now .tplay { opacity: 1;
   border: 1px solid var(--border); border-radius: var(--rsmall); background: var(--field); cursor: pointer; }
 .vitem { grid-template-columns: 30px auto auto 1fr auto; }
 .ritem:hover, .vitem:hover { border-color: var(--accent); }
+.ritem.abv { grid-template-columns: 1fr auto; margin-bottom: 6px; cursor: pointer; }
 .ritem.sel, .vitem.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .ritem.skip, .vitem.off { opacity: .55; }
 .ritem .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

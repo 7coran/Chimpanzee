@@ -169,3 +169,56 @@ def generate(project, key, timeout=30):
         except Exception:
             last = "Gemini's answer wasn't readable."
     raise RuntimeError(f"Couldn't get an answer from Gemini ({last[:200]})")
+
+
+# ------------------------------------------------------------------ A/B titles
+def _same(a, b):
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+    return norm(a) == norm(b)
+
+
+def _local_titles(main, n):
+    """No AI: small rewordings of the main title, so every channel still gets its own."""
+    m = main.strip().rstrip(".!?")
+    out = []
+    for t in (f"{m}!", f"{m} 😂", f"Wait for it... {m[0].lower() + m[1:] if m else m}", f"{m} (wait for the end)",
+              f"I can't believe this: {m}", f"{m}?!", f"POV: {m}"):
+        if len(out) >= n:
+            break
+        if not any(_same(t, x) for x in out + [main]):
+            out.append(t[:100])
+    return out
+
+
+def title_variants(project, main, n, timeout=40):
+    """n titles for the other A/B versions: close to `main` (same moment, same tone) but each worded differently.
+    Never raises - falls back to simple rewordings. Returns (titles, who wrote them)."""
+    main = (main or "").strip()
+    if n <= 0:
+        return [], ""
+    o = project.get("origin") or {}
+    prompt = ("You write titles for short vertical gaming clips (YouTube Shorts, TikTok, Reels). The same clip is "
+              f"being posted to {n + 1} channels as an A/B test. Channel 1 uses this title, written by the streamer:\n"
+              f"\"{main}\"\n\nWrite {n} more titles, one for each other channel. Each must be about the same moment and "
+              "keep the main title's idea and tone, but be clearly worded differently from it and from each other "
+              "(try a different hook, word order, a question, or a quote from the clip). Similar length to the main "
+              "title, under 70 characters, no hashtags, honest (no clickbait lies).\n\n"
+              f"Reply with JSON only: {{\"titles\": [{', '.join(['...'] * n)}]}}\n\n"
+              f"Game: {o.get('game') or 'unknown'}\nTranscript (who said what):\n{_spoken(project, 1200)}")
+    for attempt in range(2):
+        try:
+            text, who = _ask(prompt, timeout=timeout)
+            data = json.loads(text[text.index("{"):text.rindex("}") + 1])
+            got = []
+            for t in data.get("titles") or []:
+                t = str(t).strip().strip('"').strip()
+                if t and not _same(t, main) and not any(_same(t, x) for x in got):
+                    got.append(t[:100])
+            if got:
+                got += [t for t in _local_titles(main, n) if not any(_same(t, x) for x in got)]
+                return got[:n], who
+        except Exception:
+            if attempt == 0:
+                import time
+                time.sleep(3)
+    return _local_titles(main, n), ""

@@ -30,17 +30,64 @@ def posts(app):
     out = []
     for pid, p in list(app.projects.items()):
         for i, x in enumerate(p.get("posts") or []):
+            if x.get("ab_test"):
+                continue          # an A/B version: followed through its test (below), not twice
             if x.get("status") in ("posted", "unconfirmed"):
                 out.append({"kind": "clip", "pid": pid, "i": i, "platform": x.get("platform"), "account": x.get("account"),
-                            "url": x.get("url") or "", "label": x.get("label") or "", "title": p.get("title") or p.get("name")})
+                            "url": x.get("url") or "", "label": x.get("label") or "", "posted": x.get("posted") or "",
+                            "title": x.get("title") or p.get("title") or p.get("name")})
     for t in app.ab_tab.tests:
         for v in t.get("variants") or []:
             for j, x in enumerate(v.get("posts") or []):
                 if x.get("status") in ("posted", "unconfirmed"):
                     out.append({"kind": "ab", "tid": t["id"], "vid": v["id"], "j": j, "platform": x.get("platform"),
                                 "account": x.get("account"), "url": x.get("url") or "", "label": x.get("label") or "",
+                                "posted": x.get("posted") or "",
                                 "title": f"{t.get('name', 'Test')} - {v.get('label', '')}"})
     return out
+
+
+FINDS = ("tiktok", "instagram", "facebook")
+FIND_DAYS = 3
+
+
+def _age_days(x):
+    try:
+        return (time.time() - time.mktime(time.strptime((x.get("posted") or "")[:16], "%Y-%m-%d %H:%M"))) / 86400
+    except (ValueError, TypeError):
+        return 99
+
+
+def _put_link(app, ref, url):
+    if ref.get("kind") == "clip":
+        p = app.projects[ref["pid"]]
+        post = p["posts"][int(ref["i"])]
+        if not post.get("url"):
+            post["url"], post["url_found"] = url, "own page"
+            app.project_changed(ref["pid"])
+    else:
+        t = next(t for t in app.ab_tab.tests if t["id"] == ref["tid"])
+        v = next(v for v in t["variants"] if v["id"] == ref["vid"])
+        post = v["posts"][int(ref["j"])]
+        if not post.get("url"):
+            post["url"], post["url_found"] = url, "own page"
+            app.ab_tab.save()
+            _to_clip(app, post, url)
+
+
+def _to_clip(app, post, url):
+    """An A/B version's link also goes on the clip's own post (so the clip's totals count it)."""
+    ref = post.get("clip_ref")
+    if ref and ref[0] in app.projects:
+        cp = app.projects[ref[0]].get("posts") or []
+        if int(ref[1]) < len(cp) and not cp[int(ref[1])].get("url"):
+            cp[int(ref[1])]["url"] = url
+            app.project_changed(ref[0])
+
+
+def soon(app, minutes=20):
+    """New posts just went up: have a first look at them (and find any links that weren't caught) in a while."""
+    _state["soon"] = time.time() + minutes * 60
 
 
 def entry(d, platform, url):
@@ -53,10 +100,14 @@ def refresh(app, manual=False, only=None):
     """Read the numbers of every post with a link (or just `only`, a list of post keys)."""
     if _state["running"]:
         return False
-    todo = [x for x in posts(app) if x["url"] and x["platform"] in stats.PARSERS]
+    every = posts(app)
+    todo = [x for x in every if x["url"] and x["platform"] in stats.PARSERS]
     if only:
         todo = [x for x in todo if stats.post_key(x["platform"], x["url"]) in set(only)]
-    if not todo:
+    # posts whose link wasn't caught as they went up: found on the account's own pages
+    linkless = [] if only else [x for x in every if not x["url"] and x["platform"] in FINDS and _age_days(x) <= FIND_DAYS]
+    taken = {stats.post_key(x["platform"], x["url"]) for x in every if x["url"]}
+    if not todo and not linkless:
         if manual:
             _state["note"] = "Nothing to check yet - posts show up here once they're up (and have a link)."
         return False
@@ -64,6 +115,7 @@ def refresh(app, manual=False, only=None):
     pref = app.settings.get("browser", "auto")
     use_browser = app.settings.get("stats_browser", True) is not False
     _state.update(running=True, note="")
+    found = []
 
     def work(job, progress):
         from ..upload import browser as ub
@@ -74,6 +126,10 @@ def refresh(app, manual=False, only=None):
             if k not in seen:
                 seen.add(k)
                 groups.setdefault(x["account"], []).append((k, x))
+        lost = {}
+        for x in linkless:
+            lost.setdefault(x["account"], []).append(x)
+            groups.setdefault(x["account"], [])
         n, ok = sum(len(v) for v in groups.values()), 0
         i = 0
         for acc_id, items in groups.items():
@@ -81,7 +137,7 @@ def refresh(app, manual=False, only=None):
                 break
             acc = accounts.get(acc_id)
             reader = None
-            want = use_browser and acc and (manual or any(x["platform"] != "youtube" for _, x in items)
+            want = use_browser and acc and (manual or lost.get(acc_id) or any(x["platform"] != "youtube" for _, x in items)
                                             or app.settings.get("stats_retention", True))
             if want and ub.profile_dir(acc).exists():
                 try:
@@ -90,6 +146,19 @@ def refresh(app, manual=False, only=None):
                     log.info("stats: couldn't open %s's browser: %s", acc.get("label"), e)
                     reader = None
             try:
+                if reader is not None and lost.get(acc_id):
+                    progress(i / max(1, n), f"Finding the links of {acc.get('label', 'the')}'s new posts…")
+                    try:
+                        mine = sorted(lost[acc_id], key=lambda x: x.get("posted") or "", reverse=True)
+                        links = stats.own_links(mine[0]["platform"], reader)
+                        for x, url in stats.match_links([(x.get("posted"), x) for x in mine], links, taken):
+                            k = stats.post_key(x["platform"], url)
+                            taken.add(k)
+                            found.append((x, url))
+                            items.append((k, dict(x, url=url)))
+                            n += 1
+                    except Exception as e:
+                        log.info("stats: finding %s's links: %s", acc.get("label"), e)
                 for k, x in items:
                     if job.cancel.cancelled:
                         break
@@ -110,6 +179,11 @@ def refresh(app, manual=False, only=None):
 
     def done(job):
         _state["running"] = False
+        for x, url in found:          # links found on the accounts' pages: kept with the posts
+            try:
+                _put_link(app, x, url)
+            except Exception as e:
+                log.info("stats: keeping a found link: %s", e)
         ok, n = job.result
         _state["note"] = f"Read {ok} of {n} posts" + ("" if ok == n else " - the rest say why beside them")
         fill_ab(app)
@@ -128,7 +202,11 @@ def tick(app):
         d = data()
         hours = START_HOURS if not _state["started"] else float(app.settings.get("stats_hours") or stats.EVERY_HOURS)
         _state["started"] = True
-        if app.settings.get("stats_auto", True) is not False and stats.due(d, hours) and not app.busy():
+        auto = app.settings.get("stats_auto", True) is not False
+        if auto and _state.get("soon") and time.time() >= _state["soon"] and not app.busy():
+            if refresh(app):
+                _state["soon"] = None
+        elif auto and stats.due(d, hours) and not app.busy():
             refresh(app)
     except Exception as e:
         log.info("stats tick: %s", e)
@@ -208,6 +286,8 @@ def set_link(app, ref, url):
         post = v["posts"][int(ref["j"])]
         post["url"] = url
         app.ab_tab.save()
+        if url:
+            _to_clip(app, post, url)
     if url:
         refresh(app, manual=True, only=[stats.post_key(post.get("platform"), url)])
     return True

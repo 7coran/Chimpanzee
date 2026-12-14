@@ -53,7 +53,7 @@ class App:
         except tk.TclError:
             pass
         theme.apply(self.root, self.settings.get("theme"))
-        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1, "stats": 1,
+        self.jobs = JobManager(self.root, {"analyse": 1, "speech": 1, "install": 1, "post": 1, "import": 1, "stats": 1, "check": 1,
                                            "render": max(1, int(self.settings.get("parallel_renders") or 1))},
                                self._job_changed)
         self.user_post_done = {}
@@ -1250,7 +1250,8 @@ class App:
             for acc in accounts:
                 self._post_one(p, acc, review, (overrides or {}).get(pid))
 
-    def _post_one(self, p, acc, review, override, entry=None):
+    def _post_one(self, p, acc, review, override, entry=None, keep=False, prepared=None, job_done=None):
+        """prepared: the version's file, already made (the A/B preview). job_done(ok): told when it's up / failed."""
         key = (p["id"], acc["id"])
         import threading
         ev = threading.Event()
@@ -1265,8 +1266,11 @@ class App:
             from .. import ab, sticky
             entry["status"] = "posting"
             video, vp = p.get("output"), p
-            changes = sticky.changes_for(acc, p)
-            if changes:
+            changes = sticky.changes_for(acc, p, keep=keep)
+            if prepared:
+                video, vp = prepared, (dict(p, title=override["title"]) if (override or {}).get("title") else p)
+                entry["sticky"] = sticky.summary(acc, self.styles) + (" (A/B: nothing cut, same frames)" if keep else "")
+            elif changes:
                 # this account has a preset / sticky settings: post its own version of the clip.
                 # Accounts with the same preset share one render.
                 vp = ab.apply(p, changes)
@@ -1295,6 +1299,8 @@ class App:
             meta = up.build_meta(vp, self.settings, acc["platform"])
             if override:
                 meta.update({k: v for k, v in override.get(acc["platform"], {}).items() if v is not None})
+            if keep:
+                meta["visibility"] = "public"           # an A/B version: straight up, public - not a draft
             meta["trial"] = bool(sticky.of(acc).get("trial")) and acc["platform"] == "instagram"
             entry["trial"] = meta["trial"]
             return up.post(acc, video, meta, self.settings, review=review,
@@ -1313,10 +1319,14 @@ class App:
             self.ab_tab.acc_panel.refresh()
             if not review:
                 ub.BrowserSession(acc).close()
+            if job_done:
+                job_done(res.ok)
 
         def fail(job, e):
             entry["status"] = "failed"
             entry["error"] = str(e)
+            if job_done:
+                job_done(False)
             if isinstance(e, up.NotSignedIn):
                 acc["signed_in"] = False
                 ub.save_accounts(self.accounts)

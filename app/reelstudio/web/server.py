@@ -1149,6 +1149,19 @@ def tts_action(app, name, a):
     return tts_state(app, int(a.get("since", 0)))
 
 # ---------------------------------------------------------------------------- Upload
+def _ab_checks(app, v):
+    """Each posted version's checks, one line per channel: "TikTok - Alt: all 3 checks passed"."""
+    out = []
+    for x in v.get("posts") or []:
+        ref = x.get("clip_ref")
+        cp = (app.projects.get(ref[0]) or {}).get("posts") or [] if ref else []
+        e = cp[int(ref[1])] if ref and int(ref[1]) < len(cp) else {}
+        if e.get("check"):
+            bad = any(c.get("ok") is False for c in e.get("checks") or [])
+            out.append({"where": x.get("label") or "", "line": e["check"], "bad": bad})
+    return out
+
+
 def upload_state(app):
     from .. import ab, presets, sticky
     from ..upload import browser as ub
@@ -1170,7 +1183,8 @@ def upload_state(app):
                       "verdict": verdict, "winner": t.get("winner") or "", "created": t.get("created"),
                       "variants": [{"id": v["id"], "label": v["label"], "what": ab.describe(v.get("changes") or {}, app.styles),
                                     "output": v.get("output") or "", "views": (v.get("metrics") or {}).get("views"),
-                                    "metrics": v.get("metrics") or {}, "auto": bool(v.get("metrics_auto"))}
+                                    "metrics": v.get("metrics") or {}, "auto": bool(v.get("metrics_auto")),
+                                    "checks": _ab_checks(app, v)}
                                    for v in t["variants"]]})
     tests.sort(key=lambda t: -(t["created"] or 0))
     return {"accounts": accs, "looks": [{"letter": p["letter"], "label": presets.label(p)} for p in items],
@@ -1585,6 +1599,9 @@ def do_action(app, name, a, s_bridge=None):
     if name.split(".")[0] in ("post", "signin", "sticky"):
         from . import dialogs
         return dialogs.action(app, s_bridge, name, a)
+    if name.startswith("abpost."):
+        from . import abpost_web
+        return abpost_web.action(app, name, a)
     if name.startswith("stats."):
         from . import stats_web
         return stats_web.action(app, name, a)
@@ -1667,7 +1684,7 @@ def do_action(app, name, a, s_bridge=None):
         app.accounts_tab.refresh()
         app.accounts_changed()
         return upload_state(app)
-    if name in ("ab.quick_info", "ab.quick_start", "ab.step", "ab.render", "ab.post_versions", "ab.results",
+    if name in ("ab.step", "ab.render", "ab.post_versions", "ab.results",
                 "ab.winner"):
         from . import ab_web
         return ab_web.action(app, name, a)
@@ -2065,6 +2082,16 @@ class Handler(BaseHTTPRequestHandler):
                     res = {"prompt": ai_text.make_prompt((body.get("args") or {}).get("idea") or "")}
                 except Exception as e:
                     res = {"error": str(e)}
+                return self._send(200, {"ok": True, "result": res})
+            if u.path == "/api/do" and body.get("action") == "abpost.titles":
+                # the AI can take a while: on this thread, so the window doesn't wait for it
+                import copy
+                from . import abpost_web
+                a = body.get("args") or {}
+                p = s.bridge.call(lambda: copy.deepcopy(s.app.projects.get(a.get("pid"))))
+                if not p:
+                    return self._send(200, {"ok": True, "result": {"titles": [], "who": "", "error": "That clip is gone"}})
+                res = abpost_web.titles_for(p, a.get("main") or "", int(a.get("n") or 0))
                 return self._send(200, {"ok": True, "result": res})
             if u.path == "/api/do" and body.get("action") == "app.check_update":
                 res = _check_update(s)            # on this thread: a network call mustn't hold up the window
