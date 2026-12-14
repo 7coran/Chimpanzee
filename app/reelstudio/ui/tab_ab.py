@@ -840,6 +840,8 @@ class AccountTests:
                     de["tight"] = s["tight"] == "on"
                 if s["cut_pauses"] == "off":
                     de["cut_pauses"] = False
+                elif s["cut_pauses"] == "ends":
+                    de["cut_pauses"], de["tight"] = False, True
                 elif s["cut_pauses"] not in ("clip", ""):
                     de["cut_pauses"], de["pause"] = True, float(s["cut_pauses"])
                 if s["cold_open"] in ("auto", "off"):

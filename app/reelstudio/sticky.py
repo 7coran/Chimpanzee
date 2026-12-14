@@ -17,7 +17,7 @@ DEFAULT = {
     "hook_style": "",
     "cold_open": "clip",       # clip / off / auto
     "tight": "clip",           # clip / on / off
-    "cut_pauses": "clip",      # clip / off / 0.7 / 1.0
+    "cut_pauses": "clip",      # clip / off / ends (start and end only) / 0.7 / 1.0
     "ratio": "",               # "" = clip's, else 0.33 / 0.4 / 0.5
     "layout": "",              # "" = clip's, else split_top / split_bottom / face_bubble
     "game_mode": "",           # "" = clip's, else crop / fit_blur
@@ -82,6 +82,9 @@ def changes_for(account, project):
         ch["edit.tight"] = s["tight"] == "on"
     if s["cut_pauses"] == "off":
         ch["edit.cut_pauses"] = False
+    elif s["cut_pauses"] == "ends":             # trim the silence before the first word and after the last, nothing between
+        ch["edit.cut_pauses"] = False
+        ch["edit.tight"] = True
     elif s["cut_pauses"] not in ("clip", ""):
         ch["edit.cut_pauses"] = True
         ch["edit.pause"] = float(s["cut_pauses"])
@@ -198,7 +201,9 @@ def describe(s, styles=None):
         bits.append("plays in order")
     if s["tight"] == "on":
         bits.append("tight")
-    if s["cut_pauses"] not in ("clip", "off", ""):
+    if s["cut_pauses"] == "ends":
+        bits.append("silence cut at the start and end only")
+    elif s["cut_pauses"] not in ("clip", "off", ""):
         bits.append(f"cut pauses >{s['cut_pauses']}s")
     if s["ratio"]:
         bits.append(f"face {int(float(s['ratio']) * 100)}%")
@@ -261,8 +266,10 @@ def describe_lines(s, styles=None):
            ("Title on screen", {"off": "none", "clip": "the clip's own title text",
                                 "title": "the clip's title, for the first 2.5 s"}[s["hook"]]),
            ("Pauses", "kept" if s["cut_pauses"] in ("off",) else "as set on the clip" if s["cut_pauses"] in ("clip", "")
+            else "kept, only the silence at the start and end is cut" if s["cut_pauses"] == "ends"
             else f"silences over {s['cut_pauses']} s cut out"),
-           ("Start and end", "starts on the first word, ends on the last (loops cleanly)" if s["tight"] == "on"
+           ("Start and end", "starts on the first word, ends on the last (loops cleanly)"
+            if s["tight"] == "on" or s["cut_pauses"] == "ends"
             else "the whole clip" if s["tight"] == "off" else "as set on the clip")]
     if s["max_len"]:
         out.append(("Length", f"cut to {s['max_len']} s at most"))
