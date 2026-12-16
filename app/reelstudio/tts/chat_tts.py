@@ -406,6 +406,10 @@ COMMON_EMOTES = {
     "monkaHmm", "Hmm", "hmm", "Susge", "Deadge", "Smoge", "NOTED", "Gladge", "Jammies", "LETSGO", "FirstTimeChatter",
 }
 LAUGH_EMOTES = {"KEKW", "OMEGALUL", "LULW", "LUL", "ICANT", "PepeLaugh", "4Head", "xdd", "KEK", "LMAO"}
+# Emote names that are also normal words. They're only left out when a message is nothing but emotes -
+# in a sentence ("hmm wait, Clap for him") they're read like any other word.
+WORDLIKE_EMOTES = {"Clap", "EZ", "Aware", "Chatting", "Listening", "Hmm", "hmm", "Stare", "Clueless", "Erm", "HUH",
+                   "NOTED"}
 SHORTHAND = {
     "brb": "be right back", "idk": "I don't know", "idc": "I don't care", "imo": "in my opinion",
     "imho": "in my honest opinion", "tbh": "to be honest", "ty": "thank you", "tysm": "thank you so much",
@@ -460,6 +464,21 @@ def parse_replacements(text):
     return pairs
 
 
+def strip_cheers(text, bits):
+    """Take the Cheer100-style parts out of a bits message, but keep words like ps5, b4 or rtx4060.
+    The cheer parts are the ones whose numbers add up to the bits sent."""
+    found = [(m, int(m.group(2))) for m in re.finditer(r"(?<!\S)([A-Za-z]+)(\d+)(?!\S)", text)]
+    if sum(n for _, n in found) != bits:
+        found = [(m, n) for m, n in found if "cheer" in m.group(1).lower() or n >= 100 and n % 100 == 0]
+    spans = {m.span() for m, _ in found}
+    out, last = [], 0
+    for a, b in sorted(spans):
+        out.append(text[last:a])
+        last = b
+    out.append(text[last:])
+    return " ".join("".join(out).split())
+
+
 def strip_emote_ranges(text, emotes_tag):
     """Remove Twitch emotes using the positions Twitch sends with each message."""
     if not emotes_tag:
@@ -487,28 +506,56 @@ def is_laugh_emote(name):
     return name in LAUGH_EMOTES or (name in CHANNEL_EMOTES and any(h in up for h in LAUGH_HINTS))
 
 
-def clean_message(text, settings, emotes_tag=""):
+def looks_like_emote(name):
+    """An emote name nobody would type as a normal word: peepoHappy, monkaS, catJAM, 4Head, KEKW, Sadge.
+    Channels often have emotes called "no", "what", "nice" or "Clap" - those don't count, so real words
+    in a sentence are never left out."""
+    if not name or name in WORDLIKE_EMOTES:
+        return False
+    if name in COMMON_EMOTES or name in LAUGH_EMOTES:
+        return True
+    if re.search(r"[a-z][A-Z]", name) or "_" in name:                  # peepoHappy, monkaS, PogU, pepe_dance
+        return True
+    if re.search(r"\d", name) and re.search(r"[A-Za-z]", name):        # 4Head, 5Head
+        return True
+    if re.fullmatch(r"[A-Z][a-z]{2,}ge", name):                        # Sadge, Okayge, Bedge family
+        return True
+    if re.fullmatch(r"[A-Z]{3,}W", name) or re.fullmatch(r"[A-Z]{7,}", name):   # KEKW, PEPW, WAYTOODANK
+        return True
+    return False
+
+
+def clean_message(text, settings, emotes_tag="", left_out=None):
+    """Turn a chat message into what gets read. Words left out as emotes are added to `left_out` (a list)."""
     if settings.get("strip_emotes", True):
-        text = strip_emote_ranges(text, emotes_tag)
+        text = strip_emote_ranges(text, emotes_tag)   # Twitch's own emotes: exact positions, always right
         words = text.split()
-        known = CHANNEL_EMOTES | COMMON_EMOTES
+        known = CHANNEL_EMOTES | COMMON_EMOTES | LAUGH_EMOTES
 
         def bare(w):
             return w.strip(".,!?:;\"'()")
 
-        def emote(w):
-            return bare(w) in known or bare(w) in LAUGH_EMOTES
+        def emote(w):           # has an emote's name (could still be a normal word)
+            return bare(w) in known
 
-        if words and settings.get("laugh_emotes", True) and all(is_laugh_emote(bare(w)) or
-                                                                 (emote(w) and any(is_laugh_emote(bare(x))
-                                                                                   for x in words))
-                                                                 for w in words):
+        def sure(w):            # has an emote's name and isn't a normal word
+            return emote(w) and looks_like_emote(bare(w))
+
+        # a message of nothing but emote names ("Clap KEKW") - but a lower-case word like "no" or "what" is a word
+        only_emotes = bool(words) and any(sure(w) for w in words) and \
+            all(sure(w) or (emote(w) and not bare(w).islower()) for w in words)
+        if words and settings.get("laugh_emotes", True) and all(sure(w) or (only_emotes and emote(w))
+                                                                 for w in words) \
+                and any(is_laugh_emote(bare(w)) for w in words):
             text = "haha"       # a message that's only laughing emotes
         elif settings.get("say_emotes", False):   # read 7TV/BTTV/FFZ emote names out like words
             text = " ".join(re.sub(r"([a-z])([A-Z0-9])", r"\1 \2", bare(w)).replace("_", " ").lower()
-                            if emote(w) else w for w in words)
+                            if sure(w) else w for w in words)
         else:
-            text = " ".join(w for w in words if not emote(w))
+            drop = [w for w in words if sure(w) or only_emotes]
+            if left_out is not None:
+                left_out.extend(bare(w) for w in drop)
+            text = " ".join(w for w in words if not (sure(w) or only_emotes))
     if settings.get("strip_emoji", True):
         text = EMOJI_RE.sub(" ", text)
     text = MENTION_RE.sub(lambda m: speakable_name(m.group(1)), text)   # "@some_guy" -> "some guy"
@@ -823,7 +870,7 @@ class TwitchChat(threading.Thread):
             if tags.get("bits", "").isdigit():      # a cheer: read as a bits alert when that's switched on
                 self.events.put(("event", {"kind": "bits", "login": login, "name": m["display"],
                                            "bits": int(tags["bits"]),
-                                           "message": re.sub(r"\b[A-Za-z]+\d+\b", "", text).strip()}))
+                                           "message": strip_cheers(text, int(tags["bits"]))}))
             self.events.put(("chat", m))
         elif cmd == "USERNOTICE":
             ev = parse_usernotice(tags, params)
@@ -1161,6 +1208,15 @@ def mci(command):
     return buf.value
 
 
+def finish_sentence(text):
+    """Offline voices (Piper, Kokoro) can swallow or cut short the last word when a message has no full stop,
+    which chat almost never has - so give it one."""
+    text = text.rstrip()
+    if text and (text[-1].isalnum() or text[-1] in "'\")"):
+        text += "."
+    return text
+
+
 def tidy_wav(path, target_db=-19.0):
     """Trim the silence before/after a message and bring it to the same loudness as the others,
     so a quiet voice isn't drowned out and a loud one doesn't blast. Mono 16-bit wav only."""
@@ -1175,16 +1231,21 @@ def tidy_wav(path, target_db=-19.0):
         return
     if a.size < sr // 10:
         return
-    loud = np.flatnonzero(np.abs(a) > 0.006)
+    # Trim dead air, but gently: soft sounds like the "h" in "hmm" or a trailing "s" are very quiet,
+    # and a tight cut clips them off the first and last word.
+    peak = float(np.max(np.abs(a))) if a.size else 0.0
+    loud = np.flatnonzero(np.abs(a) > max(0.002, min(0.006, 0.01 * peak)))
     if loud.size:
-        pad = int(0.04 * sr)
-        a = a[max(0, loud[0] - pad):min(a.size, loud[-1] + pad)]
+        a = a[max(0, loud[0] - int(0.08 * sr)):min(a.size, loud[-1] + int(0.2 * sr))]
     voiced = a[np.abs(a) > 0.006]
     rms = float(np.sqrt(np.mean(np.square(voiced)))) if voiced.size else 0.0
     if rms > 1e-4:
         gain = 10 ** ((target_db - 20 * np.log10(rms)) / 20)
         gain = min(max(gain, 0.3), 4.0, 0.97 / max(1e-6, float(np.max(np.abs(a)))) if a.size else 1.0)
         a = a * gain
+    # A short lead-in: some sound devices (Bluetooth, HDMI, USB interfaces) take a moment to wake up for
+    # each new clip and would otherwise eat the start of the first word.
+    a = np.concatenate([np.zeros(int(0.12 * sr), dtype=a.dtype), a])
     with wave.open(path, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -1369,6 +1430,7 @@ class Speaker:
 
     def make_audio(self, entry, text):
         voice = entry["voice"]
+        text = finish_sentence(text)
         rate, pitch = int(entry.get("rate", 0)), int(entry.get("pitch", 0))
         n = next(self.counter)
         progress = lambda key: (lambda d, t: self.events.put(("download", (key, d, t))))
@@ -2782,11 +2844,11 @@ class App:
         self.log_text.configure(state="disabled")
         self.log_text.see("end")
 
-    def log_chat(self, display, voice_key, text):
+    def log_chat(self, display, voice_key, text, left=""):
         self.log_text.configure(state="normal")
         self.log_text.insert("end", f"[{voice_key}] ", "voice")
         self.log_text.insert("end", display, "name")
-        self.log_text.insert("end", f": {text}\n")
+        self.log_text.insert("end", f": {text}" + (f"   (left out: {left})" if left else "") + "\n")
         self.log_text.configure(state="disabled")
         self.log_text.see("end")
 
@@ -3119,7 +3181,8 @@ class App:
         if any(w in lowered for w in split_list(self.s["blocked_words"])):
             self.log(f"Not read (blocked word) - {display}: {text}", "sys")
             return
-        clean = clean_message(text, self.s, m.get("emotes", ""))
+        left = []
+        clean = clean_message(text, self.s, m.get("emotes", ""), left_out=left)
         if not clean:
             return
         if self.s.get("x_dedupe") and self.spam.is_repeat(clean):
@@ -3146,7 +3209,7 @@ class App:
         if self.s.get("x_log"):
             self.spoken.add(login, display, clean, key, m.get("color", ""))
         self.last_spoke[login] = now
-        self.log_chat(display, key, clean)
+        self.log_chat(display, key, clean, left=", ".join(left))
         self.update_queue_label()
 
     # ----- subs, gifted subs, bits and Streamlabs donations, read out ----- #

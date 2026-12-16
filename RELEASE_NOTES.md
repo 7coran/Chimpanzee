@@ -8,6 +8,13 @@
 
 **New in this version**
 
+- **Chat TTS no longer leaves out real words.** It was skipping any word that shares a name with an emote. Lots of 7TV/BTTV/FFZ emotes are called things like "no", "what", "nice" or "Clap", and a few built-in ones like "hmm", so those words vanished from messages. Now only names that are clearly emotes (KEKW, peepoHappy, catJAM, Sadge…) are left out, and word-like ones only when a message is nothing but emotes. Twitch's own emotes are removed exactly as before.
+- **See what was left out.** The chat log shows "(left out: …)" after a message when emotes were removed, so you can check without listening closely.
+- **First and last words aren't clipped.** Messages now end with a full stop for the voice (offline voices like Piper and Kokoro could swallow the last word without one), the silence trim is gentler on quiet sounds, and each clip starts with a tiny lead-in so sound devices that wake up slowly don't eat the first word.
+- **Bits messages keep words like "ps5" or "b4".** Only the Cheer100-style parts are taken out.
+
+**Earlier (1.32.2)**
+
 - **The downloads are called Chimpanzee now:** `Chimpanzee-Setup.exe` and `Chimpanzee-portable.zip`. Updating from inside the app works the same, and your settings stay put.
 - **Voices → More → Export list… works again.** The "Save as" box was opening behind Chimpanzee's window, so it looked like nothing happened. It now opens in front, and once it's saved you get a message with **Show in folder**. Saving captions as .srt from the Editor gets the same fix, and neither times out while you're picking a folder.
 

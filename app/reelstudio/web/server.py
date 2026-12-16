@@ -880,9 +880,9 @@ def hook_tts(app, bridge):
         o_log(text, tag)
         add(kind=tag or "sys", text=text)
 
-    def log_chat(display, voice_key, text):
-        o_chat(display, voice_key, text)
-        add(kind="chat", text=text, voice=str(voice_key), name=display)
+    def log_chat(display, voice_key, text, left=""):
+        o_chat(display, voice_key, text, left=left)
+        add(kind="chat", text=text, voice=str(voice_key), name=display, left=left)
 
     t.log, t.log_chat = log, log_chat
 

@@ -1676,7 +1676,7 @@ PAGES.tts = (el) => {
       // keep the log element (and its scroll) between updates
       const atEnd = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
       fill(logBox, log.length ? log.map((x) => x.kind === "chat"
-        ? h("div", { class: "msg" }, h("span", { class: "vk" }, x.voice), h("b", {}, x.name), ": ", x.text)
+        ? h("div", { class: "msg" }, h("span", { class: "vk" }, x.voice), h("b", {}, x.name), ": ", x.text, x.left ? h("span", { class: "muted small", title: "Left out as emotes" }, "  (left out: " + x.left + ")") : null)
         : h("div", { class: "msg sys " + x.kind }, x.text)) : h("div", { class: "empty-note" }, "Chat shows here once you connect. Try it below without going live."));
       if (atEnd) logBox.scrollTop = logBox.scrollHeight;
       if (drawnTab === "live") { fill(body.firstChild, ...bar.childNodes); return; }
