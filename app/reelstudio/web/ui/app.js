@@ -1721,7 +1721,7 @@ PAGES.tts = (el) => {
           h("button", { class: "ghost", onclick: () => customVoicesModal(() => { drawnTab = null; poll1(); }) }, "🎙 My own voices…"),
           h("select", { class: "ghost", onchange: async (e) => { const v = e.target.value; e.target.value = "";
             if (v === "copy") { await act("pack.copy"); toast("Copied - paste it in chat or a panel"); }
-            else if (v === "export") act("pack.export");
+            else if (v === "export") { const r = await act("pack.export"); if (r && r.path && await ask("Voice list saved", `${r.count} voices saved to\n${r.path}`, "Show in folder", "OK")) act("pack.show_file", { path: r.path }); }
             else if (v === "similar") { store.set("testsWhich", "similar"); go("tests"); }
             else if (v === "reset" && await ask("Reset to the starter voices?", "Your list goes back to the starter voices. Viewers keep their voice if it's still there.", "Reset")) { await act("pack.reset"); poll1(); } } },
             h("option", { value: "" }, "More ▾"), h("option", { value: "copy" }, "Copy list for viewers"), h("option", { value: "export" }, "Export list…"),

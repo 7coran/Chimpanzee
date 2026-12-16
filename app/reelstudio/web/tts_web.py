@@ -366,7 +366,23 @@ def pack_action(app, t, name, a):
     elif name == "pack.copy":
         t.copy_list()
     elif name == "pack.export":
-        t.export_list()
+        # in the new window: the "Save as" box in front, and a message there instead of the classic "Saved!" box
+        # (which opened on the hidden classic window, so the export looked like it did nothing)
+        import os
+        from .server import ask_save
+        path = ask_save(app, "Where should the voice list be saved?", "Chat TTS voices.txt", ".txt",
+                        t.s.get("export_dir") or "")
+        if not path:
+            return False
+        with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:   # opens cleanly in Notepad
+            f.write(t.voice_list_text())
+        t.s["export_dir"] = os.path.dirname(path)
+        t.save()
+        t.log(f"Exported the voice list to {path}", "sys")
+        return {"path": os.path.normpath(path), "count": len(t.data["pack"])}
+    elif name == "pack.show_file":
+        from ..util import show_in_folder
+        show_in_folder(a.get("path") or "")
     else:
         raise ValueError(f"unknown action {name}")
     return True

@@ -8,6 +8,10 @@
 
 **New in this version**
 
+- **Voices → More → Export list… works again.** The "Save as" box was opening behind Chimpanzee's window, so it looked like nothing happened. It now opens in front, and once it's saved you get a message with **Show in folder**. Saving captions as .srt from the Editor gets the same fix, and neither times out while you're picking a folder.
+
+**Earlier (1.32)**
+
 - **YouTube posts go up public, not into drafts.** YouTube lets you press Publish while the video is still uploading, and closing the window then leaves it as a draft. Chimpanzee now waits for the upload to finish, makes sure **Public** is really ticked, and only closes the window once YouTube says it's published. TikTok and Facebook get the same care: any "Post now?" box is answered, and a post the site doesn't confirm is reported, with its window left open, instead of turning into a draft.
 - **A/B versions are all different now, without touching the clip.** The A/B window starts on **Mixed**: each version gets its own caption font and style, its own caption spot, about half have the gameplay on top, and one opens with a preview of the best bit. Each channel's row shows what its version has. Timing, cuts, speed and your frames stay exactly the same.
 - **🎲 Randomize.** In the A/B window, before or after making the versions: it picks a new random look for every version and makes them again. Titles stay as they are.

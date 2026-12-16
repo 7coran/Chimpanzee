@@ -1205,6 +1205,40 @@ def _upload_stats(app):
         return None
 
 
+def ask_save(app, title, name, ext, start_dir=""):
+    """The Windows "Save as" box, in front of the window. Chimpanzee's window is another program, so a box owned by the
+    hidden classic window opened behind it (it looked like nothing happened). A see-through always-on-top owner fixes it."""
+    import tkinter as tk
+    from tkinter import filedialog
+    owner = tk.Toplevel(app.root)
+    try:
+        owner.overrideredirect(True)
+        owner.attributes("-alpha", 0.0)
+        sw, sh = owner.winfo_screenwidth(), owner.winfo_screenheight()
+        owner.geometry(f"1x1+{sw // 2 - 300}+{sh // 2 - 220}")   # the box opens near its owner: about the middle
+        owner.attributes("-topmost", True)
+        owner.deiconify()
+        owner.lift()
+        owner.focus_force()
+        owner.update_idletasks()
+    except Exception:
+        pass
+    if not start_dir or not os.path.isdir(start_dir):
+        home = os.path.expanduser("~")
+        start_dir = next((d for d in (os.path.join(home, "Documents"), os.path.join(home, "Desktop"), home)
+                          if os.path.isdir(d)), home)
+    try:
+        return filedialog.asksaveasfilename(parent=owner, title=title, initialfile=name, initialdir=start_dir,
+                                            defaultextension=ext,
+                                            filetypes=[(ext.upper().strip(".") + " file", "*" + ext), ("All files", "*.*")]) or ""
+    finally:
+        owner.destroy()
+
+
+# Save-as boxes wait for the user, so their actions get longer than the usual 60 s
+WAITS_FOR_USER = {"save.text", "pack.export"}
+
+
 def popup(app, fn):
     """Open a classic dialog on its own (without the classic main window) and bring it to the front."""
     if getattr(app, "_tk_theme_stale", False):     # the theme changed since: style the dialog to match
@@ -1548,10 +1582,8 @@ def do_action(app, name, a, s_bridge=None):
         return True
     if name == "save.text":
         # a file the page made (e.g. captions as .srt): the normal Windows "Save as" box, then write it
-        from tkinter import filedialog
         ext = a.get("ext") or ".txt"
-        path = filedialog.asksaveasfilename(title=a.get("title") or "Save", initialfile=a.get("name") or ("file" + ext),
-                                            defaultextension=ext, filetypes=[(ext.upper().strip("."), "*" + ext), ("All files", "*.*")])
+        path = ask_save(app, a.get("title") or "Save", a.get("name") or ("file" + ext), ext)
         if not path:
             return False
         with open(path, "w", encoding="utf-8", newline="\r\n" if ext == ".srt" else None) as f:
@@ -2106,7 +2138,7 @@ class Handler(BaseHTTPRequestHandler):
                     with links_to_window() as links:
                         r = do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge)
                     return r, list(links)
-                res, links = s.bridge.call(run)
+                res, links = s.bridge.call(run, timeout=1800 if body.get("action") in WAITS_FOR_USER else 60)
                 s.bridge.bump()
                 return self._send(200, {"ok": True, "result": res, **({"open": links} if links else {})})
             if u.path == "/api/quit":
