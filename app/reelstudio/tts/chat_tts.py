@@ -1093,7 +1093,7 @@ class WindowsVoices:
                    "text": text}
             self.proc.stdin.write(base64.b64encode(json.dumps(job).encode("utf-8")).decode() + "\n")
             self.proc.stdin.flush()
-            reply = self.read_line(60)
+            reply = self.read_line(60 + len(text) // 40)
             if reply != "OK":
                 if not reply:
                     self.stop()
@@ -1296,7 +1296,7 @@ async def synth_edge(text, voice, rate, pitch, path):
         comm = edge_tts.Communicate(text, voice, connect_timeout=6, receive_timeout=20, max_retries=1, **kwargs)
     except TypeError:  # older/newer edge-tts without these options
         comm = edge_tts.Communicate(text, voice, **kwargs)
-    await asyncio.wait_for(comm.save(path), timeout=25)
+    await asyncio.wait_for(comm.save(path), timeout=25 + len(text) // 40)   # long messages take longer
 
 
 # --------------------------------------------------------------------------- #
@@ -3287,7 +3287,9 @@ class App:
             self.log(f"Not read (blocked word) - {display}: {text}", "sys")
             return
         left = []
-        clean = clean_message(text, self.s, m.get("emotes", ""), left_out=left)
+        # "Try it" messages are read whole, whatever the longest-message setting says
+        clean = clean_message(text, dict(self.s, max_chars=0) if m.get("test") else self.s, m.get("emotes", ""),
+                              left_out=left)
         if not clean:
             return
         if self.s.get("x_dedupe") and self.spam.is_repeat(clean):
@@ -3432,7 +3434,7 @@ class App:
         if not text:
             return
         self.handle_chat({"login": user.lower(), "display": user, "text": text, "emotes": "",
-                          "is_mod": True, "is_vip": True, "is_sub": True})
+                          "is_mod": True, "is_vip": True, "is_sub": True, "test": True})
         if not text.startswith("!"):
             self.test_msg_var.set("")
 

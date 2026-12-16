@@ -8,6 +8,10 @@
 
 **New in this version**
 
+- **Chat TTS → Live → Try it reads the whole message**, however long. It used to be cut off at the **Longest message** setting (200 characters by default). Real chat messages are still cut off at that setting. The online, Windows and other voices are given more time for very long messages so they don't give up halfway.
+
+**Earlier (1.32.7)**
+
 - **Chat TTS is much quicker.** The Voices and Viewers lists were rebuilt from scratch almost every second, and every viewer's row held a dropdown of every voice (tens of thousands of entries with a long list), which made the page lag. Now only what changed is redrawn, and a viewer's voice list is filled in when you open it. **+ Add voices…** shows straight away and checks your list and downloads once instead of once per voice; clicking a voice no longer redraws the whole list.
 - **Dropdowns stay open.** Menus such as a viewer's **More ▾** and **Mute ▾** were closing by themselves as the page updated. The same fix covers menus and sliders everywhere in the app (Upload's account menu, Review's look picker and the rest): live updates wait until the menu is closed or you've stopped typing.
 - **Typing isn't wiped any more.** The Twitch channel box in Chat TTS reset itself while you typed, and the search box in Add voices lost the cursor after each result. Boxes like the API keys in Settings → Speech engines are also safe from live updates now.
