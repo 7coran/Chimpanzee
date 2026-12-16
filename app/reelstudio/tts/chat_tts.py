@@ -523,7 +523,28 @@ TYPED_LAUGH_RE = re.compile(r"(?i)l+o+l+|lmf?a+o+|rofl|xd+|kek|a?h+a+(?:h+a+)+h*
 GIGGLE_RE = re.compile(r"(?i)h+e+(?:h+e+)+h*|hihi(?:hi)*|tee+hee+")
 # what's said: spaced-out "ha"s sound like a laugh in every voice ("hahaha" comes out as "ha-HAH-uh")
 # (the biggest have a comma: the same word 4+ times in a row is cut down to 3 later on)
-LAUGHS = {1: ["haha!", "ha ha!"], 2: ["ha ha ha!", "ah ha ha!"], 3: ["ha ha ha, ha ha!", "ah ha ha, ha ha ha!"]}
+LAUGHS = {
+    1: ["haha!", "ha ha!", "hah!", "heh, ha!", "ha, ha!", "heh heh!"],
+    2: ["ha ha ha!", "ah ha ha!", "oh ha ha ha!", "hah hah hah!", "ha ha, ha!", "ahh ha ha!"],
+    3: ["ha ha ha, ha ha!", "ah ha ha, ha ha ha!", "oh ha ha ha, ha ha!", "hah hah hah, ha ha ha!",
+        "ha ha, ha ha ha, ha!", "ah ha ha ha, oh ha ha!"],
+}
+LAUGH_START = ["Haha,", "Ha ha,", "Heh,", "Hah,"]       # "lmao that was bad" -> "Ha ha, that was bad"
+LAUGH_IN = ["haha", "ha ha", "heh", "hah"]               # "that was sick KEKW" -> "that was sick, hah!"
+GIGGLES = ["hee hee", "hee hee hee", "heh heh"]
+_last_laugh = {}
+
+
+def pick_laugh(options):
+    """A random one, but never the same as last time from that list."""
+    last = _last_laugh.get(id(options))
+    choice = random.choice([o for o in options if o != last] or options)
+    _last_laugh[id(options)] = choice
+    return choice
+
+
+# words some voices say oddly, swapped for one that sounds the same (your own word swaps win)
+SOUNDS_LIKE = {"ore": "oar", "ores": "oars"}
 
 
 def laugh_strength(word):
@@ -568,13 +589,13 @@ def read_laughs(text, settings):
             out.append(None)
             run = 0
         if GIGGLE_RE.fullmatch(w.strip(".,!?:;\"'()~")) and w.strip(".,!?:;\"'()~").lower() not in swapped:
-            w = "hee hee" + ("!" if w.rstrip()[-1:] in "!." else "")
+            w = pick_laugh(GIGGLES) + ("!" if w.rstrip()[-1:] in "!." else "")
             giggled = True
         out.append(w)
     if not laughed and not giggled:
         return text
     if not [w for w in out if w is not None]:                # only laughing
-        return random.choice(LAUGHS[min(3, max(1, run))])
+        return pick_laugh(LAUGHS[min(3, max(1, run))])
     if run:
         out.append(None)
     said = []
@@ -582,11 +603,11 @@ def read_laughs(text, settings):
         if w is not None:
             said.append(w)
         elif i == 0:
-            said.append("Haha,")
+            said.append(pick_laugh(LAUGH_START))
         else:
             if said and said[-1][-1:].isalnum():
                 said[-1] += ","
-            said.append("haha" + ("!" if i == len(out) - 1 else ","))
+            said.append(pick_laugh(LAUGH_IN) + ("!" if i == len(out) - 1 else ","))
     return " ".join(said)
 
 
@@ -656,6 +677,10 @@ def clean_message(text, settings, emotes_tag="", left_out=None):
         if not str(word).strip():
             continue
         text = re.sub(rf"(?<!\w){re.escape(str(word).strip())}(?!\w)", lambda _m, s=str(said): s, text, flags=re.I)
+    swapped = {str(w).strip().lower() for w, _ in swaps}
+    text = re.sub(r"(?<![\w'])(" + "|".join(SOUNDS_LIKE) + r")(?!\w)",
+                  lambda m: m.group(0) if m.group(0).lower() in swapped else SOUNDS_LIKE[m.group(0).lower()],
+                  text, flags=re.I)
     text = REPEAT_RE.sub(lambda m: m.group(1) * 3, text)  # "AAAAAAAAAA" -> "AAA"
     if settings.get("expand_shorthand", True):
         text = re.sub(r"(?<![\w/])([A-Za-z0-9/]{1,5})(?![\w/])",

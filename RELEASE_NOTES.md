@@ -8,6 +8,11 @@
 
 **New in this version**
 
+- **More kinds of laugh.** Six of each size, from a small "hah!" or "heh, ha!" to "oh ha ha ha, ha ha!", plus different ones inside a sentence ("Heh, that was bad", "that was sick, hah!") and giggles ("hee hee hee"). The same one is never used twice in a row.
+- **"ore" is said properly.** Some voices read it as "oré"; it's now read as "oar", which sounds the same. A word swap of your own for it still wins.
+
+**Earlier (1.32.4)**
+
 - **Laughing sounds like laughing.** KEKW, LUL, lol, lmao, hahahaha, xD and 😂 are read as a real laugh ("ha ha!", "ah ha ha!") instead of a flat "haha", "laughing out loud" or "L M A O". The more someone laughs (several emotes, LMAO in caps, a long hahahahaha, 😂😂😂), the bigger the laugh, with a little variety so it doesn't sound like a recording. A laugh in a sentence is read in place: "lmao that was bad" → "Haha, that was bad", "that was sick KEKW" → "that was sick, haha!". "hehe" is read as a giggle ("hee hee").
 - The old ready-made word swaps for lol, lmao and rofl are removed if you still had them exactly as they came. Swaps you set yourself stay and still win.
 
