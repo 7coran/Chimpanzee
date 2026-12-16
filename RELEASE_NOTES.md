@@ -1,13 +1,14 @@
-**Download `Reel-Studio-Setup.exe` below and run it.** Windows may say it's unrecognised: click **More info → Run anyway**. The first start downloads Python and its libraries (~150 MB, once).
+**Download `Chimpanzee-Setup.exe` below and run it.** Windows may say it's unrecognised: click **More info → Run anyway**. The first start downloads Python and its libraries (~150 MB, once).
 
 - **Chat TTS:** reads your Twitch chat aloud, a voice per viewer (`!voice <name>`). Online, Kokoro, Piper, Supertonic, Kitten and custom cloned voices.
 - **Reels:** turns Twitch clips into captioned vertical reels and posts them to YouTube, TikTok, Instagram and Facebook.
 - **Stream clips:** when your stream ends, the clips viewers made are ready to review and post.
 
-`Reel-Studio-portable.zip`: same app, no installer.
+`Chimpanzee-portable.zip`: same app, no installer.
 
 **New in this version**
 
+- **The downloads are called Chimpanzee now:** `Chimpanzee-Setup.exe` and `Chimpanzee-portable.zip`. Updating from inside the app works the same, and your settings stay put.
 - **Voices → More → Export list… works again.** The "Save as" box was opening behind Chimpanzee's window, so it looked like nothing happened. It now opens in front, and once it's saved you get a message with **Show in folder**. Saving captions as .srt from the Editor gets the same fix, and neither times out while you're picking a folder.
 
 **Earlier (1.32)**

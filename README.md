@@ -1,6 +1,6 @@
 # Chimpanzee
 
-**[⬇ Download Chimpanzee for Windows (.exe)](https://github.com/7coran/chimpanzee/releases/latest/download/Reel-Studio-Setup.exe)** · free, runs on your PC · for Twitch streamers and their clippers
+**[⬇ Download Chimpanzee for Windows (.exe)](https://github.com/7coran/chimpanzee/releases/latest/download/Chimpanzee-Setup.exe)** · free, runs on your PC · for Twitch streamers and their clippers
 
 Reads your chat aloud, finds the best moments in your streams, and turns them into captioned vertical reels for Shorts, TikTok, Instagram and Facebook. Then it tracks how they do.
 
@@ -20,7 +20,7 @@ Reads your chat aloud, finds the best moments in your streams, and turns them in
 ![Editor](docs/edit.png)
 
 ## How to use it
-1. Run `Reel-Studio-Setup.exe`. If Windows says it's unrecognised: **More info → Run anyway**.
+1. Run `Chimpanzee-Setup.exe`. If Windows says it's unrecognised: **More info → Run anyway**.
 2. First start downloads Python and its libraries (~150 MB, once) and offers FFmpeg.
 3. **Clips → Upload:** add your accounts and pick a look.
 4. **Clips → Home:** type your channel → **Get the best 10** (tick **and post them** to go hands-free).

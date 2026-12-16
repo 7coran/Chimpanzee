@@ -46,7 +46,7 @@ def installed():
 
 
 def download(info, progress=None, cancel=None):
-    dst = Path(tempfile.gettempdir()) / f"Reel-Studio-Setup-{info['version']}.exe"
+    dst = Path(tempfile.gettempdir()) / f"Chimpanzee-Setup-{info['version']}.exe"
     req = urllib.request.Request(info["url"], headers={"User-Agent": f"ReelStudio/{VERSION}"})
     with urllib.request.urlopen(req, timeout=30) as r:
         total = int(r.headers.get("Content-Length") or 0)

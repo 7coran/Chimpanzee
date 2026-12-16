@@ -34,7 +34,7 @@ jobs:
           cargo build --release
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Copy-Item target/release/reel-studio-ui.exe "../Reel Studio UI.exe"
-          Copy-Item target/release/reel-studio-ui.exe "../Reel-Studio-UI.exe"
+          Copy-Item target/release/reel-studio-ui.exe "../Chimpanzee-UI.exe"
       - name: Get uv
         shell: pwsh
         run: |
@@ -51,7 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path "Reel Studio.exe","Reel Studio UI.exe","app","uv.exe","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Reel-Studio-portable.zip
+        run: Compress-Archive -Path "Reel Studio.exe","Reel Studio UI.exe","app","uv.exe","Third-party notices.txt","Troubleshoot (console).bat" -DestinationPath Chimpanzee-portable.zip
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.version }}
@@ -59,6 +59,6 @@ jobs:
           body_path: RELEASE_NOTES.md
           make_latest: true
           files: |
-            Output/Reel-Studio-Setup.exe
-            Reel-Studio-portable.zip
-            Reel-Studio-UI.exe
+            Output/Chimpanzee-Setup.exe
+            Chimpanzee-portable.zip
+            Chimpanzee-UI.exe
