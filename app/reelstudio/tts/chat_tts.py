@@ -256,7 +256,7 @@ DEFAULT_SETTINGS = {
     "random_for_new": False,
     "ignored_users": "nightbot, streamelements, streamlabs, moobot, fossabot, wizebot, sery_bot, soundalerts",
     "blocked_words": "",
-    "word_swaps": [["lol", "laughing out loud"], ["lmao", "L M A O"], ["brb", "be right back"],
+    "word_swaps": [["brb", "be right back"],
                    ["gg", "good game"], ["ty", "thank you"], ["ngl", "not gonna lie"]],
     "volume": 80,
     "confirm_change": True,
@@ -298,8 +298,7 @@ DEFAULT_SETTINGS = {
 }
 
 # "Add common chat slang" in the word swaps window
-COMMON_SWAPS = [["lol", "laughing out loud"], ["lmao", "L M A O"], ["rofl", "rolling on the floor laughing"],
-                ["brb", "be right back"], ["afk", "away from keyboard"], ["gg", "good game"],
+COMMON_SWAPS = [["brb", "be right back"], ["afk", "away from keyboard"], ["gg", "good game"],
                 ["ggs", "good games"], ["wp", "well played"], ["ty", "thank you"], ["tysm", "thank you so much"],
                 ["np", "no problem"], ["ngl", "not gonna lie"], ["tbh", "to be honest"], ["imo", "in my opinion"],
                 ["idk", "I don't know"], ["omg", "oh my god"], ["irl", "in real life"], ["fr", "for real"],
@@ -331,6 +330,13 @@ def load_data():
         old_swaps = data["settings"].pop("replacements", None)
         if old_swaps is not None and "word_swaps" not in saved.get("settings", {}):
             data["settings"]["word_swaps"] = [list(p) for p in parse_replacements(old_swaps)]
+        if not data["settings"].get("laughs_v2"):
+            # lol / lmao / rofl are read as a real laugh now; drop the old ready-made swaps that spelled them out
+            # (only if they're exactly the old ones - your own swaps stay)
+            old = {("lol", "laughing out loud"), ("lmao", "l m a o"), ("rofl", "rolling on the floor laughing")}
+            data["settings"]["word_swaps"] = [p for p in (data["settings"].get("word_swaps") or [])
+                                              if (str(p[0]).lower(), str(p[1]).lower()) not in old]
+            data["settings"]["laughs_v2"] = True
         if isinstance(saved.get("pack"), dict) and saved["pack"]:
             data["pack"] = saved["pack"]
         if isinstance(saved.get("users"), dict):
@@ -479,8 +485,9 @@ def strip_cheers(text, bits):
     return " ".join("".join(out).split())
 
 
-def strip_emote_ranges(text, emotes_tag):
-    """Remove Twitch emotes using the positions Twitch sends with each message."""
+def strip_emote_ranges(text, emotes_tag, laughs=False):
+    """Remove Twitch emotes using the positions Twitch sends with each message.
+    laughs: a laughing one (LUL, a channel's xyzLUL) is swapped for a mark that's read as a laugh."""
     if not emotes_tag:
         return text
     chars = list(text)
@@ -492,8 +499,11 @@ def strip_emote_ranges(text, emotes_tag):
                 a, b = int(start), int(end)
             except ValueError:
                 continue
+            name = text[a:b + 1]
             for i in range(a, min(b + 1, len(chars))):
                 chars[i] = ""
+            if laughs and a < len(chars) and any(h in name.upper() for h in LAUGH_HINTS):
+                chars[a] = f" {LAUGH_MARK} "
     return "".join(chars)
 
 
@@ -504,6 +514,80 @@ def is_laugh_emote(name):
     """KEKW, OMEGALUL, pepeLaugh and the many channel-made variations of them."""
     up = name.upper()
     return name in LAUGH_EMOTES or (name in CHANNEL_EMOTES and any(h in up for h in LAUGH_HINTS))
+
+
+LAUGH_MARK = "\ue000"    # stands for a Twitch laughing emote while a message is cleaned up
+LAUGH_EMOJI = "\U0001F602\U0001F923\U0001F606\U0001F639"      # 😂 🤣 😆 😹
+# typed laughs: lol, lmao, lmfao, rofl, xD, kek, haha / hahahaha / ahaha / hah, jaja, lul
+TYPED_LAUGH_RE = re.compile(r"(?i)l+o+l+|lmf?a+o+|rofl|xd+|kek|a?h+a+(?:h+a+)+h*|a?ha+h+|ja(?:ja)+|lul")
+GIGGLE_RE = re.compile(r"(?i)h+e+(?:h+e+)+h*|hihi(?:hi)*|tee+hee+")
+# what's said: spaced-out "ha"s sound like a laugh in every voice ("hahaha" comes out as "ha-HAH-uh")
+# (the biggest have a comma: the same word 4+ times in a row is cut down to 3 later on)
+LAUGHS = {1: ["haha!", "ha ha!"], 2: ["ha ha ha!", "ah ha ha!"], 3: ["ha ha ha, ha ha!", "ah ha ha, ha ha ha!"]}
+
+
+def laugh_strength(word):
+    """0 = not a laugh; otherwise how big a laugh this one word is (1-3)."""
+    w = word.strip(".,!?:;\"'()~")
+    if not w:
+        return 0
+    if set(w) <= set(LAUGH_MARK + LAUGH_EMOJI):
+        return min(3, len(w))
+    if TYPED_LAUGH_RE.fullmatch(w):
+        size = 1 + (len(w) >= 8) + (len(w) >= 14)          # "hahahahahahaha" is a bigger laugh than "haha"
+        if w.isupper() and len(w) >= 3:                      # LMAO, HAHAHA
+            size += 1
+        return min(3, size)
+    if is_laugh_emote(w) or w in LAUGH_EMOTES:
+        return 1
+    return 0
+
+
+def read_laughs(text, settings):
+    """Read laughing as a laugh: KEKW / LUL / lol / lmao / hahahaha / 😂 -> "ha ha ha!", "hehe" -> "hee hee".
+    A message that's only laughing gets a bigger laugh the more it laughs; a laugh in a sentence is a short "haha"."""
+    for e in LAUGH_EMOJI:                                    # "funny😂😂" -> "funny 😂😂"
+        text = text.replace(e, f" {e} ")
+    text = re.sub(rf"([{LAUGH_EMOJI}{LAUGH_MARK}])\s+(?=[{LAUGH_EMOJI}{LAUGH_MARK}])", r"\1", text)
+    swapped = {str(k).strip().lower() for k, _ in (settings.get("word_swaps") or []) if str(k).strip()}
+    words = text.split()
+    out, run, laughed, giggled = [], 0, False, False   # run: size of the laugh being collected
+
+    def strength(w):
+        if w.strip(".,!?:;\"'()~").lower() in swapped:   # your own word swap for it wins
+            return 0
+        return laugh_strength(w)
+
+    for w in words:
+        n = strength(w)
+        if n:
+            run += n
+            laughed = True
+            continue
+        if run:
+            out.append(None)
+            run = 0
+        if GIGGLE_RE.fullmatch(w.strip(".,!?:;\"'()~")) and w.strip(".,!?:;\"'()~").lower() not in swapped:
+            w = "hee hee" + ("!" if w.rstrip()[-1:] in "!." else "")
+            giggled = True
+        out.append(w)
+    if not laughed and not giggled:
+        return text
+    if not [w for w in out if w is not None]:                # only laughing
+        return random.choice(LAUGHS[min(3, max(1, run))])
+    if run:
+        out.append(None)
+    said = []
+    for i, w in enumerate(out):
+        if w is not None:
+            said.append(w)
+        elif i == 0:
+            said.append("Haha,")
+        else:
+            if said and said[-1][-1:].isalnum():
+                said[-1] += ","
+            said.append("haha" + ("!" if i == len(out) - 1 else ","))
+    return " ".join(said)
 
 
 def looks_like_emote(name):
@@ -528,7 +612,8 @@ def looks_like_emote(name):
 def clean_message(text, settings, emotes_tag="", left_out=None):
     """Turn a chat message into what gets read. Words left out as emotes are added to `left_out` (a list)."""
     if settings.get("strip_emotes", True):
-        text = strip_emote_ranges(text, emotes_tag)   # Twitch's own emotes: exact positions, always right
+        text = strip_emote_ranges(text, emotes_tag,   # Twitch's own emotes: exact positions, always right
+                                  laughs=settings.get("laugh_emotes", True))
         words = text.split()
         known = CHANNEL_EMOTES | COMMON_EMOTES | LAUGH_EMOTES
 
@@ -544,18 +629,21 @@ def clean_message(text, settings, emotes_tag="", left_out=None):
         # a message of nothing but emote names ("Clap KEKW") - but a lower-case word like "no" or "what" is a word
         only_emotes = bool(words) and any(sure(w) for w in words) and \
             all(sure(w) or (emote(w) and not bare(w).islower()) for w in words)
-        if words and settings.get("laugh_emotes", True) and all(sure(w) or (only_emotes and emote(w))
-                                                                 for w in words) \
-                and any(is_laugh_emote(bare(w)) for w in words):
-            text = "haha"       # a message that's only laughing emotes
-        elif settings.get("say_emotes", False):   # read 7TV/BTTV/FFZ emote names out like words
+        laughing = settings.get("laugh_emotes", True)
+
+        def laugh(w):           # a laughing emote, kept so it can be read as a real laugh below
+            return laughing and emote(w) and is_laugh_emote(bare(w))
+
+        if settings.get("say_emotes", False):   # read 7TV/BTTV/FFZ emote names out like words
             text = " ".join(re.sub(r"([a-z])([A-Z0-9])", r"\1 \2", bare(w)).replace("_", " ").lower()
-                            if sure(w) else w for w in words)
+                            if sure(w) and not laugh(w) else w for w in words)
         else:
-            drop = [w for w in words if sure(w) or only_emotes]
+            drop = [w for w in words if (sure(w) or only_emotes) and not laugh(w)]
             if left_out is not None:
                 left_out.extend(bare(w) for w in drop)
-            text = " ".join(w for w in words if not (sure(w) or only_emotes))
+            text = " ".join(w for w in words if not ((sure(w) or only_emotes) and not laugh(w)))
+    if settings.get("laugh_emotes", True):
+        text = read_laughs(text, settings)
     if settings.get("strip_emoji", True):
         text = EMOJI_RE.sub(" ", text)
     text = MENTION_RE.sub(lambda m: speakable_name(m.group(1)), text)   # "@some_guy" -> "some guy"
@@ -2709,7 +2797,7 @@ class App:
         reading = section("Reading", 0, 0)
         check(reading, "read_names", "Say the viewer's name first (\"bob says…\")", 0)
         check(reading, "strip_emotes", "Skip emotes (Twitch, 7TV, BTTV, FFZ)", 1,
-              tip="A message that's only laughing emotes (KEKW, OMEGALUL...) is read as \"haha\".")
+              tip="Laughing (KEKW, LUL, lol, lmao, hahaha, 😂) is read as a real laugh, bigger the more someone laughs.")
         check(reading, "replace_links", "Say \"link\" instead of reading web addresses", 2)
         check(reading, "confirm_change", "Announce voice changes out loud", 3,
               tip="When someone picks a new voice, it says \"bob now sounds like this\" in that voice")
@@ -2730,8 +2818,8 @@ class App:
               tip="Some voices spell out ALL-CAPS words letter by letter. GG, LOL and the like stay as they are.")
         check(reading, "strip_emoji", "Skip emoji", 11)
         check(reading, "say_emotes", "Say emote names out loud (7TV, BTTV, FFZ and Twitch)", 12,
-              tip="Off: emotes are skipped, and a message of only laughing emotes (KEKW, OMEGALUL...) is read "
-                  "as \"haha\". On: an emote is read like a word, e.g. \"catJAM\" -> \"cat jam\".")
+              tip="Off: emotes are skipped, and laughing (KEKW, lol, 😂...) is read as a real laugh. "
+                  "On: an emote is read like a word, e.g. \"catJAM\" -> \"cat jam\".")
 
         who = section("Who and what gets read", 0, 1)
         field(who, "who_can_use", "Who can use TTS", 0, width=24, choices=WHO_OPTIONS)

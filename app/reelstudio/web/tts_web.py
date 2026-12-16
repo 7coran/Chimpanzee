@@ -7,7 +7,7 @@ SECTIONS = [
     ("Reading", [
         ("read_names", "check", "Say the viewer's name first (\"bob says…\")", None),
         ("strip_emotes", "check", "Skip emotes (Twitch, 7TV, BTTV, FFZ)",
-         "A message that's only laughing emotes (KEKW, OMEGALUL...) is read as \"haha\"."),
+         "Laughing (KEKW, LUL, lol, lmao, hahaha, 😂) is read as a real laugh, bigger the more someone laughs."),
         ("say_emotes", "check", "Say emote names out loud (7TV, BTTV, FFZ and Twitch)",
          "On: an emote is read like a word, e.g. \"catJAM\" -> \"cat jam\"."),
         ("replace_links", "check", "Say \"link\" instead of reading web addresses", None),

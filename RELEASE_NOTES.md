@@ -8,6 +8,11 @@
 
 **New in this version**
 
+- **Laughing sounds like laughing.** KEKW, LUL, lol, lmao, hahahaha, xD and 😂 are read as a real laugh ("ha ha!", "ah ha ha!") instead of a flat "haha", "laughing out loud" or "L M A O". The more someone laughs (several emotes, LMAO in caps, a long hahahahaha, 😂😂😂), the bigger the laugh, with a little variety so it doesn't sound like a recording. A laugh in a sentence is read in place: "lmao that was bad" → "Haha, that was bad", "that was sick KEKW" → "that was sick, haha!". "hehe" is read as a giggle ("hee hee").
+- The old ready-made word swaps for lol, lmao and rofl are removed if you still had them exactly as they came. Swaps you set yourself stay and still win.
+
+**Earlier (1.32.3)**
+
 - **Chat TTS no longer leaves out real words.** It was skipping any word that shares a name with an emote. Lots of 7TV/BTTV/FFZ emotes are called things like "no", "what", "nice" or "Clap", and a few built-in ones like "hmm", so those words vanished from messages. Now only names that are clearly emotes (KEKW, peepoHappy, catJAM, Sadge…) are left out, and word-like ones only when a message is nothing but emotes. Twitch's own emotes are removed exactly as before.
 - **See what was left out.** The chat log shows "(left out: …)" after a message when emotes were removed, so you can check without listening closely.
 - **First and last words aren't clipped.** Messages now end with a full stop for the voice (offline voices like Piper and Kokoro could swallow the last word without one), the silence trim is gentler on quiet sounds, and each clip starts with a tiny lead-in so sound devices that wake up slowly don't eat the first word.
