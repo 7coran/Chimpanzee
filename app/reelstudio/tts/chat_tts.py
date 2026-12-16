@@ -3805,14 +3805,28 @@ class App:
         return f"{voice}, {engine}"
 
     def viewer_list_text(self):
-        """The list for viewers: one voice per line. Disabled and exclusive voices are left out."""
-        lines = ["TTS voices - type !voice <number> or !voice <name>", ""]
+        """The list for viewers, to paste into a Twitch panel (or chat). Disabled and exclusive voices are left out.
+        A Markdown list: Twitch panels join plain lines into one paragraph, but keep "- " lines one per line. In
+        chat the lines just run on ("... - 1: heart (Neerja, Microsoft) - 2: ..."). No <angle brackets>: a panel
+        drops them as HTML."""
+        tag = {"subs": " [subs]", "trusted": " [trusted]"}
+        rows = []
         for num, name in enumerate(self.data["pack"], 1):
             e = self.data["pack"][name]
             if e.get("disabled") or e.get("only"):
                 continue
-            lines.append(f"{num} - {name} ({self.pack_label(e)})")
-        return "\n".join(lines)
+            rows.append((num, name, f"- {num}: {name} ({self.pack_label(e)}){tag.get(e.get('who'), '')}"))
+        if not rows:
+            return "TTS voices: none yet"
+        num, name = rows[0][0], rows[0][1]
+        out = [f"TTS voices - type !voice and a number or name, e.g. !voice {num} or !voice {name}", ""]
+        out += [r[2] for r in rows]
+        key = [k for t_, k in (("[subs]", "[subs] = subs, VIPs and mods only"),
+                               ("[trusted]", "[trusted] = trusted viewers and mods only"))
+               if any(r[2].endswith(t_) for r in rows)]
+        if key:
+            out += ["", " · ".join(key)]
+        return "\n".join(out)
 
     def export_list(self):
         from tkinter import filedialog
@@ -3941,22 +3955,41 @@ class App:
     def in_pack(self, vid):
         return any(e["voice"] == vid for e in self.data["pack"].values())
 
-    def library_status(self, v):
-        """(text, tag) - says plainly whether the voice can be added now."""
+    def library_status(self, v, memo=None):
+        """(text, tag) - says plainly whether the voice can be added now.
+        memo: a dict kept for one pass over the library, so the list and each download's files are checked once
+        instead of once per voice (the Add voices window was slow to open with a long list)."""
         vid = v["id"]
         kind = v["type"]
-        if self.in_pack(vid):
-            return "● In your list (can add again)", "inlist"
+        if memo is None:
+            if self.in_pack(vid):
+                return "● In your list (can add again)", "inlist"
+        else:
+            if "pack" not in memo:
+                memo["pack"] = {e["voice"] for e in self.data["pack"].values()}
+            if vid in memo["pack"]:
+                return "● In your list (can add again)", "inlist"
         if vid.startswith(hq.PREFIX):
-            return ("✓ Ready (slow, graphics card)", "ready") if self.speaker.hq.installed() else \
-                ("⬇ 4.5 GB install - strong graphics card", "dl")
+            if memo is None or "hq" not in memo:
+                ok = self.speaker.hq.installed()
+                if memo is not None:
+                    memo["hq"] = ok
+            else:
+                ok = memo["hq"]
+            return ("✓ Ready (slow, graphics card)", "ready") if ok else ("⬇ 4.5 GB install - strong graphics card", "dl")
         if (sv.is_ours(vid) and not sv.INSTALLED) or (vid.startswith(KOKORO_PREFIX) and not KOKORO_INSTALLED) or \
                 (vid.startswith(PIPER_PREFIX) and not PIPER_INSTALLED):
             return "✗ engine not installed", "no"
         if kind == "Online (Microsoft)":
             return ("☁ Ready (needs internet)", "online") if edge_tts is not None else ("✗ engine not installed", "no")
         key = self.dl_key(vid)
-        if not key or self.is_ready(key):
+        if key and memo is not None:
+            if ("ready", key) not in memo:
+                memo[("ready", key)] = self.is_ready(key)
+            ready = memo[("ready", key)]
+        else:
+            ready = not key or self.is_ready(key)
+        if ready:
             return "✓ Ready to add", "ready"
         if key in self.downloading:
             return "⬇ downloading…", "dl"
@@ -3970,7 +4003,7 @@ class App:
         q = self.search_var.get().strip().lower()
         lang = self.lang_var.get()
         kind = self.type_var.get()
-        shown = 0
+        shown, memo = 0, {}
         for v in self.library:
             is_english = v["locale"].lower().startswith("en")
             if lang == LANG_FILTERS[0] and not is_english:
@@ -3981,7 +4014,7 @@ class App:
                 continue
             if q and q not in f"{v['name']} {v['accent']} {v['id']} {v['gender']} {v['type']}".lower():
                 continue
-            status, tag = self.library_status(v)
+            status, tag = self.library_status(v, memo)
             show = self.avail_var.get()
             if show != AVAIL_FILTERS[0] and not {
                     AVAIL_FILTERS[1]: tag == "ready", AVAIL_FILTERS[2]: tag == "dl", AVAIL_FILTERS[3]: tag == "online",

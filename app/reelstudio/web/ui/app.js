@@ -25,12 +25,15 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 // Redrawing a part of the page keeps where its lists were scrolled to (redraws happen every few seconds).
 const scrollKey = (n) => n.tagName + "." + (typeof n.className === "string" ? n.className.trim().split(/\s+/).filter((c) => !/^(sel|on|active|hover|playing|picked|busy)$/.test(c)).sort().join(".") : "");
+const SCROLLERS = "div, pre, main, section, details, ul, ol, nav, aside, textarea";
 const fill = (el, ...kids) => {
   const saved = [];
   if (el.scrollTop > 0 || el.scrollLeft > 0) saved.push([el, null, 0, el.scrollTop, el.scrollLeft]);
   if (el.isConnected && el.firstChild) {
     const seen = {};
-    for (const n of el.querySelectorAll("*")) {
+    // only boxes can scroll here (lists, tables' wrappers, logs): checking every row, cell and option made big
+    // lists (hundreds of voices or viewers) slow to redraw
+    for (const n of el.querySelectorAll(SCROLLERS)) {
       if (n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1) continue;
       const k = scrollKey(n), i = (seen[k] = (seen[k] || 0) + 1) - 1;
       if (n.scrollTop > 0 || n.scrollLeft > 0) saved.push([null, k, i, n.scrollTop, n.scrollLeft]);
@@ -40,7 +43,7 @@ const fill = (el, ...kids) => {
   if (!saved.length) return el;
   const put = () => {
     const seen = {}, byKey = {};
-    for (const n of el.querySelectorAll("*")) { const k = scrollKey(n); (byKey[k] = byKey[k] || []).push(n); }
+    for (const n of el.querySelectorAll(SCROLLERS)) { const k = scrollKey(n); (byKey[k] = byKey[k] || []).push(n); }
     for (const [self, k, i, t, l] of saved) {
       const n = self || (byKey[k] || [])[i];
       if (n) { n.scrollTop = t; n.scrollLeft = l; }
@@ -50,6 +53,77 @@ const fill = (el, ...kids) => {
   requestAnimationFrame(put);      // again once the new rows have their sizes
   return el;
 };
+// ---- the user is in the middle of something
+// A dropdown list that's open (or a slider being dragged) closes / jumps when its part of the page is redrawn,
+// and a box being typed in loses what was typed. Redraws that come by themselves (the page's live updates, not a
+// click) wait until the list is closed, the slider let go or the typing finished (or the user went quiet: 12 s
+// for a list, 20 s after the last key).
+const HELD = { el: null, at: 0, typing: null, typedAt: 0, later: new Map() };
+function letGo() { HELD.el = null; setTimeout(runLater, 60); }
+document.addEventListener("pointerdown", (e) => {
+  const c = e.target && e.target.closest ? e.target.closest("select, input[type=range]") : null;
+  if (c && !c.disabled) { HELD.el = c; HELD.at = Date.now(); } else if (HELD.el) letGo();
+}, true);
+document.addEventListener("pointerup", () => { if (HELD.el && HELD.el.type === "range") setTimeout(letGo, 250); }, true);
+document.addEventListener("change", (e) => {
+  if (e.target === HELD.el) letGo();
+  if (e.target === HELD.typing) { HELD.typing = null; letGo(); }
+}, true);
+document.addEventListener("focusout", (e) => {
+  if (e.target === HELD.el) letGo();
+  if (e.target === HELD.typing) { HELD.typing = null; letGo(); }
+}, true);
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t && t.matches && t.matches("textarea, input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color])")) { HELD.typing = t; HELD.typedAt = Date.now(); }
+}, true);
+// busy somewhere (or inside `within`)
+function userBusy(within) {
+  const now = Date.now();
+  const held = HELD.el && HELD.el.isConnected && now - HELD.at < 12000 ? HELD.el : null;
+  const typing = HELD.typing && HELD.typing.isConnected && document.activeElement === HELD.typing && now - HELD.typedAt < 20000 ? HELD.typing : null;
+  return [held, typing].some((x) => x && (!within || within.contains(x)));
+}
+// run fn now, or once the user is done (the last one asked for under each key wins)
+function whenFree(key, fn, within) {
+  if (!userBusy(within)) { HELD.later.delete(key); fn(); return true; }
+  HELD.later.set(key, [fn, within]);
+  return false;
+}
+function runLater() {
+  for (const [key, [fn, within]] of [...HELD.later]) {
+    if (userBusy(within)) continue;
+    HELD.later.delete(key);
+    try { fn(); } catch (e) { reportError(e.message, e.stack); }
+  }
+}
+setInterval(() => { if (HELD.later.size) runLater(); }, 1000);
+
+// Long lists that update by themselves: a row whose data didn't change keeps its element (so a dropdown open in
+// it stays open, and nothing is rebuilt for nothing). list = [[id, data key, make]] in order.
+function keyedRows(cache, list) {
+  const out = [], seen = new Set();
+  for (const [id, sig, make] of list) {
+    seen.add(id);
+    let c = cache.get(id);
+    // a changed row the user is using (a list open in it, a slider held) is kept as it is and remade next time
+    if (!c || (c.sig !== sig && !userBusy(c.el))) { c = { sig, el: make() }; cache.set(id, c); }
+    out.push(c.el);
+  }
+  for (const id of [...cache.keys()]) if (!seen.has(id)) cache.delete(id);
+  return out;
+}
+// put els into parent in this order, moving only what has to move
+function placeRows(parent, els) {
+  const want = new Set(els);
+  let cur = parent.firstChild;
+  for (const el of els) {
+    while (cur && !want.has(cur)) { const n = cur.nextSibling; cur.remove(); cur = n; }
+    if (el === cur) { cur = cur.nextSibling; continue; }
+    parent.insertBefore(el, cur);
+  }
+  while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+}
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ------------------------------------------------------------------------------------------- talking to the engine
@@ -253,7 +327,8 @@ async function poll() {
         else { S.navArgs = A; if (A.lookmode) store.set("lookMode", A.lookmode); if (snap.nav.page) go(snap.nav.page, snap.nav.sub); }
       }
       if (snap.nav) S.navN = snap.nav.n; else if (S.navN === null) S.navN = 0;
-      for (const f of listeners) f(snap);
+      // the pages redraw from here: not while a dropdown is open or something's being typed (it'd close / be lost)
+      whenFree("snap", () => { for (const f of listeners) f(S.snap); });
     } catch (e) {
       $("#statusText").textContent = "Lost touch with Chimpanzee - retrying…";
       await new Promise((r) => setTimeout(r, 1500));
@@ -605,8 +680,11 @@ PAGES.home = (el) => {
       ps.length > 1 ? h("span", { class: "muted small" }, `${ps.length} picked`) : null,
       h("button", { class: "ghost", disabled: !ps.length, title: "Remove from My clips (Delete)", onclick: remove }, "🗑"));
   }
+  let rowsKey = "";
   const off = onSnap((snap) => {
-    drawRows(snap);
+    // My clips is only redrawn when a clip changed (live updates come every second while something's working)
+    const k = JSON.stringify([view, filter.value, snap.session_start, snap.projects]);
+    if (k !== rowsKey) { rowsKey = k; drawRows(snap); }
     drawFindProg(snap);
     // the clip being watched: its reel just finished (switch to it), or its captions (now it can be shown in a look)
     const cur = snap.projects.find((p) => p.id === S.playing);
@@ -1615,24 +1693,35 @@ PAGES.tts = (el) => {
   wrap.append(top, body);
   const logBox = h("div", { class: "chatlog" });
   const tact = async (a, args = {}) => { const r = await act(a, { ...args, since }); if (r && !r.none) take(r); return r; };
+  let packSig = "", packBy = {};
   function take(r) {
     T = r;
     for (const x of r.log || []) log.push(x);
     log.splice(0, Math.max(0, log.length - 400));
     since = r.log_n;
+    packSig = JSON.stringify([T.default, T.pack.map((v) => [v.num, v.name, v.disabled])]);
+    packBy = Object.fromEntries(T.pack.map((v) => [v.name, v]));
     draw();
   }
-  async function poll1() { try { const r = await get("/api/tts?since=" + since); if (!r.none) { drawnTab = null; take(r); } } catch { } }
+  async function poll1() { try { const r = await get("/api/tts?since=" + since); if (!r.none) take(r); } catch { } }
   async function poll() {
     while (alive) {
-      try { const r = await get("/api/tts?since=" + since); if (r.none) { fill(wrap, h("div", { class: "classic card" }, h("h2", {}, "Chat TTS couldn't start"), h("p", { class: "muted" }, "Details are in the log."))); return; } take(r); } catch { }
+      try { const r = await get("/api/tts?since=" + since); if (r.none) { fill(wrap, h("div", { class: "classic card" }, h("h2", {}, "Chat TTS couldn't start"), h("p", { class: "muted" }, "Details are in the log."))); return; } if (alive) take(r); } catch { }
       await new Promise((res) => setTimeout(res, 800));
     }
   }
-  let drawnTab = null;
+  // what's on screen is only redrawn when its data changed (this updates every 0.8 s): rebuilding the whole
+  // page each time closed open dropdowns, wiped the channel box while typing and made big lists slow
+  const busyIn = (box) => { const a = document.activeElement; return userBusy(box) || !!(a && box.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && /^(text|search|number|password)$/.test(a.type)))); };
+  let topKey = "";
   function draw() {
     if (!T) return;
     // ---- top: connection + live controls (always visible)
+    const k = JSON.stringify([T.connected, T.status, T.channel, T.paused, T.queue, T.now, T.volume, T.hotkeys, T.spotlight, T.download, T.dl_pct]);
+    if (k !== topKey && !busyIn(top)) { topKey = k; drawTop(); }
+    drawBody();
+  }
+  function drawTop() {
     const chIn = h("input", { type: "text", value: T.channel, placeholder: "your channel", style: { width: "14em" }, disabled: T.connected });
     chIn.addEventListener("keydown", (e) => e.key === "Enter" && tact("tts.connect", { channel: chIn.value }));
     const dot = T.status.startsWith("Connected") ? "ok" : /^(Connecting|Lost)/.test(T.status) ? "warn" : /^Twitch says/.test(T.status) ? "bad" : "";
@@ -1640,7 +1729,6 @@ PAGES.tts = (el) => {
     vol.onchange = () => tact("tts.volume", { v: +vol.value });
     vol.oninput = () => { vl.textContent = vol.value + "%"; };
     const vl = h("span", { class: "muted small", style: { width: "3em" } }, T.volume + "%");
-    if (document.activeElement === chIn || top.contains(document.activeElement) && document.activeElement.type === "range") return drawBody();
     fill(top,
       h("div", { class: "row", style: { margin: 0 } },
         h("b", {}, "Twitch channel"), chIn,
@@ -1657,134 +1745,201 @@ PAGES.tts = (el) => {
         h("span", { class: "grow" }),
         T.hotkeys ? h("a", { class: "small", onclick: async () => { const ST = await get("/api/tts/settings").catch(() => null); if (ST) hotkeysModal(ST, () => poll1()); }, title: "Keyboard shortcuts that work anywhere, even in a game - click to change them" }, T.hotkeys) : null,
         h("span", { class: "muted small", style: { marginLeft: "14px" } }, "Volume"), vol, vl));
-    drawBody();
   }
-  // typing in a search box redraws the list straight away (other redraws wait while the box has focus),
-  // and puts the cursor back at the end of the new box
-  let typing = false;
-  function retype() {
-    typing = true; drawnTab = null;
-    try { drawBody(); } finally { typing = false; }
-    const box = body.querySelector(".vsearch");
-    if (box) { box.focus(); const n = box.value.length; try { box.setSelectionRange(n, n); } catch {} }
-  }
+
+  // ---- the tabs: each one's frame is built once, then only the parts that changed are redrawn
+  const tabsBar = h("div", { class: "itabs" });
+  let drawnTab = null, tabsKey = "", F = null;
+  const rowsL = new Map(), rowsV = new Map(), rowsU = new Map();
   function drawBody() {
     const TABS = [["live", "Live chat"], ["voices", `Voices (${T.pack.length})`], ["viewers", `Viewers (${T.viewers.length})`], ["settings", "Settings"]];
-    const bar = h("div", { class: "itabs" }, TABS.map(([k, l]) => h("button", { class: "tab" + (tab === k ? " on" : ""), onclick: () => { tab = k; store.set("ttsTab", k); drawnTab = null; drawBody(); } }, l)));
-    if (tab === "settings") { if (drawnTab !== "settings") { fill(body, bar); ttsSettingsView(body); drawnTab = "settings"; } return; }
-    if (tab === "live") {
-      // keep the log element (and its scroll) between updates
-      const atEnd = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
-      fill(logBox, log.length ? log.map((x) => x.kind === "chat"
-        ? h("div", { class: "msg" }, h("span", { class: "vk" }, x.voice), h("b", {}, x.name), ": ", x.text, x.left ? h("span", { class: "muted small", title: "Left out as emotes" }, "  (left out: " + x.left + ")") : null)
-        : h("div", { class: "msg sys " + x.kind }, x.text)) : h("div", { class: "empty-note" }, "Chat shows here once you connect. Try it below without going live."));
-      if (atEnd) logBox.scrollTop = logBox.scrollHeight;
-      if (drawnTab === "live") { fill(body.firstChild, ...bar.childNodes); return; }
-      const user = h("input", { type: "text", value: store.get("ttsUser", "testviewer"), style: { width: "9em" }, title: "Pretend to be this viewer" });
-      const msg = h("input", { type: "text", placeholder: "a chat message, or a command like !voice 3", style: { flex: 1 } });
-      const send = () => { if (!msg.value.trim()) return; store.set("ttsUser", user.value); tact("tts.test", { user: user.value, text: msg.value }); if (!msg.value.startsWith("!")) msg.value = ""; };
-      msg.addEventListener("keydown", (e) => e.key === "Enter" && send());
-      const tog = h("input", { type: "checkbox" }); tog.checked = T.collect; tog.onchange = () => tact("tts.collect", { on: tog.checked });
-      fill(body, bar, h("div", { class: "card livecard" }, logBox,
+    const tk = JSON.stringify([tab, TABS]);
+    if (tk !== tabsKey) {
+      tabsKey = tk;
+      fill(tabsBar, TABS.map(([k, l]) => h("button", { class: "tab" + (tab === k ? " on" : ""), onclick: () => { if (tab === k) return; tab = k; store.set("ttsTab", k); drawBody(); } }, l)));
+    }
+    if (drawnTab !== tab) {
+      drawnTab = tab;
+      F = null;
+      if (tab === "settings") { fill(body, tabsBar); ttsSettingsView(body); return; }
+      F = { live: liveFrame, voices: voicesFrame, viewers: viewersFrame }[tab]();
+      fill(body, tabsBar, F.root);
+    }
+    if (F) F.update();
+  }
+
+  // ---- Live chat
+  function liveFrame() {
+    const user = h("input", { type: "text", value: store.get("ttsUser", "testviewer"), style: { width: "9em" }, title: "Pretend to be this viewer" });
+    const msg = h("input", { type: "text", placeholder: "a chat message, or a command like !voice 3", style: { flex: 1 } });
+    const send = () => { if (!msg.value.trim()) return; store.set("ttsUser", user.value); tact("tts.test", { user: user.value, text: msg.value }); if (!msg.value.startsWith("!")) msg.value = ""; };
+    msg.addEventListener("keydown", (e) => e.key === "Enter" && send());
+    const tog = h("input", { type: "checkbox" }); tog.checked = T.collect; tog.onchange = () => tact("tts.collect", { on: tog.checked });
+    const empty = h("div", { class: "empty-note" }, "Chat shows here once you connect. Try it below without going live.");
+    const line = (x) => x.kind === "chat"
+      ? h("div", { class: "msg" }, h("span", { class: "vk" }, x.voice), h("b", {}, x.name), ": ", x.text, x.left ? h("span", { class: "muted small", title: "Left out as emotes" }, "  (left out: " + x.left + ")") : null)
+      : h("div", { class: "msg sys " + x.kind }, x.text);
+    let first = true;
+    return {
+      root: h("div", { class: "card livecard" }, logBox,
         h("div", { class: "row" }, h("span", { class: "muted" }, "Try it:"), user, msg, h("button", { class: "btn primary", onclick: send }, "Send")),
         h("div", { class: "row muted small" }, h("label", { class: "toggle" }, tog, h("span", { class: "sw" }), "Gather the clips viewers make after each stream", h("span", { class: "muted", title: "Checked when Chat TTS disconnects and when Chimpanzee opens - not every few minutes. A stream that crashed and restarted counts as one." }, " ⓘ")),
-          h("button", { class: "ghost small", onclick: () => { tact("tts.review"); toast("Looking at your recent streams…"); } }, "Gather & review now…"))));
-      logBox.scrollTop = logBox.scrollHeight;
-    } else if (tab === "voices") {
-      if (!typing && document.activeElement && document.activeElement.classList.contains("vsearch")) return;
-      const search = h("input", { type: "search", class: "vsearch", value: q, placeholder: "Search voices", style: { width: "13em" } });
-      search.oninput = () => { q = search.value; retype(); };
+          h("button", { class: "ghost small", onclick: () => { tact("tts.review"); toast("Looking at your recent streams…"); } }, "Gather & review now…"))),
+      update() {
+        // new lines are added at the bottom (the old ones stay as they are), following along if it was at the end
+        const atEnd = first || logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
+        placeRows(logBox, log.length ? keyedRows(rowsL, log.map((x) => [x.n, "", () => line(x)])) : [empty]);
+        if (atEnd) logBox.scrollTop = logBox.scrollHeight;
+        if (tog.checked !== T.collect && document.activeElement !== tog) tog.checked = T.collect;
+        first = false;
+      },
+    };
+  }
+
+  // ---- Voices
+  async function copyForViewers() {
+    const r = await act("pack.copy");
+    if (!r || r.text == null) return;
+    try { await navigator.clipboard.writeText(r.text); toast(`Copied ${r.count} voice${r.count === 1 ? "" : "s"} - paste it into a Twitch panel or chat`, 4000); }
+    catch { toast("Couldn't copy"); }
+  }
+  function voicesFrame() {
+    const search = h("input", { type: "search", class: "vsearch", value: q, placeholder: "Search voices", style: { width: "13em" } });
+    search.oninput = () => { q = search.value; update(); };
+    const chips = h("div", { class: "chips" });
+    const tbody = h("tbody");
+    let chipsKey = "";
+    const WHO = { subs: "subs", trusted: "trusted" };
+    const row = (v) => h("tr", { class: v.disabled ? "off" : "" },
+      h("td", { class: "muted" }, v.num), h("td", {}, h("b", {}, v.name), v.default ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "★ default") : null, v.backup ? h("span", { class: "pill", style: { marginLeft: "6px" } }, "backup") : null,
+        WHO[v.who] ? h("span", { class: "pill warn", style: { marginLeft: "6px" }, title: v.who === "subs" ? "Only subs, VIPs and mods can pick it" : "Only trusted viewers and mods can pick it" }, "🔒 " + WHO[v.who]) : null,
+        v.only.length ? h("span", { class: "pill", style: { marginLeft: "6px" }, title: "Exclusive to " + v.only.join(", ") }, "👤 " + v.only.join(", ")) : null),
+      h("td", { title: v.label }, v.label),
+      h("td", { class: "muted small" }, v.gain !== 100 ? `${v.gain}%` : ""),
+      h("td", { class: "muted small", title: v.notes.join(" · ") }, v.disabled ? "switched off" : v.notes.join(" · ")),
+      h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
+        h("button", { class: "ghost small", title: "Hear it", onclick: () => tact("tts.preview", { name: v.name }) }, "▶"),
+        h("button", { class: "ghost small", title: "Edit name, speed, pitch, volume and who can use it", onclick: () => editVoiceModal({ name: v.name }, () => poll1()) }, "✏"),
+        h("button", { class: "ghost small", title: "Move up", onclick: async () => { await act("pack.move", { name: v.name, d: -1 }); poll1(); } }, "▲"),
+        h("button", { class: "ghost small", title: "Move down", onclick: async () => { await act("pack.move", { name: v.name, d: 1 }); poll1(); } }, "▼"),
+        h("button", { class: "ghost small", disabled: v.backup, title: "Make it the backup voice (used when a voice fails)", onclick: async () => { await act("pack.backup", { name: v.name }); poll1(); } }, "B"),
+        h("button", { class: "ghost small", disabled: v.default, title: "The voice everyone gets until they pick one", onclick: () => tact("tts.default", { name: v.name }) }, "★"),
+        h("button", { class: "ghost small", title: v.disabled ? "Switch it back on" : "Switch it off for now (viewers can't pick it)", onclick: () => tact("tts.disable", { name: v.name }) }, v.disabled ? "On" : "Off"),
+        h("button", { class: "ghost small", title: "Remove from the list for good", onclick: async () => { if (await ask("Remove for good?", `'${v.name}' is removed from your list. Viewers using it go back to the default.`, "Remove")) { await act("pack.delete", { name: v.name }); poll1(); } } }, "🗑")));
+    const nothingTd = h("td", { colspan: 6, class: "muted empty-cell" }), nothing = h("tr", {}, nothingTd);
+    function update() {
       const kinds = [...new Set(T.pack.map((v) => v.kind))];
       const cat = kinds.includes(vcat) ? vcat : "";
-      const rows = T.pack.filter((v) => (!cat || v.kind === cat) && (!q || `${v.num} ${v.name} ${v.label} ${v.kind}`.toLowerCase().includes(q.toLowerCase())));
-      const WHO = { subs: "subs", trusted: "trusted" };
-      const row = (v) => h("tr", { class: v.disabled ? "off" : "" },
-        h("td", { class: "muted" }, v.num), h("td", {}, h("b", {}, v.name), v.default ? h("span", { class: "pill ok", style: { marginLeft: "6px" } }, "★ default") : null, v.backup ? h("span", { class: "pill", style: { marginLeft: "6px" } }, "backup") : null,
-          WHO[v.who] ? h("span", { class: "pill warn", style: { marginLeft: "6px" }, title: v.who === "subs" ? "Only subs, VIPs and mods can pick it" : "Only trusted viewers and mods can pick it" }, "🔒 " + WHO[v.who]) : null,
-          v.only.length ? h("span", { class: "pill", style: { marginLeft: "6px" }, title: "Exclusive to " + v.only.join(", ") }, "👤 " + v.only.join(", ")) : null),
-        h("td", { title: v.label }, v.label),
-        h("td", { class: "muted small" }, v.gain !== 100 ? `${v.gain}%` : ""),
-        h("td", { class: "muted small", title: v.notes.join(" · ") }, v.disabled ? "switched off" : v.notes.join(" · ")),
-        h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
-          h("button", { class: "ghost small", title: "Hear it", onclick: () => tact("tts.preview", { name: v.name }) }, "▶"),
-          h("button", { class: "ghost small", title: "Edit name, speed, pitch, volume and who can use it", onclick: () => editVoiceModal({ name: v.name }, () => poll1()) }, "✏"),
-          h("button", { class: "ghost small", title: "Move up", onclick: async () => { await act("pack.move", { name: v.name, d: -1 }); poll1(); } }, "▲"),
-          h("button", { class: "ghost small", title: "Move down", onclick: async () => { await act("pack.move", { name: v.name, d: 1 }); poll1(); } }, "▼"),
-          h("button", { class: "ghost small", disabled: v.backup, title: "Make it the backup voice (used when a voice fails)", onclick: async () => { await act("pack.backup", { name: v.name }); poll1(); } }, "B"),
-          h("button", { class: "ghost small", disabled: v.default, title: "The voice everyone gets until they pick one", onclick: () => tact("tts.default", { name: v.name }) }, "★"),
-          h("button", { class: "ghost small", title: v.disabled ? "Switch it back on" : "Switch it off for now (viewers can't pick it)", onclick: () => tact("tts.disable", { name: v.name }) }, v.disabled ? "On" : "Off"),
-          h("button", { class: "ghost small", title: "Remove from the list for good", onclick: async () => { if (await ask("Remove for good?", `'${v.name}' is removed from your list. Viewers using it go back to the default.`, "Remove")) { await act("pack.delete", { name: v.name }); poll1(); } } }, "🗑")));
+      const ck = JSON.stringify([cat, kinds.map((k) => [k, T.pack.filter((v) => v.kind === k).length]), T.pack.length]);
+      if (ck !== chipsKey) {
+        chipsKey = ck;
+        fill(chips, [["", `All (${T.pack.length})`], ...kinds.map((k) => [k, `${k.replace(/^Offline \((.*)\)$/, "$1").replace(/^Online \(Microsoft\)$/, "Online")} (${T.pack.filter((v) => v.kind === k).length})`])].map(([k, l]) =>
+          h("button", { class: "chip" + (cat === k ? " on" : ""), onclick: () => { vcat = k; store.set("ttsVcat", k); update(); } }, l)));
+      }
+      const ql = q.toLowerCase();
+      const rows = T.pack.filter((v) => (!cat || v.kind === cat) && (!q || `${v.num} ${v.name} ${v.label} ${v.kind}`.toLowerCase().includes(ql)));
       const groups = cat ? [[cat, rows]] : kinds.map((k) => [k, rows.filter((v) => v.kind === k)]).filter(([, r]) => r.length);
-      fill(body, bar, h("div", { class: "card" },
+      const list = groups.flatMap(([k, r]) => [cat ? null : ["g:" + k, String(r.length), () => h("tr", { class: "group" }, h("td", { colspan: 6 }, `${k} · ${r.length}`))],
+        ...r.map((v) => ["v:" + v.name, JSON.stringify(v), () => row(v)])]).filter(Boolean);
+      nothingTd.textContent = T.pack.length ? "No voices match." : "No voices yet - add some with + Add voices…";
+      placeRows(tbody, list.length ? keyedRows(rowsV, list) : [nothing]);
+    }
+    return {
+      root: h("div", { class: "card" },
         h("div", { class: "row" }, h("span", { class: "muted" }, "Viewers pick one by typing  !voice 3  or  !voice heart"), h("span", { class: "grow" }), search,
-          h("button", { class: "btn primary", onclick: () => libraryModal(() => { drawnTab = null; poll1(); }) }, "+ Add voices…"),
-          h("button", { class: "ghost", onclick: () => customVoicesModal(() => { drawnTab = null; poll1(); }) }, "🎙 My own voices…"),
-          h("select", { class: "ghost", onchange: async (e) => { const v = e.target.value; e.target.value = "";
-            if (v === "copy") { await act("pack.copy"); toast("Copied - paste it in chat or a panel"); }
-            else if (v === "export") { const r = await act("pack.export"); if (r && r.path && await ask("Voice list saved", `${r.count} voices saved to\n${r.path}`, "Show in folder", "OK")) act("pack.show_file", { path: r.path }); }
-            else if (v === "similar") { store.set("testsWhich", "similar"); go("tests"); }
-            else if (v === "reset" && await ask("Reset to the starter voices?", "Your list goes back to the starter voices. Viewers keep their voice if it's still there.", "Reset")) { await act("pack.reset"); poll1(); } } },
-            h("option", { value: "" }, "More ▾"), h("option", { value: "copy" }, "Copy list for viewers"), h("option", { value: "export" }, "Export list…"),
-            h("option", { value: "similar" }, "Find voices that sound the same…"), h("option", { value: "reset" }, "Reset to the starter voices…"))),
-        h("div", { class: "chips" }, [["", `All (${T.pack.length})`], ...kinds.map((k) => [k, `${k.replace(/^Offline \((.*)\)$/, "$1").replace(/^Online \(Microsoft\)$/, "Online")} (${T.pack.filter((v) => v.kind === k).length})`])].map(([k, l]) =>
-          h("button", { class: "chip" + (cat === k ? " on" : ""), onclick: () => { vcat = k; store.set("ttsVcat", k); drawnTab = null; drawBody(); } }, l))),
+          h("button", { class: "btn primary", onclick: () => libraryModal(() => poll1()) }, "+ Add voices…"),
+          h("button", { class: "ghost", onclick: () => customVoicesModal(() => poll1()) }, "🎙 My own voices…"),
+          h("button", { class: "ghost", title: "Copy the list (numbers and names) to paste into a Twitch panel or chat. Switched-off and exclusive voices are left out.", onclick: copyForViewers }, "📋 Copy list for viewers")),
+        chips,
         h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 360px)" } }, h("table", { class: "vtable" },
           h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Voice"), h("th", { title: "This voice's own volume" }, "Vol"), h("th", {}, ""), h("th", {}, ""))),
-          h("tbody", {}, groups.flatMap(([k, r]) => [cat ? null : h("tr", { class: "group" }, h("td", { colspan: 6 }, `${k} · ${r.length}`)), ...r.map(row)]))))));
-    } else {
-      if (!typing && document.activeElement && (document.activeElement.classList.contains("vsearch") || document.activeElement.type === "range")) return;
-      const search = h("input", { type: "search", class: "vsearch", value: vq, placeholder: "Search viewers", style: { width: "13em" } });
-      search.oninput = () => { vq = search.value; retype(); };
-      const vact = async (a, args) => { await act(a, args); poll1(); };
-      const BADGE = { broadcaster: ["🎥", "Broadcaster"], mod: ["🗡", "Mod"], vip: ["💎", "VIP"], sub: ["⭐", "Sub"] };
-      const list = T.viewers.filter((u) => !vq || `${u.user} ${u.display} ${u.voice}`.toLowerCase().includes(vq.toLowerCase()));
-      const muteSel = (u) => h("select", { class: "small", title: "Mute for a while", onchange: async (e) => { const v = e.target.value; e.target.value = "";
-          if (v === "always") await act("tts.flag", { flag: "muted", user: u.user, on: true });
-          else if (v) await act("tts.v.mute", { user: u.user, mins: +v });
-          poll1(); } },
-        h("option", { value: "" }, u.short_mute || u.status.includes("muted") ? "🔇 Muted ▾" : "🔇 Mute ▾"),
-        h("option", { value: "10" }, "for 10 minutes"), h("option", { value: "60" }, "for 1 hour"), h("option", { value: "-1" }, "for this stream"),
-        h("option", { value: "always" }, "until I unmute them"), u.short_mute || u.status.includes("muted") ? h("option", { value: "0" }, "Unmute") : null);
-      const more = (u) => h("select", { class: "small", onchange: async (e) => { const v = e.target.value; e.target.value = "";
-          if (v === "exclusive") exclusiveModal(u, T, () => poll1());
-          else if (v === "history") historyModal(u);
-          else if (v === "spot") vact("tts.flag", { flag: "spotlight", user: u.user, on: !u.status.includes("spotlight") });
-          else if (v === "trust") vact("tts.v.trust", { user: u.user, on: !u.trusted });
-          else if (v === "reset") vact("tts.v.reset", { user: u.user });
-          else if (v === "forget" && await ask("Forget this viewer?", `${u.user}'s voice, volume, mutes and history are cleared.`, "Forget")) vact("tts.v.forget", { user: u.user }); } },
-        h("option", { value: "" }, "More ▾"), h("option", { value: "exclusive" }, "🔒 Give them an exclusive voice…"),
-        h("option", { value: "spot" }, u.status.includes("spotlight") ? "⭐ Out of the spotlight" : "⭐ Spotlight (only they're read)"),
-        h("option", { value: "trust" }, u.trusted ? "Not trusted any more" : "✓ Trusted (can use trusted-only voices)"),
-        h("option", { value: "history" }, "🕘 Voice history…"), h("option", { value: "reset" }, "Back to the default voice"), h("option", { value: "forget" }, "Forget this viewer…"));
-      const vol = (u) => { const r = h("input", { type: "range", min: 0, max: 200, step: 10, value: u.volume, class: "vvol", title: "This viewer's volume (100% = normal)" });
-        const l = h("span", { class: "muted small vvl" }, u.volume + "%"); r.oninput = () => l.textContent = r.value + "%"; r.onchange = () => vact("tts.v.volume", { user: u.user, v: +r.value });
-        return h("span", { class: "row", style: { margin: 0, flexWrap: "nowrap", gap: "4px" } }, r, l); };
-      const pills = (u) => [u.status.includes("muted") ? h("span", { class: "pill bad" }, "muted") : null, u.short_mute ? h("span", { class: "pill bad" }, "muted · " + u.short_mute) : null,
-        u.status.includes("locked") ? h("span", { class: "pill warn", title: "Can't change their own voice" }, "🔒 locked") : null,
-        u.status.includes("spotlight") ? h("span", { class: "pill warn" }, "⭐ spotlight") : null, u.trusted ? h("span", { class: "pill ok" }, "trusted") : null,
-        u.exclusive ? h("span", { class: "pill" }, "exclusive voice") : null];
-      fill(body, bar, h("div", { class: "card" },
+          tbody))),
+      update,
+    };
+  }
+
+  // ---- Viewers
+  function viewersFrame() {
+    const search = h("input", { type: "search", class: "vsearch", value: vq, placeholder: "Search viewers", style: { width: "13em" } });
+    search.oninput = () => { vq = search.value; update(); };
+    const vact = async (a, args) => { await act(a, args); poll1(); };
+    const BADGE = { broadcaster: ["🎥", "Broadcaster"], mod: ["🗡", "Mod"], vip: ["💎", "VIP"], sub: ["⭐", "Sub"] };
+    // their voice: the full list of voices is only put in when it's opened - a list of every voice in every
+    // viewer's row was most of what made this page slow
+    const voiceSel = (u) => {
+      const s = h("select", { onchange: (e) => tact("tts.viewer", { user: u.user, voice: e.target.value }) },
+        h("option", { value: "", selected: !u.voice }, `(default: ${T.default})`),
+        packBy[u.voice] ? h("option", { value: u.voice, selected: true }, `#${packBy[u.voice].num} ${u.voice}`) : null);
+      const all = () => {
+        if (s._ps === packSig) return;
+        s._ps = packSig;
+        const val = s.value;
+        s.replaceChildren(h("option", { value: "" }, `(default: ${T.default})`),
+          ...T.pack.filter((v) => !v.disabled || v.name === u.voice).map((v) => h("option", { value: v.name }, `#${v.num} ${v.name}`)));
+        s.value = val;
+      };
+      for (const ev of ["pointerdown", "focus", "keydown"]) s.addEventListener(ev, all);
+      return s;
+    };
+    const muteSel = (u) => h("select", { class: "small", title: "Mute for a while", onchange: async (e) => { const v = e.target.value; e.target.value = "";
+        if (v === "always") await act("tts.flag", { flag: "muted", user: u.user, on: true });
+        else if (v) await act("tts.v.mute", { user: u.user, mins: +v });
+        poll1(); } },
+      h("option", { value: "" }, u.short_mute || u.status.includes("muted") ? "🔇 Muted ▾" : "🔇 Mute ▾"),
+      h("option", { value: "10" }, "for 10 minutes"), h("option", { value: "60" }, "for 1 hour"), h("option", { value: "-1" }, "for this stream"),
+      h("option", { value: "always" }, "until I unmute them"), u.short_mute || u.status.includes("muted") ? h("option", { value: "0" }, "Unmute") : null);
+    const more = (u) => h("select", { class: "small", onchange: async (e) => { const v = e.target.value; e.target.value = "";
+        if (v === "exclusive") exclusiveModal(u, T, () => poll1());
+        else if (v === "history") historyModal(u);
+        else if (v === "spot") vact("tts.flag", { flag: "spotlight", user: u.user, on: !u.status.includes("spotlight") });
+        else if (v === "trust") vact("tts.v.trust", { user: u.user, on: !u.trusted });
+        else if (v === "reset") vact("tts.v.reset", { user: u.user });
+        else if (v === "forget" && await ask("Forget this viewer?", `${u.user}'s voice, volume, mutes and history are cleared.`, "Forget")) vact("tts.v.forget", { user: u.user }); } },
+      h("option", { value: "" }, "More ▾"), h("option", { value: "exclusive" }, "🔒 Give them an exclusive voice…"),
+      h("option", { value: "spot" }, u.status.includes("spotlight") ? "⭐ Out of the spotlight" : "⭐ Spotlight (only they're read)"),
+      h("option", { value: "trust" }, u.trusted ? "Not trusted any more" : "✓ Trusted (can use trusted-only voices)"),
+      h("option", { value: "history" }, "🕘 Voice history…"), h("option", { value: "reset" }, "Back to the default voice"), h("option", { value: "forget" }, "Forget this viewer…"));
+    const vol = (u) => { const r = h("input", { type: "range", min: 0, max: 200, step: 10, value: u.volume, class: "vvol", title: "This viewer's volume (100% = normal)" });
+      const l = h("span", { class: "muted small vvl" }, u.volume + "%"); r.oninput = () => l.textContent = r.value + "%"; r.onchange = () => vact("tts.v.volume", { user: u.user, v: +r.value });
+      return h("span", { class: "row", style: { margin: 0, flexWrap: "nowrap", gap: "4px" } }, r, l); };
+    const pills = (u) => [u.status.includes("muted") ? h("span", { class: "pill bad" }, "muted") : null, u.short_mute ? h("span", { class: "pill bad" }, "muted · " + u.short_mute) : null,
+      u.status.includes("locked") ? h("span", { class: "pill warn", title: "Can't change their own voice" }, "🔒 locked") : null,
+      u.status.includes("spotlight") ? h("span", { class: "pill warn" }, "⭐ spotlight") : null, u.trusted ? h("span", { class: "pill ok" }, "trusted") : null,
+      u.exclusive ? h("span", { class: "pill" }, "exclusive voice") : null];
+    const row = (u) => h("tr", { class: u.status.includes("muted") || u.short_mute ? "off" : "" },
+      h("td", { title: u.seen ? "Last seen " + u.seen : "" }, (u.badges || []).map((b) => BADGE[b] ? h("span", { class: "badge-i", title: BADGE[b][1] }, BADGE[b][0]) : null), h("b", {}, u.display || u.user),
+        u.seen ? h("div", { class: "muted small" }, "seen " + u.seen) : null),
+      h("td", {}, voiceSel(u)),
+      h("td", {}, vol(u)),
+      h("td", { class: "vpills" }, pills(u)),
+      h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } }, muteSel(u),
+        h("button", { class: "ghost small", title: u.status.includes("locked") ? "Let them change their own voice again" : "Stop them changing their own voice (mods: !lock name)", onclick: () => vact("tts.v.lock", { user: u.user, on: !u.status.includes("locked") }) }, u.status.includes("locked") ? "🔓 Unlock" : "🔒 Lock"),
+        more(u)));
+    const trustedBtn = h("button", { class: "ghost", onclick: () => trustedModal(T, () => poll1()) });
+    const tbody = h("tbody");
+    const table = h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 330px)" } }, h("table", { class: "viewers" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Viewer"), h("th", {}, "Voice"), h("th", {}, "Volume"), h("th", {}, ""), h("th", {}, ""))), tbody));
+    const empty = h("div", { class: "empty-note" });
+    function update() {
+      trustedBtn.textContent = `Trusted viewers (${T.trusted.length})…`;
+      const ql = vq.toLowerCase();
+      const list = T.viewers.filter((u) => !vq || `${u.user} ${u.display} ${u.voice}`.toLowerCase().includes(ql));
+      table.classList.toggle("hidden", !list.length);
+      empty.classList.toggle("hidden", !!list.length);
+      empty.textContent = vq ? "Nobody matches." : "Viewers show up here once they pick a voice with !voice, or when you add one.";
+      placeRows(tbody, keyedRows(rowsU, list.map((u) => ["u:" + u.user, JSON.stringify([u, T.default, packBy[u.voice] ? packBy[u.voice].num : 0]), () => row(u)])));
+    }
+    return {
+      root: h("div", { class: "card" },
         h("div", { class: "row" }, h("span", { class: "muted" }, "Who picked which voice. Everyone else gets the default voice."), h("span", { class: "grow" }), search,
           h("button", { class: "btn primary", onclick: () => addViewerModal(T, () => poll1()) }, "+ Add viewer…"),
-          h("button", { class: "ghost", onclick: () => trustedModal(T, () => poll1()) }, `Trusted viewers (${T.trusted.length})…`),
-          h("button", { class: "ghost", title: "Copy everyone's voices, to paste into another copy of Chat TTS", onclick: async () => { const r = await act("tts.viewers_export"); if (r) { copyText(r.text); toast(`Copied ${r.count} viewers' voices`); } } }, "📋 Copy"),
-          h("button", { class: "ghost", onclick: () => viewersImportModal(() => poll1()) }, "📥 Paste…")),
-        list.length ? h("div", { class: "table-wrap", style: { maxHeight: "calc(100vh - 330px)" } }, h("table", { class: "viewers" },
-          h("thead", {}, h("tr", {}, h("th", {}, "Viewer"), h("th", {}, "Voice"), h("th", {}, "Volume"), h("th", {}, ""), h("th", {}, ""))),
-          h("tbody", {}, list.map((u) => h("tr", { class: u.status.includes("muted") || u.short_mute ? "off" : "" },
-            h("td", { title: u.seen ? "Last seen " + u.seen : "" }, (u.badges || []).map((b) => BADGE[b] ? h("span", { class: "badge-i", title: BADGE[b][1] }, BADGE[b][0]) : null), h("b", {}, u.display || u.user),
-              u.seen ? h("div", { class: "muted small" }, "seen " + u.seen) : null),
-            h("td", {}, h("select", { onchange: (e) => tact("tts.viewer", { user: u.user, voice: e.target.value }) },
-              h("option", { value: "", selected: !u.voice }, `(default: ${T.default})`), T.pack.filter((v) => !v.disabled || v.name === u.voice).map((v) => h("option", { value: v.name, selected: v.name === u.voice }, `#${v.num} ${v.name}`)))),
-            h("td", {}, vol(u)),
-            h("td", { class: "vpills" }, pills(u)),
-            h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } }, muteSel(u),
-              h("button", { class: "ghost small", title: u.status.includes("locked") ? "Let them change their own voice again" : "Stop them changing their own voice (mods: !lock name)", onclick: () => vact("tts.v.lock", { user: u.user, on: !u.status.includes("locked") }) }, u.status.includes("locked") ? "🔓 Unlock" : "🔒 Lock"),
-              more(u)))))))
-          : h("div", { class: "empty-note" }, vq ? "Nobody matches." : "Viewers show up here once they pick a voice with !voice, or when you add one."),
-        h("div", { class: "muted small", style: { marginTop: "8px" } }, "Locked = can't change their own voice · Muted = never read · Spotlight = while anyone is spotlighted, only they're read · Trusted = can use trusted-only voices. Mods can type !mute, !lock, !spotlight and !setvoice.")));
-    }
-    drawnTab = tab;
+          trustedBtn,
+          h("button", { class: "ghost", title: "Copy who uses which voice, plus locks, mutes, trusted viewers and volumes - to move them to another PC or copy of Chat TTS", onclick: async () => { const r = await act("tts.viewers_export"); if (!r) return; try { await navigator.clipboard.writeText(r.text); toast(`Copied ${r.count} viewers' voices`); } catch { toast("Couldn't copy"); } } }, "📋 Copy"),
+          h("button", { class: "ghost", title: "Paste viewers' voices copied with 📋 Copy (here or on another PC)", onclick: () => viewersImportModal(() => poll1()) }, "📥 Paste…")),
+        table, empty,
+        h("div", { class: "muted small", style: { marginTop: "8px" } }, "Locked = can't change their own voice · Muted = never read · Spotlight = while anyone is spotlighted, only they're read · Trusted = can use trusted-only voices. Mods can type !mute, !lock, !spotlight and !setvoice.")),
+      update,
+    };
   }
   poll();
   return () => { alive = false; };
@@ -1802,10 +1957,14 @@ PAGES.tests = (el) => {
   const wrap = h("div", { class: "tests" }); el.append(wrap);
   const nav = h("div", { class: "tnav" }), main = h("div", { class: "card tmain" });
   wrap.append(nav, main);
-  async function load() {
+  let lastLoad = "";
+  async function load(quiet) {
     const q = new URLSearchParams({ which, pid, people, same });
     const r = await get("/api/tests?" + q).catch(() => null);
     if (!r) return;
+    const k = which + JSON.stringify(r);
+    if (quiet && k === lastLoad && D) return;
+    lastLoad = k;
     D = r[which]; SUM = r.summary || {};
     if (D && D.pid) pid = D.pid;
     draw();
@@ -2030,8 +2189,9 @@ PAGES.tests = (el) => {
       V.checked && !V.groups.length ? h("div", { class: "empty-note" }, "None of your voices sound alike at this setting.") : h("div", { class: "sgroups" }, groups));
   }
 
-  const off = onSnap(() => load());
-  (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1200)); if (D && D.running) load(); } })();
+  // live updates: only redrawn when something changed (and not while a slider is held or a box typed in)
+  const off = onSnap(() => load(true));
+  (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1200)); if (D && D.running && !userBusy(wrap)) load(true); } })();
   load();
   return () => { alive = false; off(); if (watch) watch.player.clear(); };
 };
@@ -2228,9 +2388,11 @@ PAGES.review = (el) => {
     const subOf = (p) => [p.by && `clipped by ${p.by}`, p.views && `${p.views} views`, p.game, fmt(p.dur).replace(/\.\d$/, "")].filter(Boolean).join(" · ") +
       (p.reel ? (p.stale ? " · changed - the reel is being made again" : "") : p.captions === "done" ? " · live preview - the reel isn't made yet" : " · reel not made yet");
 
-    async function load() {
-      R = await get("/api/review/stream?sid=" + encodeURIComponent(sid0 || "")).catch(() => null);
-      if (!R || !host.isConnected) return;
+    async function load(quiet) {
+      const r = await get("/api/review/stream?sid=" + encodeURIComponent(sid0 || "")).catch(() => null);
+      if (!r || !host.isConnected) return;
+      if (quiet && R && JSON.stringify(r) === JSON.stringify(R)) return;     // a live update with nothing new
+      R = r;
       sid0 = R.sid || sid0;
       if (!acc) acc = new Set(R.accounts.filter((a) => a.on).map((a) => a.id));
       draw();
@@ -2359,7 +2521,7 @@ PAGES.review = (el) => {
       else player.key(e);
     };
     document.addEventListener("keydown", keys);
-    const off = onSnap(() => load());
+    const off = onSnap(() => load(true));
     load();
     return () => { off(); document.removeEventListener("keydown", keys); if (remakePid) remakeNow(); lookSeq++; player.clear(); still.remove(); };
   }
@@ -2381,10 +2543,14 @@ PAGES.review = (el) => {
       if (!vid && VODLIST[0]) vid = "";
       draw();
     }
-    async function load(withGraph) {
+    let lastV = "";
+    async function load(withGraph, quiet) {
       if (!vid) { draw(); return; }
       const r = await get(`/api/review/vod?vid=${vid}&graph=${withGraph || !graph ? 1 : 0}`).catch(() => null);
-      if (!r || r.none) { V = null; draw(); return; }
+      if (!r || r.none) { V = null; lastV = ""; draw(); return; }
+      const k = vid + JSON.stringify(r);
+      if (quiet && k === lastV && V) return;      // a live update with nothing new
+      lastV = k;
       V = r; if (r.graph) graph = r.graph;
       draw();
     }
@@ -2546,7 +2712,7 @@ PAGES.review = (el) => {
       else player.key(e);
     };
     document.addEventListener("keydown", keys);
-    const off = onSnap(() => { if (vid) load(false); });
+    const off = onSnap(() => { if (vid) load(false, true); });
     loadList(); if (vid) load(true).then(() => pickItem(0));
     return () => { off(); ro.disconnect(); document.removeEventListener("keydown", keys); player.clear(); };
   }
@@ -2646,7 +2812,8 @@ PAGES.upload = (el) => {
       rows.length ? h("div", { class: "reslist" }, rows) : h("div", { class: "empty-note" }, "Nothing posted yet."));
   }
   load();
-  return onSnap(() => { /* posting states change as jobs run */ if (U) get("/api/upload").then((x) => { U = x; draw(); }); });
+  // posting states change as jobs run: redrawn when something did change
+  return onSnap(() => { if (U) get("/api/upload").then((x) => { if (x && JSON.stringify(x) !== JSON.stringify(U)) { U = x; draw(); } }).catch(() => { }); });
 };
 
 // ------------------------------------------------------------------------------------------- Look
@@ -3139,10 +3306,6 @@ function ttsSettingsView(host) {
     const groups = (T.groups || []).map(groupCard);
     fill(box,
       h("div", { class: "scols" }, groups.slice(0, 3),
-        h("div", { class: "card scard" }, h("h3", {}, h("span", { class: "sicon" }, "👥"), "Viewers' voices", h("span", { class: "muted small" }, "move them to another PC or copy of Chat TTS")),
-          h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { const r = await act("tts.viewers_export"); if (r) { copyText(r.text); toast(`Copied ${r.count} viewers' voices`); } } }, "📋 Copy them"),
-            h("button", { class: "btn", onclick: () => viewersImportModal(() => { }) }, "📥 Paste them in…")),
-          h("div", { class: "muted small" }, "Copies who uses which voice, plus locks, mutes, trusted viewers and volumes, as text you can paste anywhere.")),
         h("div", { class: "card scard" }, h("h3", {}, h("span", { class: "sicon" }, "⌨"), "Hotkeys", h("span", { class: "muted small" }, "work anywhere - even in a game")),
           T.hotkeys.map((k) => h("div", { class: "sfield" }, h("div", { class: "lbl" }, k.label), h("b", {}, k.text))),
           h("button", { class: "btn small", onclick: () => hotkeysModal(T, load) }, "Change hotkeys…")),
@@ -3173,7 +3336,7 @@ async function setupModal() {
         h("input", { type: "radio", name: "sv", checked: voice === n, onchange: () => { voice = n; draw(); } }), h("b", {}, n), h("span", { class: "muted small" }, d)))));
     else fill(m.body, h("p", {}, "You're all set! Here's what to tell your viewers:"),
       h("ul", {}, h("li", {}, "Type ", h("b", {}, "!voice 3"), " or ", h("b", {}, "!voice heart"), " to pick a voice"), h("li", {}, "Mods can type ", h("b", {}, "!skip"), ", and ", h("b", {}, "!tts off"), " / ", h("b", {}, "!tts on"))),
-      h("p", { class: "muted small" }, "OBS picks the voices up through Desktop Audio - nothing to set up. Voices → More → Copy list for viewers gives you the numbered list for a panel."),
+      h("p", { class: "muted small" }, "OBS picks the voices up through Desktop Audio - nothing to set up. Voices → 📋 Copy list for viewers gives you the numbered list for a panel."),
       h("label", { class: "toggle" }, conn, h("span", { class: "sw" }), `Connect to #${ch.value.trim().toLowerCase()} now`));
     fill(m.foot, h("span", { class: "muted small", style: { marginRight: "auto" } }, `Step ${step + 1} of 3`),
       step ? h("button", { class: "btn", onclick: () => { step--; draw(); } }, "Back") : null,
@@ -3214,7 +3377,7 @@ function customVoicesModal(after) {
   }
   fill(m.foot, h("button", { class: "btn primary", onclick: () => m.close() }, "Done"));
   load();
-  (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1000)); if (alive && C && (C.busy || /^Making a preview/.test(C.msg))) load(); } })();
+  (async () => { while (alive) { await new Promise((r) => setTimeout(r, 1000)); if (alive && C && (C.busy || /^Making a preview/.test(C.msg)) && !userBusy(m.box)) load(); } })();
 }
 
 function swapsModal(T, after) {
@@ -3254,10 +3417,25 @@ function hotkeysModal(T, after) {
 }
 
 function libraryModal(after) {
+  after = after || (() => { });
   const m = modal("Add voices", "huge");
-  let L = null, q = "", lang = 0, kind = 0, avail = 0, sel = null, timer = 0;
-  async function load() { L = await get(`/api/tts/library?q=${encodeURIComponent(q)}&lang=${lang}&kind=${kind}&avail=${avail}`).catch(() => null); if (L) draw(); }
+  let L = null, q = "", lang = 0, kind = 0, avail = 0, sel = null, timer = 0, seq = 0;
+  // the parts of the window: built once, then only the list (and the voice picked) are redrawn - redrawing the
+  // whole window also took the cursor out of the search box after each result
   const search = h("input", { type: "search", placeholder: "Search name, accent, type…", style: { flex: 1 } });
+  const filters = h("div", { class: "row", style: { margin: "0 0 8px" } }, search);
+  const cats = h("div", { class: "chips" }), info = h("div"), side = h("div", { class: "libside" });
+  const tbody = h("tbody"), count = h("div", { class: "muted small", style: { marginTop: "6px" } });
+  const trs = new Map();
+  let built = false;
+  fill(m.body, h("div", { class: "empty-note" }, h("span", { class: "spinner" }), " Loading the voices…"));
+  async function load() {
+    const n = ++seq;
+    const r = await get(`/api/tts/library?q=${encodeURIComponent(q)}&lang=${lang}&kind=${kind}&avail=${avail}`).catch(() => null);
+    if (n !== seq || !m.box.isConnected) return;      // an older search answering late
+    if (!r) { if (!built) fill(m.body, h("div", { class: "empty-note" }, "Couldn't load the voices - close this and try again.")); return; }
+    L = r; draw();
+  }
   search.oninput = () => { q = search.value; clearTimeout(timer); timer = setTimeout(load, 250); };
   async function preview(v) {
     const r = await act("lib.preview", { id: v.id });
@@ -3266,31 +3444,53 @@ function libraryModal(after) {
       if (await ask("Download it?", `${what} one-time download${r.mb ? ` (${r.mb} MB)` : ""}. Download it now?`, "Download")) act("lib.preview", { id: v.id, download: true });
     }
   }
-  function draw() {
-    const sels = h("div", { class: "row", style: { margin: "0 0 8px" } }, search,
-      h("select", { onchange: (e) => { lang = +e.target.value; load(); } }, L.langs.map((x, i) => h("option", { value: i, selected: i === lang }, x))),
-      h("select", { onchange: (e) => { avail = +e.target.value; load(); } }, L.avails.map((x, i) => h("option", { value: i, selected: i === avail }, x))));
-    const SPC = { "very light": "ok", light: "ok", instant: "ok", fast: "ok", heavier: "warn", heavy: "bad" };
-    const cats = h("div", { class: "chips" }, h("button", { class: "chip" + (kind === 0 ? " on" : ""), onclick: () => { kind = 0; load(); } }, `All kinds (${L.total})`),
-      (L.cats || []).map((c) => h("button", { class: "chip" + (kind === c.i ? " on" : ""), title: `${c.note} ${c.speed ? "· " + c.speed + ": " + c.speed_note : ""}`, onclick: () => { kind = c.i; load(); } },
-        c.type.replace(/^Offline \((.*)\)$/, "$1").replace(/^Online \(Microsoft\)$/, "Online (Microsoft)"), h("span", { class: "muted" }, ` ${c.n}`), c.mine ? h("span", { class: "pill ok", style: { marginLeft: "4px" } }, `${c.mine} in list`) : null)));
-    const C = (L.cats || []).find((c) => c.i === kind);
-    const catInfo = C ? h("div", { class: "advice" }, h("div", { style: { flex: 1 } }, h("b", {}, C.type), "  ", C.speed ? h("span", { class: "pill " + (SPC[C.speed] || "") }, C.speed) : null,
-        h("div", { class: "muted small" }, [C.note, C.speed_note].filter(Boolean).join(" · "))),
-      h("button", { class: "btn small", onclick: async () => { if (await ask(`Add every ${C.type} voice shown?`, `Adds the ${L.shown} voices shown here that aren't in your list yet. Narrow it down with search or the filters first if that's too many.`, "Add them")) { const r = await act("lib.add_all", { q, lang, kind, avail }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `+ Add all ${L.shown} shown`)) : null;
-    const rows = L.rows.map((v) => h("tr", { class: "clip" + (sel && sel.id === v.id ? " sel" : ""), onclick: () => { sel = v; draw(); }, ondblclick: () => preview(v) },
-      h("td", { style: { whiteSpace: "nowrap" } }, h("button", { class: "ghost small", title: "Hear it", onclick: (e) => { e.stopPropagation(); preview(v); } }, "▶"),
-        v.tag === "inlist" ? null : h("button", { class: "ghost small", title: "Add it now with its own name (✏ in Voices to change it later)", onclick: async (e) => { e.stopPropagation(); const r = await act("lib.add", { id: v.id }); if (r && r.name) { toast(`Added - viewers can type !voice ${r.name}`); load(); after(); } } }, "+")),
-      h("td", {}, (v.new ? "★ " : "") + v.name + (v.quality ? `  (${v.quality})` : "")), h("td", {}, v.accent), h("td", {}, v.gender), h("td", { class: "muted" }, v.type),
-      h("td", { class: v.tag === "ready" || v.tag === "online" ? "ok" : v.tag === "no" ? "bad" : "" }, v.status)));
-    const side = sel ? h("div", { class: "libside" }, h("h3", {}, sel.name), h("div", { class: "muted" }, `${sel.accent} · ${sel.gender} · ${sel.type}`),
+  const SPC = { "very light": "ok", light: "ok", instant: "ok", fast: "ok", heavier: "warn", heavy: "bad" };
+  function drawSide() {
+    if (!sel) { side.classList.add("muted"); fill(side, "Click a voice to see more. Double-click to hear it."); return; }
+    side.classList.remove("muted");
+    fill(side, h("h3", {}, sel.name), h("div", { class: "muted" }, `${sel.accent} · ${sel.gender} · ${sel.type}`),
       sel.note ? h("p", { class: "small" }, sel.note) : null, h("p", { class: "small" }, sel.status),
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => preview(sel) }, "▶ Hear it"),
         h("button", { class: "btn primary", onclick: () => editVoiceModal({ add: sel }, () => { load(); after(); }) }, "+ Add to my list")),
-      sel.people > 1 ? h("button", { class: "btn", onclick: async () => { if (await ask("Add every person?", `Add all ${sel.people} people from this pack as viewer voices?`, "Add them")) { const r = await act("lib.every_person", { id: sel.id }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `Add all ${sel.people} people`) : null)
-      : h("div", { class: "libside muted" }, "Click a voice to see more. Double-click to hear it.");
-    fill(m.body, sels, cats, catInfo, h("div", { class: "libgrid" }, h("div", { class: "table-wrap", style: { maxHeight: "60vh" } }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Voice"), h("th", {}, "Accent"), h("th", {}, "Gender"), h("th", {}, "Type"), h("th", {}, "Can I add it?"))), h("tbody", {}, rows))), side),
-      h("div", { class: "muted small", style: { marginTop: "6px" } }, `${L.shown} of ${L.total} voices${L.shown > L.rows.length ? ` (first ${L.rows.length} shown - search to narrow it down)` : ""} · ${L.pack_n} in your list`));
+      sel.people > 1 ? h("button", { class: "btn", onclick: async () => { if (await ask("Add every person?", `Add all ${sel.people} people from this pack as viewer voices?`, "Add them")) { const r = await act("lib.every_person", { id: sel.id }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `Add all ${sel.people} people`) : null);
+  }
+  function pick(v) {
+    // just the highlight and the side panel - not the whole list again
+    if (sel && trs.get(sel.id)) trs.get(sel.id).classList.remove("sel");
+    sel = v;
+    if (trs.get(v.id)) trs.get(v.id).classList.add("sel");
+    drawSide();
+  }
+  function draw() {
+    if (!built) {
+      built = true;
+      filters.append(
+        h("select", { onchange: (e) => { lang = +e.target.value; load(); } }, L.langs.map((x, i) => h("option", { value: i, selected: i === lang }, x))),
+        h("select", { onchange: (e) => { avail = +e.target.value; load(); } }, L.avails.map((x, i) => h("option", { value: i, selected: i === avail }, x))));
+      fill(m.body, filters, cats, info, h("div", { class: "libgrid" }, h("div", { class: "table-wrap", style: { maxHeight: "60vh" } }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Voice"), h("th", {}, "Accent"), h("th", {}, "Gender"), h("th", {}, "Type"), h("th", {}, "Can I add it?"))), tbody)), side), count);
+      setTimeout(() => search.focus(), 0);
+    }
+    fill(cats, h("button", { class: "chip" + (kind === 0 ? " on" : ""), onclick: () => { kind = 0; load(); } }, `All kinds (${L.total})`),
+      (L.cats || []).map((c) => h("button", { class: "chip" + (kind === c.i ? " on" : ""), title: `${c.note} ${c.speed ? "· " + c.speed + ": " + c.speed_note : ""}`, onclick: () => { kind = c.i; load(); } },
+        c.type.replace(/^Offline \((.*)\)$/, "$1").replace(/^Online \(Microsoft\)$/, "Online (Microsoft)"), h("span", { class: "muted" }, ` ${c.n}`), c.mine ? h("span", { class: "pill ok", style: { marginLeft: "4px" } }, `${c.mine} in list`) : null)));
+    const C = (L.cats || []).find((c) => c.i === kind);
+    fill(info, C ? h("div", { class: "advice" }, h("div", { style: { flex: 1 } }, h("b", {}, C.type), "  ", C.speed ? h("span", { class: "pill " + (SPC[C.speed] || "") }, C.speed) : null,
+        h("div", { class: "muted small" }, [C.note, C.speed_note].filter(Boolean).join(" · "))),
+      h("button", { class: "btn small", onclick: async () => { if (await ask(`Add every ${C.type} voice shown?`, `Adds the ${L.shown} voices shown here that aren't in your list yet. Narrow it down with search or the filters first if that's too many.`, "Add them")) { const r = await act("lib.add_all", { q, lang, kind, avail }); if (r) { toast(`Added ${r.added}`); load(); after(); } } } }, `+ Add all ${L.shown} shown`)) : null);
+    trs.clear();
+    if (sel) sel = L.rows.find((v) => v.id === sel.id) || sel;     // its status may have changed (added, downloaded)
+    fill(tbody, L.rows.length ? L.rows.map((v) => {
+      const tr = h("tr", { class: "clip" + (sel && sel.id === v.id ? " sel" : ""), onclick: () => pick(v), ondblclick: () => preview(v) },
+        h("td", { style: { whiteSpace: "nowrap" } }, h("button", { class: "ghost small", title: "Hear it", onclick: (e) => { e.stopPropagation(); preview(v); } }, "▶"),
+          v.tag === "inlist" ? null : h("button", { class: "ghost small", title: "Add it now with its own name (✏ in Voices to change it later)", onclick: async (e) => { e.stopPropagation(); const r = await act("lib.add", { id: v.id }); if (r && r.name) { toast(`Added - viewers can type !voice ${r.name}`); load(); after(); } } }, "+")),
+        h("td", {}, (v.new ? "★ " : "") + v.name + (v.quality ? `  (${v.quality})` : "")), h("td", {}, v.accent), h("td", {}, v.gender), h("td", { class: "muted" }, v.type),
+        h("td", { class: v.tag === "ready" || v.tag === "online" ? "ok" : v.tag === "no" ? "bad" : "" }, v.status));
+      trs.set(v.id, tr);
+      return tr;
+    }) : h("tr", {}, h("td", { colspan: 6, class: "muted empty-cell" }, L.total ? "No voices match." : "The voice list is still loading - give it a few seconds and search again.")));
+    drawSide();
+    fill(count, `${L.shown} of ${L.total} voices${L.shown > L.rows.length ? ` (first ${L.rows.length} shown - search to narrow it down)` : ""} · ${L.pack_n} in your list`);
   }
   fill(m.foot,
     h("button", { class: "btn", onclick: async () => { const n = await promptText("Kokoro mixes", "Each mix blends two Kokoro voices into a brand new voice. How many mixes to add?", "20"); if (n) { const r = await act("lib.mixes", { count: +n }); if (r) { toast(`Added ${r.added} mixes`); load(); after(); } } } }, "Add Kokoro mixes…"),
@@ -3759,7 +3959,7 @@ async function stickyModal(aid, after) {
 PAGES["settings.engines"] = (el) => {
   let E = null, sel = null, showAll = store.get("engAll", false);
   const wrap = h("div", { class: "engines" }); el.append(wrap);
-  async function load() { E = await get("/api/engines").catch(() => null); if (E) draw(); }
+  async function load(quiet) { const r = await get("/api/engines").catch(() => null); if (!r || (quiet && E && JSON.stringify(r) === JSON.stringify(E))) return; E = r; draw(); }
   const eact = async (a, args = {}) => { const r = await act(a, args); if (r && r.tiers) { E = r; draw(); } return r; };
   const choice = (items, onPick, onInstall) => h("div", { class: "choices" }, items.map((c) => h("div", { class: "choice" + (c.on ? " on" : ""), onclick: () => onPick(c) },
     h("div", { class: "radio" }), h("div", { style: { flex: 1 } }, h("div", { class: "t" }, c.name), h("div", { class: "m" }, c.desc)),
@@ -3814,7 +4014,7 @@ PAGES["settings.engines"] = (el) => {
       E.log.length ? h("div", { class: "card" }, h("h3", {}, "Install log"), h("pre", { class: "elog" }, E.log.join("\n"))) : null);
   }
   load();
-  return onSnap(() => load());
+  return onSnap(() => load(true));
 };
 
 // ---- Settings → Folders & tools

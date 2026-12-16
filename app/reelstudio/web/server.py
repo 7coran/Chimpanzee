@@ -874,7 +874,8 @@ def hook_tts(app, bridge):
         TTS_N[0] += 1
         TTS_LOG.append(dict(kw, n=TTS_N[0], at=time.time()))
         del TTS_LOG[:-400]
-        bridge.bump()
+        # no bridge.bump() here: the Chat TTS page asks for its log by itself, and waking every other page on
+        # each chat message made them all redraw (every few seconds while streaming)
 
     def log(text, tag=None):
         o_log(text, tag)
@@ -887,7 +888,26 @@ def hook_tts(app, bridge):
     t.log, t.log_chat = log, log_chat
 
 
+_PACK_ROWS = {"key": None, "at": 0.0, "rows": []}
+
+
 def _pack_rows(t):
+    """The Voices list. The page asks every 0.8 s, and checking each voice's files is the slow part, so the rows
+    are kept until the list, a download or the loaded voices change (or 15 s pass: something downloaded elsewhere)."""
+    try:
+        key = (repr(list(t.data["pack"].items())), t.s.get("default_voice"), t.s.get("backup_voice"),
+               tuple(sorted(t.downloading)), id(t.library), tuple(sorted(t.sources_loaded)))
+    except Exception:
+        key = None
+    now = time.time()
+    if key is not None and key == _PACK_ROWS["key"] and now - _PACK_ROWS["at"] < 15:
+        return [dict(r, notes=list(r["notes"]), only=list(r["only"])) for r in _PACK_ROWS["rows"]]
+    rows = _pack_rows_now(t)
+    _PACK_ROWS.update(key=key, at=now, rows=rows)
+    return [dict(r, notes=list(r["notes"]), only=list(r["only"])) for r in rows]
+
+
+def _pack_rows_now(t):
     import re as _re
     from ..tts.chat_tts import voice_kind
     rows = []
@@ -1236,7 +1256,7 @@ def ask_save(app, title, name, ext, start_dir=""):
 
 
 # Save-as boxes wait for the user, so their actions get longer than the usual 60 s
-WAITS_FOR_USER = {"save.text", "pack.export"}
+WAITS_FOR_USER = {"save.text"}
 
 
 def popup(app, fn):

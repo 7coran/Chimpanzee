@@ -201,7 +201,7 @@ def categories(t):
 def library_state(t, q="", lang=0, kind=0, avail=0, limit=400):
     from ..tts import chat_tts as ct
     q = (q or "").strip().lower()
-    rows, shown = [], 0
+    rows, shown, memo = [], 0, {}
     for v in t.library:
         is_en = v["locale"].lower().startswith("en")
         if lang == 0 and not is_en or lang == 1 and is_en:
@@ -210,7 +210,7 @@ def library_state(t, q="", lang=0, kind=0, avail=0, limit=400):
             continue
         if q and q not in f"{v['name']} {v['accent']} {v['id']} {v['gender']} {v['type']}".lower():
             continue
-        status, tag = t.library_status(v)
+        status, tag = t.library_status(v, memo)
         if avail and not {1: tag == "ready", 2: tag == "dl", 3: tag == "online", 4: bool(v.get("new")),
                           5: tag == "inlist", 6: tag != "inlist"}.get(avail, True):
             continue
@@ -364,25 +364,9 @@ def pack_action(app, t, name, a):
         finally:
             messagebox.askyesno = real
     elif name == "pack.copy":
-        t.copy_list()
-    elif name == "pack.export":
-        # in the new window: the "Save as" box in front, and a message there instead of the classic "Saved!" box
-        # (which opened on the hidden classic window, so the export looked like it did nothing)
-        import os
-        from .server import ask_save
-        path = ask_save(app, "Where should the voice list be saved?", "Chat TTS voices.txt", ".txt",
-                        t.s.get("export_dir") or "")
-        if not path:
-            return False
-        with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:   # opens cleanly in Notepad
-            f.write(t.voice_list_text())
-        t.s["export_dir"] = os.path.dirname(path)
-        t.save()
-        t.log(f"Exported the voice list to {path}", "sys")
-        return {"path": os.path.normpath(path), "count": len(t.data["pack"])}
-    elif name == "pack.show_file":
-        from ..util import show_in_folder
-        show_in_folder(a.get("path") or "")
+        # the window puts it on the clipboard itself (the classic one also popped up a message box)
+        text = t.viewer_list_text()
+        return {"text": text, "count": sum(1 for ln in text.splitlines() if ln.startswith("- "))}
     else:
         raise ValueError(f"unknown action {name}")
     return True

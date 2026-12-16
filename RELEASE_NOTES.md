@@ -8,6 +8,15 @@
 
 **New in this version**
 
+- **Chat TTS is much quicker.** The Voices and Viewers lists were rebuilt from scratch almost every second, and every viewer's row held a dropdown of every voice (tens of thousands of entries with a long list), which made the page lag. Now only what changed is redrawn, and a viewer's voice list is filled in when you open it. **+ Add voices…** shows straight away and checks your list and downloads once instead of once per voice; clicking a voice no longer redraws the whole list.
+- **Dropdowns stay open.** Menus such as a viewer's **More ▾** and **Mute ▾** were closing by themselves as the page updated. The same fix covers menus and sliders everywhere in the app (Upload's account menu, Review's look picker and the rest): live updates wait until the menu is closed or you've stopped typing.
+- **Typing isn't wiped any more.** The Twitch channel box in Chat TTS reset itself while you typed, and the search box in Add voices lost the cursor after each result. Boxes like the API keys in Settings → Speech engines are also safe from live updates now.
+- **Pages don't redraw on every chat message.** Each message in chat used to make whichever page was open (My clips, Upload, Review…) reload, which added up while streaming.
+- **Voices → 📋 Copy list for viewers** replaces the **More** menu (Export list and the rest are gone). The copied list is one voice per line in a Twitch panel (panels used to join the lines into one paragraph), shows an example command with your own first voice, and marks subs-only and trusted-only voices.
+- **Viewers' Copy / Paste is only on the Viewers tab** (it was in Settings too).
+
+**Earlier (1.32.6)**
+
 - **"ore" is read as written again** (1.32.5 swapped it for "oar").
 - **More kinds of laugh.** Six of each size, from a small "hah!" or "heh, ha!" to "oh ha ha ha, ha ha!", plus different ones inside a sentence ("Heh, that was bad", "that was sick, hah!") and giggles ("hee hee hee"). The same one is never used twice in a row.
 
