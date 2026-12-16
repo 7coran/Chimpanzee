@@ -8,8 +8,8 @@
 
 **New in this version**
 
+- **"ore" is read as written again** (1.32.5 swapped it for "oar").
 - **More kinds of laugh.** Six of each size, from a small "hah!" or "heh, ha!" to "oh ha ha ha, ha ha!", plus different ones inside a sentence ("Heh, that was bad", "that was sick, hah!") and giggles ("hee hee hee"). The same one is never used twice in a row.
-- **"ore" is said properly.** Some voices read it as "oré"; it's now read as "oar", which sounds the same. A word swap of your own for it still wins.
 
 **Earlier (1.32.4)**
 

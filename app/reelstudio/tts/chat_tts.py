@@ -543,10 +543,6 @@ def pick_laugh(options):
     return choice
 
 
-# words some voices say oddly, swapped for one that sounds the same (your own word swaps win)
-SOUNDS_LIKE = {"ore": "oar", "ores": "oars"}
-
-
 def laugh_strength(word):
     """0 = not a laugh; otherwise how big a laugh this one word is (1-3)."""
     w = word.strip(".,!?:;\"'()~")
@@ -677,10 +673,6 @@ def clean_message(text, settings, emotes_tag="", left_out=None):
         if not str(word).strip():
             continue
         text = re.sub(rf"(?<!\w){re.escape(str(word).strip())}(?!\w)", lambda _m, s=str(said): s, text, flags=re.I)
-    swapped = {str(w).strip().lower() for w, _ in swaps}
-    text = re.sub(r"(?<![\w'])(" + "|".join(SOUNDS_LIKE) + r")(?!\w)",
-                  lambda m: m.group(0) if m.group(0).lower() in swapped else SOUNDS_LIKE[m.group(0).lower()],
-                  text, flags=re.I)
     text = REPEAT_RE.sub(lambda m: m.group(1) * 3, text)  # "AAAAAAAAAA" -> "AAA"
     if settings.get("expand_shorthand", True):
         text = re.sub(r"(?<![\w/])([A-Za-z0-9/]{1,5})(?![\w/])",
