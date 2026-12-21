@@ -7,7 +7,7 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,5 +19,13 @@ jobs:
         run: python -m pip install -q -r app/requirements-core.txt pytest
       - name: The window's scripts are readable
         run: node --check app/reelstudio/web/ui/app.js
+      - name: Get FFmpeg, the way the app does
+        working-directory: app
+        run: python -c "from reelstudio import ffmpeg_tools as f; f.download_ffmpeg(); print(f.find_ffmpeg())"
+        env:
+          REELSTUDIO_HOME: ${{ runner.temp }}\home
       - name: Run the tests
-        run: python -m pytest -q app/tests
+        shell: bash
+        run: |
+          FF=$(find "$RUNNER_TEMP/home" -name ffmpeg.exe | head -1); test -n "$FF"
+          PATH="$(cygpath -u "$(dirname "$FF")"):$PATH" python -m pytest -q -rs --durations=10 app/tests

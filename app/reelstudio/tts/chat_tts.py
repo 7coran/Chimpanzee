@@ -1738,7 +1738,7 @@ class Speaker:
             return
         alias = f"chattts{next(self.counter)}"
         mci(f'open "{path}" type mpegvideo alias {alias}')
-        level = lambda: max(0, min(1000, int(int(self.volume) * 10 * max(0, min(200, int(gain or 100))) / 100)))  # noqa: E731
+        level = lambda: max(0, min(1000, int(int(self.volume) * 10 * max(0, min(200, int(gain))) / 100)))  # noqa: E731
         try:
             try:
                 mci(f"setaudio {alias} volume to {level()}")
@@ -3088,6 +3088,11 @@ class App:
                 return candidate
         return name  # nothing else available - keep it rather than go silent
 
+    def any_voice(self, login):
+        """A random voice this viewer may use (the default one when every voice is off or someone else's)."""
+        names = [n for n in self.data["pack"] if self.usable(login, n)]
+        return random.choice(names) if names else self.voice_for(login)
+
     def owners(self, name):
         return self.data["pack"].get(name, {}).get("only") or []
 
@@ -3355,7 +3360,7 @@ class App:
             return
 
         if self.s.get("random_for_new") and login not in self.data["users"]:
-            self.data["users"][login] = random.choice([n for n in self.data["pack"] if self.usable(login, n)])
+            self.data["users"][login] = self.any_voice(login)
             self.save()
             self.refresh_viewers()
         key = self.voice_for(login)
@@ -3365,9 +3370,12 @@ class App:
             name_it = not (last == login and now - when < 30)
         self.last_reader = (login, now)
         spoken = f"{speakable_name(display)} says: {clean}" if name_it else clean
+        gain = self.viewer_gain(login, key)
+        if not gain:
+            return            # turned all the way down
         short = clean if len(clean) <= 70 else clean[:67] + "…"
         self.speaker.say(spoken, self.data["pack"][key], fallback=self.backup_entry(),
-                         label=f"{display}  ({key})  -  {short}", chat=True, gain=self.viewer_gain(login, key))
+                         label=f"{display}  ({key})  -  {short}", chat=True, gain=gain)
         if self.s.get("x_log"):
             self.spoken.add(login, display, clean, key, m.get("color", ""))
         self.last_spoke[login] = now
@@ -3393,7 +3401,7 @@ class App:
                 "message": clean_message(ev.get("message") or "", self.s, "") if ev.get("message") else ""}
         try:
             text = tpl.format(**vals)
-        except (KeyError, IndexError, ValueError):
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError):
             text = DEFAULT_SETTINGS[self.EV_TEMPLATE[ev["kind"]]].format(**vals)
         return re.sub(r"\s+", " ", text).strip()
 
@@ -3462,7 +3470,7 @@ class App:
         if by is None and self.is_locked(login):
             self.log(f"🔒 {display} tried to change voice, but their voice is locked", "sys")
             return
-        if choice.isdigit():
+        if choice.isdecimal():        # (not "²", which int() can't read)
             number = int(choice)
             if not 1 <= number <= len(names):
                 self.log(f"{by or display} tried voice {number} - there are only {len(names)} voices", "sys")
@@ -3481,7 +3489,7 @@ class App:
         if choice in ("reset", "default"):
             self.data["users"].pop(login, None)
         elif choice == "random":
-            self.data["users"][login] = random.choice([n for n in names if self.usable(login, n)])
+            self.data["users"][login] = self.any_voice(login)
         elif choice in pack:
             self.data["users"][login] = choice
         else:

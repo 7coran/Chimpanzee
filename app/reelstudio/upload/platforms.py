@@ -438,6 +438,11 @@ def _tiktok(page, video, meta, review, status, cancel, user_done):
     for part in re.split(r"(\s+)", cap):
         if not part:
             continue
+        if "\n" in part:                 # a new line typed as text is dropped, which glues two words together
+            page.keyboard.insert_text(" ")       # (ends a hashtag first, so no suggestion is picked)
+            for _ in range(part.count("\n")):
+                page.keyboard.press("Shift+Enter")
+            continue
         page.keyboard.insert_text(part)
         if part.startswith("#"):
             page.wait_for_timeout(700)   # let the hashtag suggestion appear, then carry on typing

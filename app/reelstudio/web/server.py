@@ -525,11 +525,43 @@ def look_clip(app, pid, vals):
     return edit_state(app, pid, q)
 
 
-def edit_set(app, pid, ch):
-    """Apply changes from the editor, with the same side effects as the classic editor's controls."""
-    from .. import project as projmod
+def _one_of(v, choices, what):
+    if not isinstance(v, str) or v not in choices:
+        raise ValueError(f"there's no {what} called {v}")
+    return v
+
+
+def _a_box(v, p):
+    """A box drawn on the clip, kept inside the picture (one that isn't can't be made into a video)."""
     from ..layout import clamp_box
+    if not v or len(v) != 4 or float(v[2]) < 1 or float(v[3]) < 1:
+        raise ValueError("that box has no size")
+    return clamp_box([float(x) for x in v], p["info"]["width"], p["info"]["height"])
+
+
+def edit_set(app, pid, ch):
+    """Apply changes from the editor, all of them or (when one can't be done) none."""
+    import copy
     p = app.projects[pid]
+    was = copy.deepcopy(p)
+    try:
+        analyse = _edit_set(app, p, ch)
+    except Exception:
+        p.clear()
+        p.update(was)
+        raise
+    app.project_changed(pid)
+    if analyse:
+        app.analyse(pid)
+    return edit_state(app, pid)
+
+
+def _edit_set(app, p, ch):
+    """The changes themselves, with the same side effects as the classic editor's controls.
+    -> whether the face still has to be looked for."""
+    from .. import project as projmod
+    from ..captions import HOOK_STYLES
+    from ..layout import CAPTION_POSITIONS, GAME_MODES, LAYOUTS, clamp_box
     lay = p["layout"]
     ed = p.setdefault("edit", {})
     analyse = False
@@ -538,28 +570,30 @@ def edit_set(app, pid, ch):
             lay["auto"] = False
             p["layout_locked"] = True
             if k == "type":
+                _one_of(v, LAYOUTS, "layout")
                 analyse = lay["type"] == "gameplay_only" and v != "gameplay_only" and not projmod.face_scanned(p)
                 lay["type"] = v
             elif k == "ratio":
-                lay["ratio"] = float(v)
+                lay["ratio"] = max(0.15, min(0.85, float(v)))
             else:
+                _one_of(v, GAME_MODES, "way to show the game")
                 if v != lay.get("game_mode"):
                     lay["region_mode_auto"] = False
                 lay["game_mode"] = v
             projmod.refresh_boxes(p)
         elif k == "face_box":
-            lay["face_box"] = [int(round(x)) for x in v]
+            lay["face_box"] = _a_box(v, p)
             lay["face_manual"] = True
             lay["face_follow"] = False
         elif k == "game_box":
-            lay["game_box"] = [int(round(x)) for x in v]
+            lay["game_box"] = _a_box(v, p)
             lay["game_manual"] = True
         elif k == "cover_rect":
-            p["cover_rect"] = [int(round(x)) for x in v]
+            p["cover_rect"] = _a_box(v, p)
         elif k == "chat_on":          # None = as the clip's look says
             lay["chat_on"] = None if v is None else bool(v)
         elif k == "chat_box":
-            lay["chat_box"] = clamp_box(v, p["info"]["width"], p["info"]["height"])
+            lay["chat_box"] = _a_box(v, p)
             lay["chat_manual"] = True
         elif k == "chat_place":       # [x, y, w] of its centre and width as shares of the reel, or None = automatic
             lay["chat_place"] = [round(min(1.0, max(0.0, float(x))), 4) for x in v[:3]] if v else None
@@ -588,8 +622,10 @@ def edit_set(app, pid, ch):
         elif k == "cover_old_captions":
             p["cover_old_captions"] = bool(v)
             projmod.refresh_boxes(p)
-        elif k in ("style_id", "caption_pos"):
-            p[k] = v
+        elif k == "style_id":
+            p[k] = _one_of(v, [x["id"] for x in app.styles], "caption style")
+        elif k == "caption_pos":
+            p[k] = _one_of(v, [*CAPTION_POSITIONS, "cover"], "caption spot")
         elif k == "captions_on":
             p[k] = bool(v)
         elif k == "trim":
@@ -601,8 +637,12 @@ def edit_set(app, pid, ch):
                 if b >= dur - 0.02:
                     b = None
             p["trim"] = [round(a, 2), round(b, 2) if b else None]
-        elif k in ("hook_text", "hook_style", "tight", "cut_pauses"):
-            ed[k] = v.strip() if isinstance(v, str) else bool(v) if k in ("tight", "cut_pauses") else v
+        elif k == "hook_text":
+            ed[k] = str(v or "").strip()
+        elif k == "hook_style":
+            ed[k] = _one_of(v, HOOK_STYLES, "title look")
+        elif k in ("tight", "cut_pauses"):
+            ed[k] = bool(v)
         elif k == "hook_dur":
             ed[k] = max(0.8, min(8.0, float(v)))
         elif k == "pause":
@@ -610,7 +650,13 @@ def edit_set(app, pid, ch):
         elif k == "speed":
             ed[k] = max(0.5, min(2.0, float(v)))
         elif k == "cold_open":
-            ed[k] = [float(v[0]), float(v[1])] if v else None
+            if v:
+                dur = float(p["info"]["duration"])
+                a, b = max(0.0, float(v[0])), min(dur, float(v[1]))
+                if b - a < 0.4:
+                    raise ValueError("The bit that plays first has to be at least half a second, inside the clip.")
+                v = [round(a, 3), round(b, 3)]
+            ed[k] = v or None
         elif k in ("title", "caption_text"):
             p[k] = (v or "").strip()
         elif k == "hashtags":
@@ -633,10 +679,7 @@ def edit_set(app, pid, ch):
             _edit_timeline(p, ed, k, v)
         else:
             raise ValueError(f"can't change {k} here")
-    app.project_changed(pid)
-    if analyse:
-        app.analyse(pid)
-    return edit_state(app, pid)
+    return analyse
 
 
 def _spread(text, s, e, like):
@@ -803,13 +846,14 @@ def apply_next(app, pid, n, parts, boxes=True):
             lay["auto"] = False
             p["layout_locked"] = True
             if boxes and same:      # same stream layout: the facecam and game are in the same places
-                for key in ("face_box", "game_box"):
-                    if sl.get(key):
-                        lay[key] = list(sl[key])
                 lay["face_manual"] = bool(sl.get("face_manual"))
                 lay["game_manual"] = bool(sl.get("game_manual"))
                 lay["face_follow"] = bool(sl.get("face_follow")) and bool(lay.get("face_track"))
             projmod.refresh_boxes(p)
+            if boxes and same:      # (after the refresh, which reshapes boxes: these are to be exactly as drawn)
+                for key in ("face_box", "game_box"):
+                    if sl.get(key):
+                        lay[key] = list(sl[key])
         if "chat" in parts:      # on / off (or automatic), its place, and a box drawn by hand on a same-size clip
             lay, sl = p["layout"], src["layout"]
             lay["chat_on"] = sl.get("chat_on")
@@ -1997,7 +2041,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self):
         n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n else {}
+        def no(x):                       # NaN and Infinity: a clip saved with one can't be shown by the page again
+            raise ValueError(f"{x} isn't a number")
+        return json.loads(self.rfile.read(n).decode("utf-8") or "{}", parse_constant=no) if n else {}
 
     # -------------------------------------------------------------- routes
     def do_HEAD(self):
@@ -2217,7 +2263,7 @@ class Handler(BaseHTTPRequestHandler):
         code = 200
         if rng:
             m = re.match(r"bytes=(\d*)-(\d*)", rng)
-            if m:
+            if m and (m.group(1) or m.group(2)):
                 if m.group(1):
                     start = int(m.group(1))
                     end = int(m.group(2)) if m.group(2) else size - 1

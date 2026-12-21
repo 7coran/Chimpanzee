@@ -15,6 +15,7 @@
 - A post only counts as up when the site says so. An Instagram window closed too early used to count as shared.
 - Closing Chimpanzee half way, cancelling, a failed face search or an AI that doesn't answer no longer leaves a clip stuck.
 - Review never posts a clip again when an earlier post couldn't be confirmed.
+- A TikTok caption with several lines no longer glues the words around each new line together.
 
 **A/B tests**
 - Versions still waiting when you close Chimpanzee keep their own title and video, and go up public when it's opened again.
@@ -24,12 +25,14 @@
 **Chat TTS**
 - Blocked words, mutes and ignored viewers also count for donations, cheers and subs.
 - Short blocked words only match whole words, so "ass" doesn't block "class". Use * for any letters: *word*.
-- Reconnects within seconds after a drop, however long you've been live. A viewer's volume can be turned down to 0.
+- Reconnects within seconds after a drop, however long you've been live. A viewer turned down to 0 is silent (they used to play at full volume).
 
 **Titles and captions by AI**
 - Use your own free Gemini key: **Editor → Post**. Without one the free AI is tried, and Chimpanzee tells you when it didn't answer.
 
 **Also fixed**
+- "Apply to the next clips" copies your face and game frames exactly as you drew them.
+- A frame can't end up outside the picture any more, which stopped the reel from being made.
 - Find the best listens again to a stream that was still live the first time. A longer cut of the same moment is really longer.
 - Two highlights videos with the same title no longer replace each other. Clip lists longer than 100 are read in full.
 - Old working files are cleaned up by themselves. Your clips and reels are never touched.
