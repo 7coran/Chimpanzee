@@ -3740,7 +3740,7 @@ async function abPostModal(pid) {
         h("button", { class: "ghost", disabled: busy || order.length < 2, title: "Write the other channels' titles again", onclick: () => writeTitles(true) }, busy ? "Writing…" : "✨ New titles"))),
       h("table", { class: "abgrid-t", style: { width: "100%", marginTop: "8px" } }, h("thead", {}, h("tr", {}, h("th", {}, `Channels (${order.length})`), h("th", {}, mode === "looks" ? "Its look" : mode === "mix" ? "Its version" : "Posts"), h("th", {}, "Title"))), h("tbody", {}, rows)),
       h("div", { class: "muted small", style: { marginTop: "8px" } },
-        (who ? `Titles by ${who} - change any of them. ` : "") + "Nothing is ever cut: every version is the whole clip at its own speed, with your frames. Each one is checked when it's made and again once it's up."));
+        (who ? `Titles by ${who} - change any of them. ` : wrote && !busy && order.length > 1 ? "The AI didn't answer, so the other titles are simple rewordings of yours - change any of them. " : "") + "Nothing is ever cut: every version is the whole clip at its own speed, with your frames. Each one is checked when it's made and again once it's up."));
     fill(m.foot, h("button", { class: "btn", onclick: () => m.close() }, "Cancel"),
       h("button", { class: "btn primary", disabled: !I.made || busy || order.length < 2, onclick: prepare }, "Make and watch them ▶"));
   }

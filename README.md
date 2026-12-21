@@ -12,7 +12,7 @@ Reads your chat aloud, finds the best moments in your streams, and turns them in
 - **Editor built for speed:** free face, game and chat boxes (found for you) and a live reel preview that plays with the clip. Split and trim on the timeline, then jump to the next clip without leaving the editor.
 - **Review in seconds:** keep or skip each clip, and swap the face and game boxes with one key.
 - **Optional green screen:** CorridorKey 2.0 keys your facecam (one-click download).
-- **Posts it:** to YouTube, TikTok, Instagram and Facebook. You sign in to each site normally, with no API keys. Gemini writes the caption in your chosen style.
+- **Posts it:** to YouTube, TikTok, Instagram and Facebook. You sign in to each site normally, with no API keys. An AI writes the caption in your chosen style (add a free Gemini key in **Editor → Post** for the best results). Posts that fail can be tried again, and waiting ones cancelled, from **Home → Posts**.
 - **A/B tests across channels:** one clip to several channels, each in its own look or with one thing changed, each with its own title (AI writes them from yours). Nothing is cut and your frames stay as picked. Watch every version back to back, then one click posts them all, public. Each version and each post is checked by itself.
 - **Tracks results:** each post's link is caught as it goes up, and its views, likes, shares and retention are read back by themselves every few hours. A/B tests pick their own winner.
 - **Chat TTS:** a voice per viewer (`!voice <name>`) from Microsoft, Kokoro, Piper and newer local voices, or your own voice from a 10 s recording. Reads subs and donos (Twitch and Streamlabs), with per-viewer volume, mutes and badges.
@@ -34,7 +34,7 @@ Reads your chat aloud, finds the best moments in your streams, and turns them in
 ## Good to know
 - **Captions:** Cohere Transcribe 2 (~4.5 GB) installs the first time; best with an NVIDIA card. **Engines** shows how every speech and voice engine scored and installs the others.
 - **Keys:** YouTube-style (K/Space, J/L, < >) with ←/→ = 1 s, Shift = 10 s. Chat TTS skip/pause hotkeys work in-game.
-- **Your data:** settings live in `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`. Nothing is uploaded except the posts you make. **Settings → Export** never includes keys or sign-ins.
+- **Your data:** settings live in `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`. Your videos only go where you post them. When the AI writes titles or rates stream moments, the clip's title, game, words and chat lines are sent to it (Google with your own Gemini key, otherwise pollinations.ai). Online voices and cloud speech engines, if you use them, get what they read or listen to. **Settings → Export** never includes keys or sign-ins.
 - **Guide:** a short tour runs on first start (replay it from Settings → General). Licences: `Third-party notices.txt`.
 
 <details><summary>Run from source</summary>

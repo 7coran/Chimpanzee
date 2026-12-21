@@ -82,6 +82,10 @@ class Bridge:
         try:
             while True:
                 fn, box, ev = self.q.get_nowait()
+                with self.cond:
+                    if box.get("gone"):      # its page was told "try again": doing it now would do it twice
+                        continue
+                    box["on"] = True
                 try:
                     box["ok"] = fn()
                 except Exception as e:   # handed back to the web request
@@ -95,7 +99,12 @@ class Bridge:
         box, ev = {}, threading.Event()
         self.q.put((fn, box, ev))
         if not ev.wait(timeout):
-            raise TimeoutError("Chimpanzee is busy - try again")
+            with self.cond:
+                if not box.get("on"):
+                    box["gone"] = True
+                    raise TimeoutError("Chimpanzee is busy - try again")
+            if not ev.wait(1800):            # it's being done: a question or a file box is waiting for an answer
+                raise TimeoutError("Chimpanzee is busy - try again")
         if "err" in box:
             raise RuntimeError(box["err"])
         return box.get("ok")
@@ -832,6 +841,7 @@ def _write_text(app, pid, bridge):
     from .. import ai_text
     p = app.projects[pid]
     AI_NOTES[pid] = "Writing…"
+    was = {k: p.get(k) or "" for k in ("title", "caption_text", "hashtags")}
     style = app.settings.get("post_style") or ai_text.DEFAULT_PRESET
     custom = app.settings.get("post_prompt") or ""
 
@@ -839,11 +849,14 @@ def _write_text(app, pid, bridge):
         res, who = ai_text.write(p, style, custom)
 
         def done():
+            if pid not in app.projects:
+                AI_NOTES.pop(pid, None)
+                return
             AI_NOTES[pid] = (f"Written by {who} - change anything you like." if who else
                              "The AI didn't answer, so this is a simple suggestion from the clip.")
             p["ai_text_done"] = True
-            edit_set(app, pid, {"title": res.get("title", ""), "caption_text": res.get("caption", ""),
-                                "hashtags": res.get("hashtags", "")})
+            new = {"title": res.get("title", ""), "caption_text": res.get("caption", ""), "hashtags": res.get("hashtags", "")}
+            edit_set(app, pid, {k: v for k, v in new.items() if (p.get(k) or "") == was[k]})    # not over what you typed since
             bridge.bump()
         app.jobs.call(done)
 
@@ -976,7 +989,7 @@ def tts_state(app, since=0):
             mins = int((until - now) / 60) + 1
             short = f"{mins} min left" if mins < 60 else f"{mins // 60} h {mins % 60:02d} min left"
         viewers.append({"user": user, "display": vi.get("display") or user, "voice": key if key in d["pack"] else "",
-                        "status": st, "short_mute": short, "volume": int(vi.get("volume", 100) or 100),
+                        "status": st, "short_mute": short, "volume": int(100 if vi.get("volume") is None else vi["volume"]),
                         "badges": vi.get("badges") or [] if t.s.get("show_badges", True) else [],
                         "trusted": user in (d.get("trusted") or []),
                         "exclusive": bool(key and t.owners(key) and user in t.owners(key)),
@@ -1064,7 +1077,7 @@ def _viewer_action(t, name, a):
             t.log(f"🔇 {user} is muted " + ("for this stream" if mins < 0 else
                                            f"for {mins} min" if mins < 60 else f"for {mins // 60} h"), "sys")
     elif name == "tts.v.volume":
-        v = max(0, min(200, int(a.get("v") or 100)))
+        v = max(0, min(200, int(100 if a.get("v") is None else a["v"])))
         if v == 100:
             vi.pop("volume", None)
         else:
@@ -1237,11 +1250,10 @@ def _upload_stats(app):
         return None
 
 
-def ask_save(app, title, name, ext, start_dir=""):
-    """The Windows "Save as" box, in front of the window. Chimpanzee's window is another program, so a box owned by the
-    hidden classic window opened behind it (it looked like nothing happened). A see-through always-on-top owner fixes it."""
+def front_owner(app):
+    """What a Windows file box belongs to, so it opens in front. Chimpanzee's window is another program, so a box owned by
+    the hidden classic window opened behind it (it looked like nothing happened). A see-through always-on-top owner fixes it."""
     import tkinter as tk
-    from tkinter import filedialog
     owner = tk.Toplevel(app.root)
     try:
         owner.overrideredirect(True)
@@ -1255,6 +1267,13 @@ def ask_save(app, title, name, ext, start_dir=""):
         owner.update_idletasks()
     except Exception:
         pass
+    return owner
+
+
+def ask_save(app, title, name, ext, start_dir=""):
+    """The Windows "Save as" box, in front of the window."""
+    from tkinter import filedialog
+    owner = front_owner(app)
     if not start_dir or not os.path.isdir(start_dir):
         home = os.path.expanduser("~")
         start_dir = next((d for d in (os.path.join(home, "Documents"), os.path.join(home, "Desktop"), home)
@@ -1265,10 +1284,6 @@ def ask_save(app, title, name, ext, start_dir=""):
                                             filetypes=[(ext.upper().strip(".") + " file", "*" + ext), ("All files", "*.*")]) or ""
     finally:
         owner.destroy()
-
-
-# Save-as boxes wait for the user, so their actions get longer than the usual 60 s
-WAITS_FOR_USER = {"save.text"}
 
 
 def popup(app, fn):
@@ -1889,7 +1904,7 @@ class Server:
             pass
         roots += [Path(str(x.get("source"))).parent for x in self.app.projects.values() if x.get("source")]
         rs = str(rp).lower()
-        return any(rs.startswith(str(Path(r).resolve()).lower()) for r in roots if r) and rp.is_file()
+        return any(rs.startswith(str(Path(r).resolve()).lower().rstrip("\\/") + os.sep) for r in roots if r) and rp.is_file()
 
     def start(self, port=0):
         srv = self
@@ -2010,7 +2025,7 @@ class Handler(BaseHTTPRequestHandler):
                               {"Cache-Control": "max-age=86400"})
         if path.startswith("/ui/"):
             f = (UI_DIR / path[4:]).resolve()
-            if not str(f).startswith(str(UI_DIR.resolve())) or not f.is_file():
+            if not f.is_relative_to(UI_DIR.resolve()) or not f.is_file():
                 return self._send(404, "not found", "text/plain")
             ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
             if f.suffix == ".js":
@@ -2179,7 +2194,7 @@ class Handler(BaseHTTPRequestHandler):
                     with links_to_window() as links:
                         r = do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge)
                     return r, list(links)
-                res, links = s.bridge.call(run, timeout=1800 if body.get("action") in WAITS_FOR_USER else 60)
+                res, links = s.bridge.call(run)
                 s.bridge.bump()
                 return self._send(200, {"ok": True, "result": res, **({"open": links} if links else {})})
             if u.path == "/api/quit":
@@ -2210,6 +2225,8 @@ class Handler(BaseHTTPRequestHandler):
                     start = max(0, size - int(m.group(2)))
                 end = min(end, size - 1)
                 code = 206
+                if start > end:
+                    return self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
         length = end - start + 1
         self.send_response(code)
         self.send_header("Content-Type", ctype)

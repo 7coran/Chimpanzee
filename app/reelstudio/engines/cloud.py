@@ -52,7 +52,7 @@ def run(engine, audio, opts, key, progress=None, cancel=None):
         _check(r, "ElevenLabs")
         js = r.json()
         words = []
-        for w in js.get("words", []):
+        for w in (js.get("words") or []):
             typ = w.get("type", "word")
             if typ == "spacing":
                 continue
@@ -98,7 +98,7 @@ def run(engine, audio, opts, key, progress=None, cancel=None):
                 raise RuntimeError(f"AssemblyAI: {js.get('error')}")
             p(min(0.9, 0.2 + (time.time() - t0) / 120), "AssemblyAI is transcribing…")
         words = [{"w": w["text"], "s": w["start"] / 1000, "e": w["end"] / 1000,
-                  "spk": "S" + str(w.get("speaker") or "A")} for w in js.get("words", [])]
+                  "spk": "S" + str(w.get("speaker") or "A")} for w in (js.get("words") or [])]
         return {"language": js.get("language_code", ""), "words": words}
 
     if engine == "deepgram":
@@ -120,7 +120,7 @@ def run(engine, audio, opts, key, progress=None, cancel=None):
         ch = js["results"]["channels"][0]
         alt = ch["alternatives"][0]
         words = [{"w": w.get("punctuated_word") or w["word"], "s": float(w["start"]), "e": float(w["end"]),
-                  "spk": f"S{int(w.get('speaker') or 0) + 1}"} for w in alt.get("words", [])]
+                  "spk": f"S{int(w.get('speaker') or 0) + 1}"} for w in (alt.get("words") or [])]
         return {"language": ch.get("detected_language", ""), "words": words}
 
     if engine in ("openai", "groq"):
@@ -148,12 +148,12 @@ def run(engine, audio, opts, key, progress=None, cancel=None):
         if diar:
             from .common import spread_words
             words = []
-            for seg in js.get("segments", []):
+            for seg in (js.get("segments") or []):
                 words += spread_words(seg.get("text", ""), float(seg["start"]), float(seg["end"]),
                                       spk=str(seg.get("speaker") or "A"))
             return {"language": js.get("language", ""), "words": words, "timing": "segments"}
         words = [{"w": w["word"].strip(), "s": float(w["start"]), "e": float(w["end"])}
-                 for w in js.get("words", []) if w.get("word", "").strip()]
+                 for w in (js.get("words") or []) if w.get("word", "").strip()]
         if words:
             from .common import attach_punctuation
             words = attach_punctuation(js.get("text", ""), words)

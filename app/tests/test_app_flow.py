@@ -395,3 +395,95 @@ def test_one_thing_at_a_time_in_an_accounts_browser(w):
         assert not w.posted
     w.pump()
     assert len(w.posted) == 1 and not ub.in_use(acc["id"])
+
+
+# ------------------------------------------------------------------ Chat TTS
+@pytest.fixture
+def tts(app, monkeypatch):
+    t = app.tts
+    said = []
+    monkeypatch.setattr(t.speaker, "say", lambda text, *a, **k: said.append(text))
+    for k, v in dict(blocked_words="badword, ass", ev_bits=True, ev_dono=True, ev_bits_min=0, read_names=False).items():
+        monkeypatch.setitem(t.s, k, v)
+    monkeypatch.setitem(t.data, "muted", ["mutedguy"])
+    t.said = said
+    return t
+
+
+def heard(t, **ev):
+    t.said.clear()
+    t.handle_event(ev)
+    return " ".join(t.said)
+
+
+def test_alerts_follow_the_mutes_and_blocked_words(tts):
+    assert "hello" in heard(tts, kind="bits", login="bob", name="bob", bits=100, message="hello")
+    line = heard(tts, kind="dono", name="bob", amount="$5", message="you badword")
+    assert "bob" in line and "badword" not in line                 # thanked, but what they typed isn't read
+    assert heard(tts, kind="bits", login="mutedguy", name="mutedguy", bits=500, message="hi") == ""
+    assert "class" in heard(tts, kind="dono", name="bob", amount="$5", message="great class")
+
+
+def test_reconnecting_starts_quickly_again_after_a_good_spell(monkeypatch):
+    import queue
+    import types
+    from reelstudio.tts import chat_tts as C
+    now, waits = [1000.0], []
+    c = C.TwitchChat("x", queue.Queue())
+
+    def session():
+        now[0] += 3600 if len(waits) == 4 else 1
+        raise ConnectionError("dropped")
+    clock = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("_")})
+    clock.time = lambda: now[0]
+    monkeypatch.setattr(C, "time", clock)
+    c.session = session
+    c.stop_flag = types.SimpleNamespace(is_set=lambda: len(waits) >= 6, wait=lambda d: waits.append(d))
+    c.run()
+    assert waits == [2, 4, 8, 16, 2, 4]
+
+
+def test_a_viewer_turned_down_to_nothing_is_silent(tts, monkeypatch):
+    from reelstudio.web import server
+    monkeypatch.setitem(tts.data, "viewer_info", {})
+    server._viewer_action(tts, "tts.v.volume", {"user": "bob", "v": 0})
+    assert tts.viewer_gain("bob", tts.s["default_voice"]) == 0
+
+
+# ------------------------------------------------------------------ the window's requests
+def test_a_request_given_up_on_is_not_done_later(w):
+    import threading
+    from reelstudio.web.server import Bridge
+    b, done, got = Bridge(w.app), [], []
+
+    def ask():
+        try:
+            b.call(lambda: done.append(1), timeout=0.05)
+        except TimeoutError:
+            got.append("busy")
+    t = threading.Thread(target=ask)
+    t.start()
+    t.join()                       # nothing was handled meanwhile
+    w.pump(lambda: b.q.empty())
+    assert got == ["busy"] and not done
+
+
+def test_text_the_ai_writes_does_not_replace_what_was_typed_meanwhile(w, monkeypatch):
+    from reelstudio import ai_text
+    from reelstudio.web import server
+    p = w.clip("Old title")
+    p["ai_text_done"] = False
+    monkeypatch.setattr(ai_text, "write", lambda *a, **k: ({"title": "AI title", "caption": "AI caption", "hashtags": "#a"}, "Gemini"))
+    server._write_text(w.app, p["id"], type("B", (), {"bump": lambda self: None})())
+    p["title"] = "Typed meanwhile"
+    w.pump(lambda: p.get("ai_text_done"))
+    assert p["title"] == "Typed meanwhile" and p["caption_text"] == "AI caption"
+
+
+def test_a_post_nobody_confirmed_is_not_sent_again_from_review(w):
+    from reelstudio.web import review
+    acc = w.account("Main")
+    p = w.clip("Clip")
+    p["posts"] = [{"account": acc["id"], "platform": "youtube", "label": "Main", "status": "unconfirmed"}]
+    w.app.settings.set("clip_review", {"ticked": [p["id"]], "skipped": []})
+    assert review.stream_action(w.app, "rs.post", {"sid": "clips:all", "accounts": [acc["id"]]}) == {"posting": 0}

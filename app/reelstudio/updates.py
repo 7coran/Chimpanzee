@@ -64,6 +64,9 @@ def download(info, progress=None, cancel=None):
                 if progress and total:
                     progress(got / total, f"Downloading Chimpanzee {info['version']} "
                                           f"({got // 1_000_000} of {total // 1_000_000} MB)")
+    if total and got != total:               # the connection dropped: half an installer mustn't be run
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("The download stopped before it was finished - try again")
     os.replace(tmp, dst)
     return dst
 

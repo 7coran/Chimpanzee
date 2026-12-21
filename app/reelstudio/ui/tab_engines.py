@@ -12,7 +12,8 @@ TIERS = [("best", "Best in our test (used unless you pick another)"), ("tested",
 RANK = ["cohere2", "qwen3", "moss", "parakeet_cpu", "whisper", "parakeet"]
 KEYS = [("huggingface", "Hugging Face token", "Needed for pyannote. If you already signed in with huggingface-cli, that token is used automatically"),
         ("elevenlabs", "ElevenLabs", ""), ("assemblyai", "AssemblyAI", ""), ("deepgram", "Deepgram", ""),
-        ("openai", "OpenAI", ""), ("groq", "Groq", "")]
+        ("openai", "OpenAI", ""), ("groq", "Groq", ""),
+        ("gemini", "Google Gemini", "Not for captions: writes titles, post text and rates stream moments. Free key at aistudio.google.com/apikey")]
 
 
 class EnginesTab:

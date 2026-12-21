@@ -5,7 +5,7 @@ just appear in the window. Questions wait for the answer the same way a Windows 
 running underneath, so the window keeps working while it asks)."""
 import itertools
 import tkinter as tk
-from tkinter import messagebox, simpledialog
+from tkinter import filedialog, messagebox, simpledialog
 
 NOTICES = []           # [{"id", "kind", "title", "msg", ...}] - the window shows each once
 ANSWERS = {}           # id -> tk.StringVar
@@ -36,6 +36,21 @@ def _ask(app, kind, title, msg, default="", yes="Yes", no="No"):
 
 
 ORIG = {}
+FILE_BOXES = ("askopenfilename", "askopenfilenames", "asksaveasfilename", "askdirectory")
+
+
+def _in_front(app, box):
+    """A Windows file box that opens in front of the window, not behind it."""
+    def f(**k):
+        if k.get("parent"):
+            return box(**k)
+        from .server import front_owner
+        owner = front_owner(app)
+        try:
+            return box(parent=owner, **k)
+        finally:
+            owner.destroy()
+    return f
 
 
 def uninstall():
@@ -48,7 +63,8 @@ def uninstall():
 
 def install(app):
     for mod, names in ((messagebox, ("showinfo", "showwarning", "showerror", "askyesno", "askokcancel",
-                                     "askyesnocancel", "askquestion")), (simpledialog, ("askstring", "askinteger"))):
+                                     "askyesnocancel", "askquestion")), (simpledialog, ("askstring", "askinteger")),
+                       (filedialog, FILE_BOXES)):
         for n in names:
             ORIG.setdefault((mod, n), getattr(mod, n))
 
@@ -88,6 +104,8 @@ def install(app):
     messagebox.askquestion = lambda title=None, message=None, **k: "yes" if yesno(title, message) else "no"
     simpledialog.askstring = askstring
     simpledialog.askinteger = askinteger
+    for n in FILE_BOXES:
+        setattr(filedialog, n, _in_front(app, ORIG[(filedialog, n)]))
 
 
 def answer(nid, value):

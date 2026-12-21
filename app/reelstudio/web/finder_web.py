@@ -17,6 +17,9 @@ def listing(app, bridge, channel, hours, refresh=False):
         except Exception as e:
             return {"error": str(e)[:200], "clips": [], "channel": ch}
     clips = CACHE[key]
+    done = importer.load_imported()             # what's been got since the list was made
+    for c in clips:
+        c["imported"] = c["key"] in done
     stars = importer.stars([c for c in clips if not c.get("imported")])
     out = [{"key": c["key"], "title": c.get("title", ""), "by": c.get("by") or "", "by_login": c.get("by_login") or "",
             "game": c.get("game") or "",

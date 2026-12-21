@@ -131,6 +131,10 @@ def listen(scan, moments, progress=None, cancel=None, pad=0.0):
         for m in todo:
             if m.get("text_done"):
                 words[_key(m)] = {"text": m.get("text") or "", "segs": m.get("segs") or []} if pad else (m.get("text") or "")
+        try:
+            scan.save()                       # listening takes a while: kept even when no AI answers after it
+        except Exception as e:
+            log.info("keeping the moments' words: %s", e)
         return True
     except Cancelled:
         raise

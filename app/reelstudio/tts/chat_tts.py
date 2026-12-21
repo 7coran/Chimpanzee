@@ -3125,7 +3125,8 @@ class App:
 
     def viewer_gain(self, login, key):
         g = int(self.data["pack"].get(key, {}).get("gain", 100) or 100)
-        v = int(self.vinfo(login, create=False).get("volume", 100) or 100)
+        v = self.vinfo(login, create=False).get("volume")
+        v = 100 if v is None else int(v)             # 0 is silent, not "not set"
         return max(0, min(200, round(g * v / 100)))
 
     def is_locked(self, login):
