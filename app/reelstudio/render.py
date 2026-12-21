@@ -462,10 +462,10 @@ def compare_grid(videos, labels, out_path, settings, progress=None, cancel=None,
                 f"tpad=stop_mode=clone:stop_duration={dur - durs[i] + 0.1:.3f},"
                 f"pad={cell_w}:{cell_h}:0:{ban}:color=0x1c1c22,"
                 f"drawbox=x=10:y=12:w=50:h=50:color=0xFFD400:t=fill,"
-                f"drawtext=fontfile=fonts/Poppins-Black.ttf:textfile=l{i}.txt:fontsize=36:fontcolor=0x111111:"
+                f"drawtext=expansion=none:fontfile=fonts/Poppins-Black.ttf:textfile=l{i}.txt:fontsize=36:fontcolor=0x111111:"
                 f"x=10+(50-tw)/2:y=12+(50-th)/2,"
-                f"drawtext=fontfile=fonts/Poppins-Bold.ttf:textfile=n{i}.txt:fontsize=24:fontcolor=white:x=70:y=12,"
-                f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=d{i}.txt:fontsize=14:fontcolor=0xB8B8C4:"
+                f"drawtext=expansion=none:fontfile=fonts/Poppins-Bold.ttf:textfile=n{i}.txt:fontsize=24:fontcolor=white:x=70:y=12,"
+                f"drawtext=expansion=none:fontfile=fonts/Poppins-SemiBold.ttf:textfile=d{i}.txt:fontsize=14:fontcolor=0xB8B8C4:"
                 f"x=70:y=46[t{i}]")
             r, c = divmod(i, cols)
             layout.append(f"{gap + c * (cell_w + gap)}_{gap + r * (cell_h + gap)}")
