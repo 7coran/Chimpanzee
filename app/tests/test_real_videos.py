@@ -291,3 +291,17 @@ def test_side_by_side(clip, make, tmp_path):
 def test_loudest_moment(clip):
     s, e = edit.find_highlight(clip())
     assert s <= 5 and e >= 6
+
+
+def test_highlights_of_a_stream(clip, tmp_path, monkeypatch):
+    """Two moments joined, in time order, with the chat message on screen while it's read out."""
+    from reelstudio import highlights, importer, transcribe
+    monkeypatch.setattr(importer, "fetch_vod_section", lambda m, s, cancel=None: clip()["source"])
+    monkeypatch.setattr(transcribe, "transcribe", lambda p, s, cancel=None, **k: p.update(transcript=clip()["transcript"]))
+    vod = {"id": "v1", "title": "100% real: part 1/2?", "channel": "me"}
+    moments = [{"start": 3700, "end": 3708}, {"start": 60, "end": 68, "msg_text": "50% off: it's {a} 'trap' \\ %{pts}", "msg_name": "Bob", "msg_t": 62}]
+    made = [highlights.make(vod, dict(SET, output_dir=str(tmp_path)), moments=moments) for _ in range(2)]
+    assert made[0] != made[1] and all(m.exists() for m in made)
+    i = ff.probe(made[0])
+    assert (i["width"], i["height"]) == (1920, 1080) and abs(i["duration"] - 2 * SECS) < 0.3
+    assert not list(render.paths.WORK_DIR.glob("highlights-*"))

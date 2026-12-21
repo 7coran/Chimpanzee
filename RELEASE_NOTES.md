@@ -32,7 +32,7 @@
 
 **Also fixed**
 - "Apply to the next clips" copies your face and game frames exactly as you drew them.
-- The side-by-side video of looks or styles is made even when a name has a % in it.
+- Highlights and side-by-side videos are made even when a chat message or a name has a % in it.
 - A frame can't end up outside the picture any more, which stopped the reel from being made.
 - Find the best listens again to a stream that was still live the first time. A longer cut of the same moment is really longer.
 - Two highlights videos with the same title no longer replace each other. Clip lists longer than 100 are read in full.

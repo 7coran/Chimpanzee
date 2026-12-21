@@ -116,12 +116,12 @@ def make(vod, settings, n=8, length=40, progress=None, cancel=None, moments=None
                 (work / f"m{i}.txt").write_text(f"{m.get('msg_name') or 'chat'}: {m['msg_text']}"[:90],
                                                 encoding="utf-8")
                 a0 = max(0.0, float(m["msg_t"]) - float(m["start"]) - 0.3)
-                msg = (f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=m{i}.txt:fontsize=40:"
+                msg = (f"drawtext=expansion=none:fontfile=fonts/Poppins-SemiBold.ttf:textfile=m{i}.txt:fontsize=40:"
                        f"fontcolor=white:box=1:boxcolor=0x18181b@0.92:boxborderw=18:x=(w-tw)/2:y=h-th-150:"
                        f"enable='between(t,{a0:.2f},{a0 + 7:.2f})',")
             vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
                   f"setsar=1,fps=60,ass=s{i}.ass:fontsdir=fonts,{msg}"
-                  f"drawtext=fontfile=fonts/Poppins-SemiBold.ttf:textfile=t{i}.txt:fontsize=26:fontcolor=white@0.75:"
+                  f"drawtext=expansion=none:fontfile=fonts/Poppins-SemiBold.ttf:textfile=t{i}.txt:fontsize=26:fontcolor=white@0.75:"
                   f"box=1:boxcolor=black@0.35:boxborderw=8:x=28:y=24:enable='lt(t,3)',"
                   f"fade=t=in:st=0:d=0.25,fade=t=out:st={max(0.0, dur - 0.3):.2f}:d=0.3,format=yuv420p")
             af = f"afade=t=in:d=0.25,afade=t=out:st={max(0.0, dur - 0.3):.2f}:d=0.3,loudnorm=I=-14:TP=-1.5:LRA=11"
