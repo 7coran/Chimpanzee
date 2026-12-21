@@ -225,6 +225,8 @@ def transcribe(proj, settings, progress=None, cancel=None, on_line=None):
         elif not has_spk and diar_id != "none":
             try:
                 res2 = run_worker(diar_id, "diar", asr_audio, opts, work, sub(base), cancel, on_line, hf)
+            except Cancelled:
+                raise
             except Exception as e:
                 if diar_id == "sherpa" or not envs.is_installed(group_of("sherpa")):
                     raise

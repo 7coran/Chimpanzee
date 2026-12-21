@@ -306,10 +306,30 @@ def test_many_requests_at_once(web, server):
         req = urllib.request.Request(f"http://127.0.0.1:{server.port}/api/do", headers={"X-Token": server.token},
                                      data=json.dumps({"action": "edit.set", "args": {"pid": p["id"], "changes": {"title": f"t{i}"}}}).encode())
         done.append(DIRECT.open(req, timeout=60).status)
-    for i in range(30):
+    for i in range(60):
         threading.Thread(target=go, args=(i,), daemon=True).start()
-    web.pump(lambda: len(done) == 30, 60)
+    web.pump(lambda: len(done) == 60, 60)
     assert set(done) == {200} and next(x for x in projmod.load_all() if x["id"] == p["id"])["title"] == p["title"]
+
+
+def test_a_burst_while_its_busy(web, server, monkeypatch):
+    """Everything a page asks for at once gets an answer, even when the PC is too busy to pick up straight away."""
+    import socket
+    real = server.httpd.get_request
+    hold = threading.Event()
+    monkeypatch.setattr(server.httpd, "get_request", lambda: (hold.wait(10), real())[1])
+    socks = []
+    try:
+        for _ in range(40):
+            s = socket.socket()
+            s.settimeout(3)
+            s.connect(("127.0.0.1", server.port))
+            socks.append(s)
+    finally:
+        hold.set()
+        for s in socks:
+            s.close()
+    assert len(socks) == 40
 
 
 def test_the_page_hears_about_changes_at_once(web):

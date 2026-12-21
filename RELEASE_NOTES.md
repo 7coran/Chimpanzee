@@ -36,6 +36,13 @@
 - A frame can't end up outside the picture any more, which stopped the reel from being made.
 - Find the best listens again to a stream that was still live the first time. A longer cut of the same moment is really longer.
 - Two highlights videos with the same title no longer replace each other. Clip lists longer than 100 are read in full.
+- Two cuts from the same place in a recording no longer replace each other, which could change the video of a clip you already had.
+- **Stop** also works while waiting for another job on the same stream, and stopping no longer leaves half a file, or a stream saved without its chat.
+- Chat lines read out in very busy moments are found for captions. They used to end at the first packed second.
+- Renaming a voice to a name you already use says so. It used to replace the other voice.
+- Emptying a number box in Chat TTS settings no longer stops every later change from being saved.
+- A page asking for a lot at once on a busy PC no longer loses some of it.
+- A vertical clip with no face found isn't stretched in the face half any more.
 - Old working files are cleaned up by themselves. Your clips and reels are never touched.
 - File boxes open in front of the window, questions can wait longer than a minute, and Chimpanzee no longer keeps reopening a window that can't start.
 

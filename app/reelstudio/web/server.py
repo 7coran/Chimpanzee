@@ -1093,18 +1093,23 @@ def _viewer_action(t, name, a):
             raise ValueError("That isn't a viewers' voices export - copy it again with Copy")
         if not isinstance(data, dict) or "voices" not in data:
             raise ValueError("That isn't a viewers' voices export")
-        replace = a.get("mode") == "replace"
-        voices = {str(u).lower(): v for u, v in (data.get("voices") or {}).items() if v in d["pack"]}
-        missing = sorted({v for v in (data.get("voices") or {}).values() if v not in d["pack"]})
-        if replace:
+        try:               # all of it read before anything here is changed
+            every = {str(u).lower(): str(v) for u, v in (data["voices"] or {}).items()}
+            flags = {k: {str(u).lower() for u in list(data.get(k) or [])} for k in ("locked", "muted", "trusted")}
+            volume = {str(u).lower(): max(0, min(200, int(v))) for u, v in (data.get("volume") or {}).items()}
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("That isn't a viewers' voices export")
+        voices = {u: v for u, v in every.items() if v in d["pack"]}
+        missing = sorted({v for v in every.values() if v not in d["pack"]})
+        if a.get("mode") == "replace":
             d["users"] = {}
             for k in ("locked", "muted", "trusted"):
                 d[k] = []
         d["users"].update(voices)
         for k in ("locked", "muted", "trusted"):
-            d[k] = sorted(set(d.get(k) or []) | {str(u).lower() for u in data.get(k) or []})
-        for u, v in (data.get("volume") or {}).items():
-            t.vinfo(str(u).lower())["volume"] = max(0, min(200, int(v)))
+            d[k] = sorted(set(d.get(k) or []) | flags[k])
+        for u, v in volume.items():
+            t.vinfo(u)["volume"] = v
         t.save()
         t.refresh_viewers()
         return {"added": len(voices), "missing": missing}
@@ -1956,8 +1961,11 @@ class Server:
         class H(Handler):
             server_ref = srv
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), H)
-        self.httpd.daemon_threads = True
+        class S(ThreadingHTTPServer):
+            request_queue_size = 128      # (5 as it comes: a page asking for many things at once had some dropped)
+            daemon_threads = True
+
+        self.httpd = S(("127.0.0.1", port), H)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         threading.Thread(target=self._prewarm, args=(H,), daemon=True).start()

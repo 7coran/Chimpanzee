@@ -110,41 +110,60 @@ def _gpu(bridge):
 
 
 def engines_action(app, bridge, name, a):
-    from ..engines.registry import ENGINES, GROUPS, group_of
+    from ..engines.registry import ENGINES, engines, group_of
+    from ..ui.tab_engines import KEYS
     s = app.settings
+
+    def known(eid, kind, *also):
+        if eid not in also and eid not in engines(kind):
+            raise ValueError("no engine called that")
+        return eid
     if name == "eng.simple":
-        eid, model = a["key"].split("|", 1)
+        eid, _, model = a["key"].partition("|")
+        known(eid, "asr")
         s.set("asr_engine", eid)
         m = dict(s.get("asr_model") or {})
         m[eid] = model
         s.set("asr_model", m)
     elif name == "eng.who":
-        s.set("diar_engine", a["key"])
+        s.set("diar_engine", known(a["key"], "diar", "none"))
     elif name == "eng.use":
-        s.set("asr_engine", a["id"])
+        s.set("asr_engine", known(a["id"], "asr"))
     elif name == "eng.model":
         m = dict(s.get("asr_model") or {})
-        m[a["id"]] = a["model"]
+        m[known(a["id"], "asr")] = a["model"]
         s.set("asr_model", m)
     elif name == "eng.install":
         g = a.get("group") or (group_of(a["id"]) if a.get("id") not in (None, "none") else None)
         if g:
             app.install_group(g)
     elif name == "eng.remove":
+        if a["id"] not in ENGINES:
+            raise ValueError("no engine called that")
         g = ENGINES[a["id"]].get("group")
         if g:
             envs.remove(g)
     elif name == "eng.step":
-        s.set(a["key"], a["value"])
+        kinds = {"diar_engine": "diar", "separator": "sep", "aligner": "align"}
+        if a["key"] not in kinds:
+            raise ValueError("not an engine step")
+        s.set(a["key"], known(a["value"], kinds[a["key"]], "none"))
     elif name == "eng.install_all":
         app.install_all_engines()
     elif name == "eng.opt":
         k, v = a["key"], a["value"]
         if k not in ("language", "num_speakers", "vocabulary", "device"):
             raise ValueError("not an engine option")
-        s.set(k, int(v) if k == "num_speakers" else (v.strip() if isinstance(v, str) else v))
+        if k == "num_speakers":
+            try:
+                v = max(0, min(20, int(v)))
+            except (TypeError, ValueError):
+                raise ValueError("That needs a number")
+        s.set(k, v if k == "num_speakers" else (v.strip() if isinstance(v, str) else v))
     elif name == "eng.key":
         keys = dict(s.get("api_keys") or {})
+        if a["key"] not in [k for k, *_ in KEYS]:
+            raise ValueError("not a key this app uses")
         keys[a["key"]] = (a.get("value") or "").strip()
         s.set("api_keys", keys)
     elif name == "eng.hf_check":
@@ -189,7 +208,6 @@ def engines_action(app, bridge, name, a):
         app.engines.refresh()
     except Exception:
         pass
-    _ = GROUPS
     return engines_state(app)
 
 

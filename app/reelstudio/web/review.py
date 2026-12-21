@@ -165,6 +165,8 @@ def source_frame(app, pid, t):
 def stream_action(app, name, a):
     if name == "rs.boxes":          # pick / next / prev / swap the face and gameplay boxes
         from .. import boxes
+        if a["pid"] not in app.projects:
+            raise ValueError("That clip is gone")
         boxes.apply(app, a["pid"], a.get("op", "pick"), a.get("which"), a.get("key"))
         return boxes_state(app, a["pid"])
     if name == "rs.remake":
@@ -460,6 +462,8 @@ def vod_action(app, name, a, bridge):
         raise ValueError("Open the stream again")
     key = a.get("key", "best")
     L = V["lists"].get(key, [])
+    if name in ("vod.tick", "vod.remove", "vod.move", "vod.fetch") and not 0 <= int(a["i"]) < len(L):
+        raise ValueError("The list has changed - try again")
     if name == "vod.knob" and key == "best":
         prev = dict(V["knobs"]["best"])
         V["knobs"]["best"].update(a.get("knobs") or {})
@@ -468,16 +472,21 @@ def vod_action(app, name, a, bridge):
         else:
             V["knobs"]["best"] = prev
     elif name == "vod.knob":
+        prev = dict(V["knobs"][key])
         V["knobs"][key].update(a.get("knobs") or {})
         r = V["review"]
         if r:
             k = V["knobs"][key]
-            if key == "laughs":
-                new = stream_review.find_laughs(r, threshold=float(k["thr"]), gap=float(k["gap"]), count=int(k["n"]),
-                                                before=float(k["before"]), after=float(k["after"]), source=k["src"])
-            else:
-                new = stream_review.rank_tts(r, window=float(k["win"]), count=int(k["n"]), query=k["q"],
-                                             threshold=float(k["thr"]))
+            try:
+                if key == "laughs":
+                    new = stream_review.find_laughs(r, threshold=float(k["thr"]), gap=float(k["gap"]), count=int(k["n"]),
+                                                    before=float(k["before"]), after=float(k["after"]), source=k["src"])
+                else:
+                    new = stream_review.rank_tts(r, window=float(k["win"]), count=int(k["n"]), query=k["q"],
+                                                 threshold=float(k["thr"]))
+            except (TypeError, ValueError):       # an emptied box: carry on with what was there
+                V["knobs"][key] = prev
+                raise ValueError("That needs a number")
             gone = {x["key"] for x in L if not x["use"]}
             V["lists"][key] = [dict(x, use=x["key"] not in gone) for x in new]
     elif name == "vod.tick":

@@ -7,11 +7,14 @@
     (or the top-scoring ones, if you choose) are cut straight from the VOD.
 
 Everything imported is remembered in imported.json, so nothing is imported twice."""
+import contextlib
 import hashlib
 import json
 import os
 import re
 import subprocess
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -76,7 +79,7 @@ def channel_name(text):
     text = (text or "").strip().rstrip("/")
     m = re.search(r"twitch\.tv/([A-Za-z0-9_]+)", text)
     name = m.group(1) if m else text.lstrip("@")
-    if not re.fullmatch(r"[A-Za-z0-9_]{2,30}", name or ""):
+    if not re.fullmatch(r"[A-Za-z0-9_]{2,30}", name or "") or m and name.lower() in ("videos", "directory", "clip"):
         raise RuntimeError(f"'{text}' doesn't look like a Twitch channel name.")
     return name.lower()
 
@@ -160,7 +163,7 @@ def _gql_clips(ch, hours):
 
 def clip_slug(text):
     """The clip's slug from a clip link (twitch.tv/<ch>/clip/<slug> or clips.twitch.tv/<slug>), else None."""
-    m = re.search(r"(?:twitch\.tv/[A-Za-z0-9_]+/clip/|clips\.twitch\.tv/(?:embed\?clip=)?)([A-Za-z0-9_-]+)",
+    m = re.search(r"(?:twitch\.tv/(?:[A-Za-z0-9_]+/)?clip/|clips\.twitch\.tv/(?:embed\?clip=)?)([A-Za-z0-9_-]+)",
                   text or "")
     return m.group(1) if m else None
 
@@ -446,19 +449,29 @@ def cut_file(source, start, end, settings, label=None, cancel=None):
     src = Path(source)
     d = clips_dir(settings) / "From VOD Scout" / safe_filename(label or src.stem, 50)
     d.mkdir(parents=True, exist_ok=True)
-    out = d / f"{safe_filename(label or src.stem, 40)} {int(start // 3600)}h{int(start % 3600 // 60):02d}m{int(start % 60):02d}s.mp4"
+    # the length is in the name too: another cut from the same place mustn't replace one a clip already uses
+    out = d / (f"{safe_filename(label or src.stem, 40)} {int(start // 3600)}h{int(start % 3600 // 60):02d}m"
+               f"{int(start % 60):02d}s {end - start:.1f}s.mp4")
+    part = out.with_name(out.stem + ".part.mp4")
     enc = ffmpeg_tools.pick_encoder("auto")
     args = [ffmpeg_tools.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, start - 3):.2f}",
             "-i", str(src), "-ss", f"{min(3.0, start):.2f}", "-t", f"{end - start:.2f}", "-map", "0:v:0", "-map", "0:a:0?",
-            *ffmpeg_tools.encoder_args(enc, "high"), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
-    while proc.poll() is None:
-        if cancel and cancel.cancelled:
-            proc.kill()
-            raise Cancelled()
-        time.sleep(0.2)
-    if proc.returncode != 0:
-        raise RuntimeError(f"Couldn't cut the clip: {proc.stderr.read().decode(errors='replace')[-300:]}")
+            *ffmpeg_tools.encoder_args(enc, "high"), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(part)]
+    try:
+        with tempfile.TemporaryFile() as err:      # (a pipe nobody reads fills up and stops FFmpeg)
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=err, creationflags=NO_WINDOW)
+            while proc.poll() is None:
+                if cancel and cancel.cancelled:
+                    proc.kill()
+                    proc.wait()
+                    raise Cancelled()
+                time.sleep(0.2)
+            if proc.returncode != 0:
+                err.seek(0)
+                raise RuntimeError(f"Couldn't cut the clip: {err.read().decode(errors='replace')[-300:]}")
+        os.replace(part, out)
+    finally:
+        part.unlink(missing_ok=True)
     return str(out)
 
 
@@ -548,22 +561,32 @@ def list_vods(channel, hours=168, limit=10):
 
 
 _SCAN_LOCKS = {}
-_SCAN_LOCKS_GUARD = __import__("threading").Lock()
+_SCAN_LOCKS_GUARD = threading.Lock()
+
+
+@contextlib.contextmanager
+def _turn(key, cancel=None, waiting=None):
+    """One at a time per key. Waiting for the other one can be stopped too."""
+    with _SCAN_LOCKS_GUARD:
+        lock = _SCAN_LOCKS.setdefault(key, threading.Lock())
+    if not lock.acquire(blocking=False):
+        if waiting:
+            waiting()
+        while not lock.acquire(timeout=0.3):
+            if cancel and cancel.cancelled:
+                raise Cancelled()
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def scan_vod(vod, progress=None, cancel=None):
     """One at a time per stream: a second job on the same stream (say Highlights straight after Find the best
     moments) waits for the first and then reuses its scan instead of fighting over the same files."""
-    with _SCAN_LOCKS_GUARD:
-        lock = _SCAN_LOCKS.setdefault(vod["id"], __import__("threading").Lock())
-    if not lock.acquire(blocking=False):
-        if progress:
-            progress(0.0, "Waiting for the other job on this stream to finish listening…")
-        lock.acquire()
-    try:
+    with _turn(vod["id"], cancel, lambda: progress and progress(
+            0.0, "Waiting for the other job on this stream to finish listening…")):
         return _scan_vod(vod, progress, cancel)
-    finally:
-        lock.release()
 
 
 def _scan_vod(vod, progress=None, cancel=None):
@@ -571,7 +594,6 @@ def _scan_vod(vod, progress=None, cancel=None):
     audio (loudness + laughing/screaming/explosions) and its chat replay. The scan is
     saved, so each VOD is only listened to once."""
     from .moments import analysis as A
-    from .moments import chat as chatmod
     from .moments import paths as mp
     p = progress or (lambda f, m: None)
     d = paths.WORK_DIR / "vods"
@@ -589,6 +611,8 @@ def _scan_vod(vod, progress=None, cancel=None):
     if scan.exists() and scan.load():
         then = float(scan.meta.get("vod_duration") or scan.meta.get("duration") or 0)
         if not then or float(vod.get("duration") or 0) <= then + 300:
+            if "twitch_vod" not in scan.meta or scan.meta.get("chat_failed"):   # stopped, or no answer, last time
+                _scan_chat(vod, scan, p, cancel)
             return scan
         log.info("stream %s has grown since it was listened to: once more", vod["id"])     # it was still live
         audio.unlink(missing_ok=True)
@@ -597,17 +621,27 @@ def _scan_vod(vod, progress=None, cancel=None):
     scan = A.run_scan(str(audio), 0, use_motion=False,
                       progress=lambda f, m="": p(0.4 + 0.5 * f, m or "Listening for reactions…"),
                       cancel=lambda: bool(cancel and cancel.cancelled))
+    _scan_chat(vod, scan, p, cancel)
+    return scan
+
+
+def _scan_chat(vod, scan, p, cancel=None):
+    """The stream's chat, into its scan. When Twitch doesn't answer, the next go asks again."""
+    from .moments import chat as chatmod
+    scan.meta.pop("chat_failed", None)
     try:
         p(0.92, "Getting the chat replay…")
         msgs = chatmod.fetch_twitch(vod["id"], vod.get("duration"), cancel=lambda: bool(cancel and cancel.cancelled))
         scan.set_chat(msgs, "twitch")
+    except Cancelled:
+        raise
     except Exception as e:
         log.info("chat replay for %s: %s", vod["id"], e)
+        scan.meta["chat_failed"] = True
     scan.meta["twitch_vod"] = vod["id"]
     scan.meta["vod_duration"] = float(vod.get("duration") or 0)
     scan.meta["title"] = vod["title"]
     scan.save()
-    return scan
 
 
 def vod_moments(vod, count=5, length="short", progress=None, cancel=None, skip_got=True, judge=True, topic="",
@@ -656,8 +690,6 @@ def vod_moments(vod, count=5, length="short", progress=None, cancel=None, skip_g
         except Cancelled:
             raise
         except Exception as e:
-            if type(e).__name__ == "Cancelled":
-                raise
             log.info("AI judge skipped: %s", e)
     if topic:
         for m in cands:
@@ -725,9 +757,7 @@ def list_vod_moments(channel, hours=168, per_vod=5, limit=20, length="short", pr
 def fetch_vod_section(item, settings, progress=None, cancel=None):
     """Download just the moment from the VOD (video and sound). Two jobs wanting the same moment take turns;
     the second gets the file the first made."""
-    with _SCAN_LOCKS_GUARD:
-        lock = _SCAN_LOCKS.setdefault("section:" + item["key"], __import__("threading").Lock())
-    with lock:
+    with _turn("section:" + item["key"], cancel):
         return _fetch_vod_section(item, settings, progress, cancel)
 
 
@@ -783,7 +813,8 @@ def vod_chat(vid, start, duration, cancel=None, lead=25.0):
         d = chatmod._gql(body)
         d = d[0] if isinstance(d, list) else d
         video = ((d.get("data") or {}).get("video")) or {}
-        edges = ((video.get("comments") or {}).get("edges")) or []
+        got = video.get("comments") or {}
+        edges = got.get("edges") or []
         last = offset
         for e in edges:
             n = e.get("node") or {}
@@ -799,9 +830,10 @@ def vod_chat(vid, start, duration, cancel=None, lead=25.0):
             user = ((n.get("commenter") or {}).get("displayName")) or ""
             colour = msg.get("userColor") or ""
             out.append((t - start, user, text, colour))
-        if not edges or last <= offset:
+        if not edges or (got.get("pageInfo") or {}).get("hasNextPage") is False:
             break
-        offset = last + 0.001
+        # a second with more messages than fit in one answer: step past it, or the rest never comes
+        offset = last if int(last) > int(offset) else int(offset) + 1
     out.sort()
     return out
 

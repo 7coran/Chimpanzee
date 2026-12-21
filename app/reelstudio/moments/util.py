@@ -5,6 +5,7 @@ import sys
 import time
 
 from . import paths
+from ..util import Cancelled  # noqa: F401  (the same one: Stop is Stop wherever it lands)
 
 log = logging.getLogger("reelstudio.moments")
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -69,10 +70,6 @@ def parse_time(text):
         return total
     except ValueError:
         return None
-
-
-class Cancelled(Exception):
-    pass
 
 
 def now():
