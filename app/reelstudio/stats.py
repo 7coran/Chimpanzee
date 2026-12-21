@@ -311,21 +311,30 @@ def fetch_public(url, timeout=20):
 class BrowserReader:
     """Opens pages in an account's own signed-in browser (minimised, closed again if we started it)."""
 
-    def __init__(self, account, browser_pref="auto"):
+    def __init__(self, account, browser_pref="auto", wait=20):
+        """wait: seconds to wait for the browser if a post is using it (then BrowserBusy)."""
         from .upload import browser as ub
         self.sess = ub.BrowserSession(account, browser_pref)
         self.account = account
         self._pw = self._br = None
         self.started = False
+        self.wait = wait
+        self._turn = None
 
     def __enter__(self):
         from playwright.sync_api import sync_playwright
         from .upload import browser as ub
-        was_open = self.sess.is_open()
-        port = self.sess.start(ub.PLATFORMS[self.account["platform"]]["home"], minimized=not was_open)
-        self.started = not was_open
-        self._pw = sync_playwright().start()
-        self._br = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        self._turn = ub.hold(self.account, timeout=self.wait)      # never while a post is going up in it
+        self._turn.__enter__()
+        try:
+            was_open = self.sess.is_open()
+            port = self.sess.start(ub.PLATFORMS[self.account["platform"]]["home"], minimized=not was_open)
+            self.started = not was_open
+            self._pw = sync_playwright().start()
+            self._br = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
         return self
 
     def read(self, url, wait_ms=3500):
@@ -361,8 +370,15 @@ class BrowserReader:
             if self._pw:
                 self._pw.stop()
         finally:
-            if self.started:
-                self.sess.close()
+            self._pw = None
+            turn, self._turn = self._turn, None
+            try:
+                if self.started:
+                    self.sess.close()
+            finally:
+                self.started = False
+                if turn:
+                    turn.__exit__(None, None, None)
 
 
 def read_post(platform, url, reader=None, public=True):
@@ -467,19 +483,23 @@ def short(n):
 
 # ------------------------------------------------------------------------------------------ finding links
 def own_links(platform, reader):
-    """The account's own recent posts, newest first: [link]. Used for posts whose link wasn't caught as they went
+    """The account's own recent posts, newest first: [(link, the text on it)]. Used for posts whose link wasn't caught as they went
     up. Looks where only the account's own posts are listed."""
     from .upload import platforms as up
     pat = up.LINK_PATTERNS.get(platform)
     if not pat:
         return []
 
+    text = {}
+
     def ids_from(pairs):
         out = []
-        for h, _ in pairs:
+        for h, t in pairs:
             m = re.search(pat, h or "")
-            if m and m.group(1) not in out:
-                out.append(m.group(1))
+            if m:
+                text[m.group(1)] = f"{text.get(m.group(1), '')} {t or ''}".strip()
+                if m.group(1) not in out:
+                    out.append(m.group(1))
         return out
 
     user = ""
@@ -502,14 +522,36 @@ def own_links(platform, reader):
         ids.sort(key=lambda x: -int(x))
     else:              # YouTube gives the link as it posts
         return []
-    return [up.post_url(platform, i, user) for i in ids]
+    return [(up.post_url(platform, i, user), text.get(i, "")) for i in ids]
+
+
+def _bare(text):
+    return re.sub(r"[\W_]+", "", str(text or "")).casefold()
 
 
 def match_links(linkless, links, taken):
-    """Give the posts without a link the account's newest links nobody has yet: newest post <-> newest link.
-    linkless: [(posted time, ref)], newest first. Returns [(ref, link)]."""
-    free = [u for u in links if u and post_key_any(u) not in taken]
-    return [(ref, u) for (_, ref), u in zip(linkless, free)]
+    """Give the posts without a link the account's newest links nobody has yet. A link with the post's title on it
+    is that post's; the rest go newest post <-> newest link, as far as that's certain: a post that couldn't be
+    confirmed may not be up at all, so neither it nor anything older is guessed at.
+    linkless: [(posted time, ref[, confirmed, title])], newest first. links: [link or (link, text)].
+    Returns [(ref, link)]."""
+    free = [(u, "") if isinstance(u, str) else tuple(u) for u in links]
+    free = [(u, _bare(t)) for u, t in free if u and post_key_any(u) not in taken]
+    left, out = [], []
+    for _, ref, *more in linkless:
+        ok, title = more if more else (True, "")
+        t = _bare(title)[:30]
+        hits = [x for x in free if len(t) >= 6 and t in x[1]]
+        if len(hits) == 1:
+            free.remove(hits[0])
+            out.append((ref, hits[0][0]))
+        else:
+            left.append((ref, ok))
+    for ref, ok in left:
+        if not ok or not free:
+            break
+        out.append((ref, free.pop(0)[0]))
+    return out
 
 
 def post_key_any(url):

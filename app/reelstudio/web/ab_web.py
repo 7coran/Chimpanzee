@@ -2,7 +2,7 @@
 These were the classic A/B step windows (QuickTestDialog, PostTestDialog, ResultsDialog, WinnerDialog)."""
 import time
 
-from .. import ab
+from .. import ab, stats
 from ..upload import browser as ub
 
 
@@ -69,8 +69,9 @@ def results(app, tid, values):
             raw = str((values.get(v["id"]) or {}).get(k, "")).strip().replace(",", "").replace("%", "")
             if raw:
                 try:
-                    x = float(raw.lower().replace("k", "")) * (1000 if raw.lower().endswith("k") else 1)
-                    m[k] = int(x) if k not in ("hook", "watched") else round(x, 1)
+                    x = stats.num(raw) if k not in ("hook", "watched") else round(float(raw), 1)
+                    if x is not None:
+                        m[k] = x
                 except ValueError:
                     pass
         v["metrics"] = m

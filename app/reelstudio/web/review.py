@@ -208,7 +208,7 @@ def stream_action(app, name, a):
         n = 0
         for pid in pids:
             p = app.projects[pid]
-            if any(x.get("status") in ("posted", "scheduled", "queued", "posting") for x in p.get("posts") or []):
+            if any(x.get("status") in ("posted", "unconfirmed", "scheduled", "queued", "posting") for x in p.get("posts") or []):
                 continue
             p["autopost"] = {"accounts": [x["id"] for x in accs], "gap": int(gap or 0), "review": review,
                              "started": False}
@@ -349,7 +349,11 @@ def vod_open(app, vod, count=10):
         V["busy"] = False
         V["error"] = f"Reviewing the stream failed: {e}"
 
-    app.jobs.submit("analyse", f"Reviewing \"{vod['title'][:40]}\"", work, None, done, fail)
+    def cancelled(job):
+        V["busy"] = False
+        V["error"] = "Stopped - press Review again to go through it."
+
+    app.jobs.submit("analyse", f"Reviewing \"{vod['title'][:40]}\"", work, None, done, fail, cancelled)
 
 
 def _graph(r, n=1600):
@@ -437,8 +441,13 @@ def refind(app, vid, prev=None):
         if prev:
             V["knobs"]["best"] = prev
 
+    def cancelled(job):
+        V["busy"] = False
+        if prev:
+            V["knobs"]["best"] = prev
+
     what = f'about "{k["topic"][:30]}"' if k.get("topic") else LEN_NAMES.get(k.get("length"), "")
-    app.jobs.submit("analyse", f"Finding the best moments {what}".strip(), work, None, done, fail)
+    app.jobs.submit("analyse", f"Finding the best moments {what}".strip(), work, None, done, fail, cancelled)
 
 
 def vod_action(app, name, a, bridge):
@@ -563,12 +572,15 @@ def _fetch(app, V, items, bridge, join=False):
             V["joined"] = {"file": job.result, "parts": offs, "made": time.time()}
             V["joining"] = False
 
-    def fail(job, e):
+    def cancelled(job):
         for x in todo:
             x["fetching"] = False
         V["joining"] = False
+
+    def fail(job, e):
+        cancelled(job)
         app.error("Couldn't get that part of the stream", e)
 
     app.jobs.submit("import", f"Getting {len(items)} moment(s) to watch" if len(items) > 1 else
-                    f"Getting {stream_review.stamp(items[0]['start'])} to watch", work, None, done, fail)
+                    f"Getting {stream_review.stamp(items[0]['start'])} to watch", work, None, done, fail, cancelled)
     log.info("review: fetching %d section(s)", len(todo))

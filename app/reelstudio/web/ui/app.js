@@ -669,9 +669,10 @@ PAGES.home = (el) => {
     const b = (label, fn, tip, cls = "btn") => h("button", { class: cls, title: tip || "", disabled: !p, onclick: fn }, label);
     fill(actions, 
       h("button", { class: "btn primary", title: "Keep or skip, pick the look, post (double-click a clip does this too)", disabled: !S.snap || !S.snap.projects.length, onclick: () => { player.pause(); reviewAt(p ? p.id : ""); } }, "✓ Review"),
-      b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act("clip.render", { pid: p.id }), "Make (or remake) the reel with its look"),
+      b(p && p.reel ? "🎬 Make again" : "🎬 Make the reel", () => act(p.reel || p.captions === "done" ? "clip.render" : "clip.captions", { pid: p.id }), "Make (or remake) the reel with its look"),
       b("👁 Preview", () => { lookSeq++; showing = "live"; playClip(player, p, { live: true }); }, "Watch the reel straight away without saving it (lower quality)"),
       b("📤 Post…", () => postModal([p.id])),
+      p && p.posts.length ? b(p.posts.some((x) => x.status === "failed") ? "⚠ Posts" : p.posts.some((x) => x.status === "unconfirmed") ? "❔ Posts" : "⏲ Posts", () => postsModal(p.id), "Try failed posts again, or cancel ones that are waiting for their time") : null,
       b("🧪 A/B…", () => abPostModal(p.id), "A/B test: post it to several channels, each in its own look and with its own title"),
       b("Editor", () => editAt(p.id, S.playing === p.id ? player : null), "Advanced: trim it, move the crop boxes, fix the captions", "ghost adv"),
       b("⇆", () => { S.navArgs = { compare: { pid: p.id, mode: "looks" } }; go("clips", "look"); }, "Compare: see it in every look side by side", "ghost"),
@@ -1610,10 +1611,16 @@ PAGES.edit = (el) => {
         sec("Post text", "what the post goes up with",
           h("div", { class: "small muted" }, "Title (YouTube uses this)"), ptitle, h("div", { class: "small muted", style: { marginTop: "6px" } }, "Caption (the other sites use this)"), pcap,
           h("div", { class: "small muted", style: { marginTop: "6px" } }, "Hashtags"), ptags),
-        sec("Write it with Gemini", "free - no key needed",
+        sec("Write it with AI", PS && PS.ai && PS.ai.key ? "Gemini, with your key" : "free",
           h("div", { class: "small muted", style: { marginBottom: "6px" } }, "Style"), styleRow, custom,
           h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { act("edit.write", { pid: E.id }); E.ai_note = "Writing…"; drawTabs(); } }, "✨ Write them for me")),
-          h("div", { class: "muted small" }, E.ai_note || "When reels post by themselves, Gemini writes this in the chosen style first. Empty boxes use the defaults from Upload.")));
+          h("div", { class: "muted small" }, E.ai_note || "When reels post by themselves, the AI writes this in the chosen style first. Empty boxes use the defaults from Upload."),
+          PS && PS.ai ? h("div", { class: "muted small", style: { marginTop: "6px" } }, `The clip's title, game and what was said in it are sent to ${PS.ai.to} for this.`,
+            PS.ai.problem ? h("div", { class: "bad" }, `${PS.ai.problem}, so titles and captions are simple ones made from the clip. A free Gemini key fixes that:`) : null,
+            h("div", { class: "row" }, h("input", { type: "password", placeholder: PS.ai.key ? "Gemini key saved - type to replace" : "Your own Gemini key (optional)", style: { flex: 1, minWidth: 0 },
+              onchange: async (e) => { const v = e.target.value.trim(); if (!v) return; if (await act("settings.key", { name: "gemini", value: v })) { postStyle = await act("post.style", {}); toast("Key saved"); drawTabs(); } } }),
+              h("button", { class: "btn small", onclick: () => act("open.url", { url: PS.ai.key_url }) }, "Get a free key"),
+              PS.ai.key ? h("button", { class: "btn small", onclick: async () => { await act("settings.key", { name: "gemini", value: "" }); postStyle = await act("post.style", {}); drawTabs(); } }, "Remove") : null)) : null));
     } else {
       const rows = E.lines.map((ln) => {
         const sp = h("select", { class: "small", onchange: async (e) => { const r = await act("edit.line", { pid: E.id, i: ln.i, spk: e.target.value }); if (r) { E = r; drawAll(); } } },
@@ -3756,7 +3763,8 @@ async function abPostModal(pid) {
     if (g !== gen) return;
     if (r) {
       const sig = (x) => x.stage + JSON.stringify(x.items.map((i) => [i.status, i.video, i.url, i.error, i.check, i.post_check]));
-      const was = shown, first = !B.items.every((x) => x.video) && r.items.every((x) => x.video);
+      const allMade = (y) => y.items.some((x) => x.video) && y.items.every((x) => x.video || x.status === "failed");
+      const was = shown, first = !allMade(B) && allMade(r);
       B = r; shown = sig(r);
       if (shown !== was) preview(first);       // redrawn only when something changed, so the video keeps playing
     }
@@ -3788,23 +3796,28 @@ async function abPostModal(pid) {
           x.check ? h("div", { class: "muted small" }, "Version: ", mark(x.check)) : null,
           x.post_check ? h("div", { class: "muted small" }, "Post: ", mark(x.post_check)) : null,
           x.error ? h("div", { class: "bad small" }, x.error.split("\n")[0]) : null,
+          x.again ? h("button", { class: "btn small", onclick: async (e) => { e.stopPropagation(); const r = await act("abpost.again", { id: B.id, account: x.account }).catch(() => null); if (r) { B = r; preview(); poll(++gen); } } }, B.stage === "making" || B.stage === "ready" || B.stage === "failed" ? "Make it again" : "Post it again") : null,
           x.url ? h("div", { class: "small" }, h("a", { onclick: (e) => { e.stopPropagation(); act("open.url", { url: x.url }); } }, "open the post")) : null),
         h("span", { class: "pill " + c }, t)); }));
+    const broken = B.items.filter((x) => x.status === "failed").length, ready = B.items.length - (B.stage === "ready" ? broken : 0);
     const problems = B.items.filter((x) => x.check && x.check[0] === "warn");
     fill(m.body, h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1fr)", gap: "14px" } },
-      h("div", {}, made ? [vid, cap] : h("div", { class: "empty-note" }, h("span", { class: "spinner" }), ` Making the versions… ${made} of ${B.items.length}`)),
+      h("div", {}, made ? [vid, cap] : B.stage === "failed" ? h("div", { class: "empty-note" }, "None of the versions could be made.") : h("div", { class: "empty-note" }, h("span", { class: "spinner" }), ` Making the versions… ${made} of ${B.items.length}`)),
       h("div", {}, list,
         problems.length && (B.stage === "ready" || B.stage === "making") ? h("div", { class: "warn small", style: { marginTop: "8px" } }, `⚠ ${problems.length} version${problems.length > 1 ? "s" : ""} didn't come out as set - see above. You can still upload.`) : null,
         B.stage === "uploading" ? h("div", { class: "muted small", style: { marginTop: "8px" } }, "Posting one after another - public, nothing for you to click. You can close this.") : null,
-        B.stage === "done" ? h("div", { class: "ok small", style: { marginTop: "8px" } }, "All posted. Each post is checked once the site shows it, and the numbers come in by themselves - the test is on the Upload page.") : null)));
+        broken && B.stage === "ready" ? h("div", { class: "warn small", style: { marginTop: "8px" } }, `⚠ ${broken} couldn't be made. Make it again, or upload without it.`) : null,
+        broken && B.stage === "failed" ? h("div", { class: "warn small", style: { marginTop: "8px" } }, "⚠ An A/B test needs at least 2 versions - press Make it again.") : null,
+        B.stage === "done" && broken ? h("div", { class: "warn small", style: { marginTop: "8px" } }, `⚠ ${B.items.filter((x) => x.status === "up").length} of ${B.items.length} posted - see the ones that didn't above.`) : null,
+        B.stage === "done" && !broken ? h("div", { class: "ok small", style: { marginTop: "8px" } }, "All posted. Each post is checked once the site shows it, and the numbers come in by themselves - the test is on the Upload page.") : null)));
     const upNow = B.stage === "ready";
-    const canShuffle = B.stage === "ready" || B.stage === "making";
+    const canShuffle = B.stage === "ready" || B.stage === "making" || B.stage === "failed";
     fill(m.foot,
       h("button", { class: "ghost", disabled: !made, onclick: () => play(0) }, "▶ Play all"),
       canShuffle ? h("button", { class: "ghost", title: "Make every version again with a new random look - fonts, caption position, which frame is on top, a preview on one. Titles stay; the clip itself stays exactly the same.", onclick: reshuffle }, "🎲 Randomize") : null,
       h("span", { class: "grow" }),
-      h("button", { class: "btn", onclick: () => m.close() }, B.stage === "ready" || B.stage === "making" ? "Not now" : "Close"),
-      B.stage === "done" || B.stage === "uploading" ? null : h("button", { class: "btn primary", disabled: !upNow, title: upNow ? "Each version goes straight up on its channel, public" : "Wait until every version is made", onclick: upload }, `⬆ Upload all ${B.items.length} (public)`));
+      h("button", { class: "btn", onclick: () => m.close() }, canShuffle ? "Not now" : "Close"),
+      B.stage === "done" || B.stage === "uploading" ? null : h("button", { class: "btn primary", disabled: !upNow, title: upNow ? "Each version goes straight up on its channel, public" : "Wait until every version is made", onclick: upload }, ready < B.items.length ? `⬆ Upload the ${ready} that are made (public)` : `⬆ Upload all ${B.items.length} (public)`));
     if (start) play(0);
     else if (!vid.src && B.items[0] && B.items[0].video) play(0, false);
   }
@@ -3819,7 +3832,8 @@ async function abPostModal(pid) {
   }
 
   async function upload() {
-    if (!(await ask("Upload them all?", `${B.items.length} posts go up now, public, one on each channel:\n\n` + B.items.map((x) => `${x.site} - ${x.label}: “${x.title}”`).join("\n"), "Upload"))) return;
+    const go = B.items.filter((x) => x.status === "ready");
+    if (!(await ask(go.length < B.items.length ? "Upload the ones that are made?" : "Upload them all?", `${go.length} posts go up now, public, one on each channel:\n\n` + go.map((x) => `${x.site} - ${x.label}: “${x.title}”`).join("\n"), "Upload"))) return;
     const r = await act("abpost.upload", { id: B.id }).catch(() => null);
     if (r) { B = r; preview(); toast("Uploading - see the activity bar"); }
   }
@@ -3870,6 +3884,33 @@ async function abStepModal(id) {
     return;
   }
   toast(T.step === "done" ? "This test is finished." : "Nothing to do yet - " + (T.step === "posting" ? "the versions are posting." : "the versions are rendering."));
+}
+
+// a clip's posts that failed, are waiting for their time, or were never confirmed
+function postsModal(pid) {
+  const m = modal("Its posts");
+  const p0 = S.snap.projects.find((x) => x.id === pid);
+  const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  let posts = (p0 && p0.posts) || [];
+  const run = async (name, args, said) => { const r = await act(name, { pid, ...args }).catch(() => null); if (r) { posts = r; if (said) toast(said); draw(); } };
+  function draw() {
+    const failed = posts.filter((x) => x.status === "failed" && !x.gone), waiting = posts.filter((x) => x.status === "scheduled");
+    fill(m.body, h("div", { class: "muted" }, p0 ? p0.title : ""),
+      posts.length ? posts.map((x) => h("div", { class: "ritem", style: { display: "flex", marginTop: "8px" } },
+        h("div", { style: { minWidth: 0, flex: 1 } }, h("div", { class: "t" }, x.label),
+          h("div", { class: "small " + (x.status === "failed" ? "bad" : "muted") },
+            x.status === "failed" ? "✗ " + (x.error || "Didn't go up") : x.status === "scheduled" ? "⏲ Goes up " + (x.due > Date.now() / 1000 ? when(x.due) : "in a moment")
+              : "❔ " + (x.error || "The site didn't confirm it") + " - look on the site first")),
+        x.status === "failed" && !x.gone ? h("button", { class: "btn small", onclick: () => run("posts.retry", { i: x.i }, "Posting it again") }, "Try again") : null,
+        x.status === "scheduled" ? h("button", { class: "btn small", onclick: () => run("posts.cancel", { i: x.i }, "Cancelled") }, "Cancel") : null,
+        x.status === "unconfirmed" ? [h("button", { class: "btn small", onclick: () => run("posts.is_up", { i: x.i }, "Marked as posted") }, "It's up"),
+          x.gone ? null : h("button", { class: "ghost small", onclick: async () => { if (await ask("Post it again?", "Only if you've looked and it isn't there - otherwise it goes up twice.", "Post it again")) run("posts.retry", { i: x.i, unsure: true }, "Posting it again"); } }, "Post again")] : null))
+        : h("div", { class: "muted", style: { marginTop: "10px" } }, "Nothing left to sort out."));
+    fill(m.foot, failed.length > 1 ? h("button", { class: "btn", onclick: () => run("posts.retry", {}, "Posting them again") }, `Try all ${failed.length} again`) : null,
+      waiting.length > 1 ? h("button", { class: "btn", onclick: () => run("posts.cancel", {}, "Cancelled") }, `Cancel all ${waiting.length} waiting`) : null,
+      h("span", { class: "grow" }), h("button", { class: "btn primary", onclick: () => m.close() }, "Done"));
+  }
+  draw();
 }
 
 async function postModal(pids) {

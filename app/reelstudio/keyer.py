@@ -241,11 +241,17 @@ def make(p, progress=None, cancel=None):
                 say(0.08 + 0.72 * int(m.group(1)) / max(1, int(m.group(2))), "Removing the green screen…")
             elif "stage2" in s.lower() or "writing" in s.lower():
                 say(0.82, "Finishing the matte…")
-        _run([py(), "infer.py", "--input", face, "--output_dir", md, "--outputs", "alpha", "fg",
-              "--ffmpeg_bin", ff, "--despill_strength", f"{spill:.2f}", "--temp_dir", md / "tmp"],
-             line, cancel, cwd=str(src_dir()))
-        shutil.rmtree(md / "tmp", ignore_errors=True)
-        face.unlink(missing_ok=True)
+        try:
+            _run([py(), "infer.py", "--input", face, "--output_dir", md, "--outputs", "alpha", "fg",
+                  "--ffmpeg_bin", ff, "--despill_strength", f"{spill:.2f}", "--temp_dir", md / "tmp"],
+                 line, cancel, cwd=str(src_dir()))
+        except BaseException:
+            for f in (fg, al):                # half-written ones would be taken for finished next time
+                f.unlink(missing_ok=True)
+            raise
+        finally:
+            shutil.rmtree(md / "tmp", ignore_errors=True)
+            face.unlink(missing_ok=True)
         if not (fg.exists() and al.exists()):
             raise RuntimeError("CorridorKey finished but didn't write its files.")
     composite(p, fg, al, out, say, cancel)

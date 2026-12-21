@@ -404,7 +404,7 @@ class HomeTab:
 
     def stop(self):
         if self.running:
-            self.running.cancel.cancel()
+            self.app.jobs.cancel(self.running)
 
     def import_started(self, job):
         self.running = job
@@ -430,6 +430,10 @@ class HomeTab:
             self.set_dot("red")
             self.state.configure(text="Import stopped")
             self.detail.configure(text=str(err)[:300])
+        elif found is None:
+            self.set_dot("green")
+            self.state.configure(text="Import cancelled")
+            self.detail.configure(text="")
         elif found == 0:
             self.set_dot("green")
             self.state.configure(text="Nothing new")
@@ -450,10 +454,11 @@ class HomeTab:
         """(status text, posted-to text, tag, done?)"""
         st = p.get("status") or {}
         accs = {a["id"]: a for a in self.app.accounts}
-        posts = [x for x in (p.get("posts") or []) if x.get("auto")]
+        posts = p.get("posts") or []          # posted by hand, by itself or as A/B versions
         ap = p.get("autopost") or {}
         if st.get("captions") in ("failed", "needs_engine") and not posts:
-            why = "Speech engine not installed" if st.get("captions") == "needs_engine" else "Captions failed"
+            why = "Speech engine not installed" if st.get("captions") == "needs_engine" else \
+                "Cancelled" if p.get("error") == "Cancelled" else "Captions failed"
             return why, "", "bad", True
         if not posts:
             if st.get("face") == "running" or any(j.pid == p["id"] and j.lane == "analyse"
@@ -467,6 +472,8 @@ class HomeTab:
                 return "Ready (not posted)", "", "ok", True
             if st.get("render") in ("running", "queued"):
                 return "Rendering…", "", "", False
+            if st.get("render") == "failed":
+                return "Making the reel failed", "", "bad", True
             return "Imported", "", "", st.get("captions") == "done"
         bits, states = [], []
         for x in posts:

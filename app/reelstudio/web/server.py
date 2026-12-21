@@ -150,11 +150,23 @@ def project_row(app, p):
             "dur": float(info.get("duration") or 0), "made": _ago(o.get("created")),
             "added": p.get("added") or (o.get("time") or 0),
             "state": text, "tag": tag, "posted": posted, "done": done, "group": group,
+            "posts": _open_posts(app, p),
             "reel": out if out and os.path.exists(out) else "", "source": str(p.get("source") or ""),
             "w": info.get("width") or 0, "h": info.get("height") or 0,
             "captions": (p.get("status") or {}).get("captions"),
             "trim0": float(((p.get("trim") or [0])[0]) or 0), "speed": _speed(p), "segs": _segs(p),
             "edited": bool(p.get("edit_done"))}
+
+
+def _open_posts(app, p):
+    """The clip's posts something can still be done about: failed, waiting for their time, or never confirmed."""
+    from ..upload import browser as ub
+    names = {a["id"]: a["label"] for a in app.accounts}
+    return [{"i": i, "label": f"{ub.PLATFORMS.get(x.get('platform'), {}).get('name', '')} - "
+                              f"{names.get(x.get('account')) or x.get('label') or '?'}",
+             "status": x["status"], "due": x.get("due") or 0, "error": (x.get("error") or "").split("\n")[0][:200],
+             "gone": x.get("account") not in names}
+            for i, x in enumerate(p.get("posts") or []) if x.get("status") in ("failed", "scheduled", "unconfirmed")]
 
 
 def _segs(p):
@@ -1398,6 +1410,15 @@ def do_action(app, name, a, s_bridge=None):
     if name == "clip.captions" and p:
         app.transcribe(pid, then_render=True)
         return True
+    if name in ("posts.retry", "posts.cancel", "posts.is_up") and p:
+        i = None if a.get("i") is None else int(a["i"])
+        if name == "posts.retry":
+            app.retry_posts(pid, i, unsure=bool(a.get("unsure")) and i is not None)
+        elif name == "posts.cancel":
+            app.cancel_scheduled(pid, i)
+        elif i is not None:
+            app.post_is_up(pid, i)
+        return project_row(app, p)["posts"]
     if name == "clip.remove":
         ids = [x for x in (a.get("pids") or [pid]) if x in app.projects]
         app.remove_clips(ids)
@@ -1427,13 +1448,11 @@ def do_action(app, name, a, s_bridge=None):
     if name == "jobs.cancel":
         for j in app.jobs.active():
             if j.id == a.get("id"):
-                j.cancel.cancel()
+                app.jobs.cancel(j)
         return True
     if name == "jobs.cancel_lane":
         for j in app.jobs.active(lane=a.get("lane")):
-            j.cancel.cancel()
-            if j.status == "queued":
-                j.status = "cancelled"
+            app.jobs.cancel(j)
         return True
     if name == "look.save":
         from .. import presets
@@ -1626,7 +1645,7 @@ def do_action(app, name, a, s_bridge=None):
             app.settings.set("post_prompt", a["prompt"])
         return {"style": app.settings.get("post_style") or ai_text.DEFAULT_PRESET,
                 "prompt": app.settings.get("post_prompt") or "",
-                "presets": [[k, v[0], v[1]] for k, v in ai_text.PRESETS.items()]}
+                "presets": [[k, v[0], v[1]] for k, v in ai_text.PRESETS.items()], "ai": ai_text.service()}
     if name == "edit.write" and p:
         _write_text(app, pid, s_bridge)
         return True
@@ -1729,6 +1748,8 @@ def do_action(app, name, a, s_bridge=None):
     if name == "account.remove":
         acc = _account(app, a["id"])
         from ..upload import browser as ub
+        if ub.in_use(acc["id"]):
+            raise ValueError("Chimpanzee is using this account's browser right now. Try again when it's done.")
         ub.BrowserSession(acc).close()
         ub.delete_profile(acc)
         app.accounts.remove(acc)

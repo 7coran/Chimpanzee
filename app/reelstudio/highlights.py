@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from . import ffmpeg_tools, importer, paths, project as projmod, transcribe
-from .util import ass_color, log, safe_filename
+from .util import Cancelled, ass_color, log, safe_filename
 
 W, H = 1920, 1080
 
@@ -91,7 +91,7 @@ def make(vod, settings, n=8, length=40, progress=None, cancel=None, moments=None
     try:
         for i, m in enumerate(moments):
             if cancel and cancel.cancelled:
-                raise RuntimeError("Cancelled")
+                raise Cancelled()
             base = 0.25 + 0.7 * i / len(moments)
             step = 0.7 / len(moments)
             stamp = f"{int(m['start'] // 3600)}:{int(m['start'] % 3600 // 60):02d}:{int(m['start'] % 60):02d}"
@@ -150,7 +150,11 @@ def make(vod, settings, n=8, length=40, progress=None, cancel=None, moments=None
             raise RuntimeError(f"Couldn't join the moments: {res.stderr.strip()[-300:]}")
         out_dir = Path(settings.get("output_dir") or paths.default_output_dir())
         out_dir.mkdir(parents=True, exist_ok=True)
-        final = out_dir / f"{safe_filename(vod['title'], 70)} - {name}.mp4"
+        stem, k = f"{safe_filename(vod['title'], 70)} - {name}", 1
+        final = out_dir / f"{stem}.mp4"
+        while final.exists():                  # another stream with this title, or an earlier go at this one
+            k += 1
+            final = out_dir / f"{stem} {k}.mp4"
         shutil.move(str(joined), str(final))
         p(1.0, "Highlights ready")
         return final

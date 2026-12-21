@@ -61,6 +61,9 @@ def signin_start(app, bridge, a):
     old = SIGNIN.get(acc["id"])
     if old and not old.get("done"):
         return {"id": acc["id"], "state": old["state"]}
+    if ub.in_use(acc["id"]):
+        raise RuntimeError("Chimpanzee is using this account's browser right now (posting, or checking its numbers). "
+                           "Try again in a minute.")
     sess = ub.BrowserSession(acc, app.settings.get("browser", "auto"))
     sess.close()                          # a remote-controlled window Chimpanzee had open for it
     for _ in range(25):

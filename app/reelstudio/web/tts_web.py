@@ -31,7 +31,8 @@ SECTIONS = [
         ("mods_can_skip", "check", "Mods can use !skip, !tts off/on and !setvoice", None),
         ("max_queue", "number", "Most messages waiting at once", "Extra messages are dropped so TTS doesn't fall behind"),
         ("ignored_users", "text", "Never read these users", "Comma separated - bots are in here already"),
-        ("blocked_words", "text", "Skip messages containing", "Comma separated"),
+        ("blocked_words", "text", "Skip messages containing",
+         "Comma separated. Short words only match whole words, so ass doesn't block class. * matches any letters: *word*"),
     ]),
     ("Subs, bits and donations", [
         ("ev_subs", "check", "Read out new subs and resubs", "With the message they typed, if any"),

@@ -28,13 +28,15 @@ def data():
 def posts(app):
     """Every post that went up: [{where, platform, account, url, label, ...}] (clips and A/B versions)."""
     out = []
+    tests = {t["id"] for t in app.ab_tab.tests}
     for pid, p in list(app.projects.items()):
         for i, x in enumerate(p.get("posts") or []):
-            if x.get("ab_test"):
+            if x.get("ab_test") in tests:
                 continue          # an A/B version: followed through its test (below), not twice
             if x.get("status") in ("posted", "unconfirmed"):
                 out.append({"kind": "clip", "pid": pid, "i": i, "platform": x.get("platform"), "account": x.get("account"),
                             "url": x.get("url") or "", "label": x.get("label") or "", "posted": x.get("posted") or "",
+                            "status": x["status"],
                             "title": x.get("title") or p.get("title") or p.get("name")})
     for t in app.ab_tab.tests:
         for v in t.get("variants") or []:
@@ -42,7 +44,7 @@ def posts(app):
                 if x.get("status") in ("posted", "unconfirmed"):
                     out.append({"kind": "ab", "tid": t["id"], "vid": v["id"], "j": j, "platform": x.get("platform"),
                                 "account": x.get("account"), "url": x.get("url") or "", "label": x.get("label") or "",
-                                "posted": x.get("posted") or "",
+                                "posted": x.get("posted") or "", "status": x["status"], "post_title": x.get("title") or "",
                                 "title": f"{t.get('name', 'Test')} - {v.get('label', '')}"})
     return out
 
@@ -58,12 +60,27 @@ def _age_days(x):
         return 99
 
 
+def _is_up(post):
+    """Its link was found on the account's page: a post nobody could confirm is up after all."""
+    if post.get("status") == "unconfirmed":
+        post["status"], post["error"] = "posted", ""
+
+
+def _due(d, x):
+    """Automatic checks: a post's numbers settle, so older ones are read less often (a manual refresh reads all)."""
+    age = _age_days(x) if x.get("posted") else 0
+    e = entry(d, x["platform"], x["url"])
+    hours = 7 * 24 if age > 90 else 24 if age > 30 else 0
+    return not e or time.time() - float(e.get("checked") or 0) >= hours * 3600
+
+
 def _put_link(app, ref, url):
     if ref.get("kind") == "clip":
         p = app.projects[ref["pid"]]
         post = p["posts"][int(ref["i"])]
         if not post.get("url"):
             post["url"], post["url_found"] = url, "own page"
+            _is_up(post)
             app.project_changed(ref["pid"])
     else:
         t = next(t for t in app.ab_tab.tests if t["id"] == ref["tid"])
@@ -71,6 +88,7 @@ def _put_link(app, ref, url):
         post = v["posts"][int(ref["j"])]
         if not post.get("url"):
             post["url"], post["url_found"] = url, "own page"
+            _is_up(post)
             app.ab_tab.save()
             _to_clip(app, post, url)
 
@@ -82,6 +100,7 @@ def _to_clip(app, post, url):
         cp = app.projects[ref[0]].get("posts") or []
         if int(ref[1]) < len(cp) and not cp[int(ref[1])].get("url"):
             cp[int(ref[1])]["url"] = url
+            _is_up(cp[int(ref[1])])
             app.project_changed(ref[0])
 
 
@@ -104,12 +123,18 @@ def refresh(app, manual=False, only=None):
     todo = [x for x in every if x["url"] and x["platform"] in stats.PARSERS]
     if only:
         todo = [x for x in todo if stats.post_key(x["platform"], x["url"]) in set(only)]
+    elif not manual:
+        todo = [x for x in todo if _due(data(), x)]
     # posts whose link wasn't caught as they went up: found on the account's own pages
     linkless = [] if only else [x for x in every if not x["url"] and x["platform"] in FINDS and _age_days(x) <= FIND_DAYS]
     taken = {stats.post_key(x["platform"], x["url"]) for x in every if x["url"]}
     if not todo and not linkless:
         if manual:
             _state["note"] = "Nothing to check yet - posts show up here once they're up (and have a link)."
+        elif every:                 # nothing due: looked at again in a few hours, not every minute
+            d = stats.load()
+            d["last_run"] = time.time()
+            stats.save(d)
         return False
     accounts = {a["id"]: a for a in app.accounts}
     pref = app.settings.get("browser", "auto")
@@ -151,7 +176,9 @@ def refresh(app, manual=False, only=None):
                     try:
                         mine = sorted(lost[acc_id], key=lambda x: x.get("posted") or "", reverse=True)
                         links = stats.own_links(mine[0]["platform"], reader)
-                        for x, url in stats.match_links([(x.get("posted"), x) for x in mine], links, taken):
+                        for x, url in stats.match_links(
+                                [(x.get("posted"), x, x["status"] == "posted", x.get("post_title") or x["title"]) for x in mine],
+                                links, taken):
                             k = stats.post_key(x["platform"], url)
                             taken.add(k)
                             found.append((x, url))
@@ -160,8 +187,8 @@ def refresh(app, manual=False, only=None):
                     except Exception as e:
                         log.info("stats: finding %s's links: %s", acc.get("label"), e)
                 for k, x in items:
-                    if job.cancel.cancelled:
-                        break
+                    if job.cancel.cancelled or (reader is not None and ub.wanted(acc_id)):
+                        break                  # a post is waiting for this browser: the rest next time
                     progress(i / max(1, n), f"Checking how the posts are doing… {i + 1} of {n}")
                     got, err = stats.read_post(x["platform"], x["url"], reader)
                     stats.record(d, k, x, got, err)
@@ -192,7 +219,11 @@ def refresh(app, manual=False, only=None):
         _state["running"] = False
         _state["note"] = f"Couldn't check the posts: {e}"
 
-    app.jobs.submit("stats", "Checking how the posts are doing", work, None, done, fail)
+    def cancelled(job):
+        _state["running"] = False
+        _state["note"] = "The last check was stopped"
+
+    app.jobs.submit("stats", "Checking how the posts are doing", work, None, done, fail, cancelled)
     return True
 
 

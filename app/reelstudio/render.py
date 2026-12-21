@@ -1,7 +1,9 @@
 """Turns a clip project into the final 1080x1920 reel with one FFmpeg pass:
 crop face + gameplay, stack/overlay them, burn captions, normalise loudness and
 encode on the GPU (NVENC) when available."""
+import os
 import shutil
+import threading
 import uuid
 from pathlib import Path
 
@@ -365,11 +367,13 @@ def render(project, out_path, settings, styles, progress=None, cancel=None, prev
         shutil.move(str(tmp_out), str(out_path))
         if settings.get("save_srt") and not preview_seconds and (project.get("transcript") or {}).get("words"):
             style = captions.get_style(styles, project.get("style_id") or "bold_pop")
+            k = speed if tempo else 1.0          # a faster reel: its subtitles come sooner too
+            quick = lambda ws: ws if k == 1.0 else [dict(w, s=float(w["s"]) / k, e=float(w["e"]) / k) for w in ws]
             if plain:
-                srt = captions.build_srt(project["transcript"]["words"], project["transcript"].get("speakers"),
-                                         style, (t0, t1))
+                srt = captions.build_srt(quick(project["transcript"]["words"]), project["transcript"].get("speakers"),
+                                         style, (t0 / k, t1 / k))
             else:
-                srt = captions.build_srt(words, project["transcript"].get("speakers"), style, None)
+                srt = captions.build_srt(quick(words), project["transcript"].get("speakers"), style, None)
             out_path.with_suffix(".srt").write_text(srt, encoding="utf-8")
         if progress:
             progress(1.0, "Done")
@@ -538,12 +542,33 @@ def style_preview(style, out_png, t=None, background=None):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def output_name(project, settings):
+_names = {}              # file -> the clip it's for: names given out since the start (the file may not exist yet)
+_names_lock = threading.Lock()
+
+
+def _files_of(project):
+    """Every file already made for this clip."""
+    out = [project.get("output")]
+    out += [(r or {}).get("path") for r in (project.get("account_renders") or {}).values()]
+    out += list((project.get("ab_renders") or {}).values())
+    return {os.path.normcase(str(x)) for x in out if x}
+
+
+def output_name(project, settings, tag=""):
+    """Where this clip's reel goes ("Title.mp4", or "Title - tag.mp4" for a version of it). Never a name another
+    clip has: two clips with one title waiting to be made used to get the same file, and the second one's video
+    was posted for both."""
     out_dir = Path(settings.get("output_dir") or paths.default_output_dir())
     base = safe_filename(project.get("title") or project.get("name") or "reel")
-    p = out_dir / f"{base}.mp4"
-    n = 2
-    while p.exists() and str(p) != project.get("output"):
-        p = out_dir / f"{base} ({n}).mp4"
-        n += 1
-    return p
+    pid, mine = project.get("id"), _files_of(project)
+    n = 1
+    with _names_lock:
+        while True:
+            p = out_dir / (base + (f" ({n})" if n > 1 else "") + (f" - {tag}" if tag else "") + ".mp4")
+            key = os.path.normcase(str(p))
+            owner = _names.get(key)
+            if key in mine or (owner is not None and owner == pid) or (owner is None and not p.exists()):
+                if pid:
+                    _names[key] = pid
+                return p
+            n += 1

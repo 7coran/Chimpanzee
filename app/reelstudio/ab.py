@@ -239,37 +239,35 @@ def make_test(project, preset, styles, hook_text="", alt_style=None, alt_layout=
 
 
 # ------------------------------------------------------------------ scoring
-def _rate(m, key):
-    v = m.get("views") or 0
-    if not v:
-        return None
-    if key == "shares":
-        return 1000.0 * ((m.get("shares") or 0) + (m.get("saves") or 0)) / v
-    if key == "engage":
-        return 1000.0 * ((m.get("likes") or 0) + (m.get("comments") or 0)) / v
-    if key == "follows":
-        return 1000.0 * (m.get("follows") or 0) / v
-    return None
+RATES = {"shares": ("shares", "saves"), "engage": ("likes", "comments"), "follows": ("follows",)}
+
+
+def _has(m, k):
+    return m.get(k) not in (None, "")
 
 
 def scores(test):
     """Score each variant 0-100 from what's been entered.
     Weights follow the current ranking signals: how much people watch (40%), whether
-    they stay past the opening (30%), shares/saves (15%), likes/comments (10%), follows (5%)."""
+    they stay past the opening (30%), shares/saves (15%), likes/comments (10%), follows (5%).
+    Only numbers every version has count: a site that doesn't show its shares isn't a video nobody shared."""
     vs = test["variants"]
     mets = [v.get("metrics") or {} for v in vs]
     parts = {"watched": 0.40, "hook": 0.30, "shares": 0.15, "engage": 0.10, "follows": 0.05}
     raw = {}
+    with_any = [m for m in mets if any(_has(m, k) for k in METRICS)]
+    if not with_any:
+        return [None] * len(vs)
     for key in parts:
-        vals = []
-        for m in mets:
-            if key in ("watched", "hook"):
-                x = m.get(key)
-                vals.append(float(x) / 100 if x not in (None, "") else None)
-            else:
-                vals.append(_rate(m, key))
-        if all(x is None for x in vals):
-            continue
+        if key in RATES:
+            ks = [k for k in RATES[key] if all(_has(m, k) for m in with_any)]
+            if not ks or not all(m.get("views") for m in with_any):
+                continue
+            vals = [1000.0 * sum(m[k] for k in ks) / m["views"] if m in with_any else None for m in mets]
+        else:
+            if not all(_has(m, key) for m in with_any):
+                continue
+            vals = [float(m[key]) / 100 if _has(m, key) else None for m in mets]
         if key not in ("watched", "hook"):
             top = max(x for x in vals if x is not None) or 1.0
             vals = [None if x is None else x / top for x in vals]
@@ -291,14 +289,18 @@ def verdict(test, min_views=300):
     """Plain-English result: who's ahead, and whether there's enough data."""
     sc = scores(test)
     vs = test["variants"]
-    if all(s is None for s in sc):
+    if not any(_has(v.get("metrics") or {}, k) for v in vs for k in METRICS):
         return None, "No results entered yet."
     views = [(v.get("metrics") or {}).get("views") or 0 for v in vs]
     ranked = sorted([(s, i) for i, s in enumerate(sc) if s is not None], reverse=True)
-    best_s, best_i = ranked[0]
     if min(views) < min_views:
+        ahead = f" {vs[ranked[0][1]]['label']} is ahead so far." if len(ranked) > 1 else ""
         return None, (f"Too early: wait until every version has {min_views}+ views "
-                      f"(lowest has {min(views)}). {vs[best_i]['label']} is ahead so far.")
+                      f"(lowest has {min(views)}).{ahead}")
+    if not ranked:
+        return None, "Can't compare them yet: the sites don't show the same numbers for every version. " \
+                     "Open the test to type in what's missing."
+    best_s, best_i = ranked[0]
     if len(ranked) > 1:
         second = ranked[1][0]
         if best_s - second < max(2.0, best_s * 0.05):

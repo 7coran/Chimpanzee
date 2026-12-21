@@ -292,7 +292,8 @@ def asr_run(app, pid):
         app.save_project(p)
         app.project_changed(p["id"])
 
-    app.jobs.submit("speech", f"Speech engine test on {p['name']}", work, p["id"], done, None)
+    app.jobs.submit("speech", f"Speech engine test on {p['name']}", work, p["id"], done,
+                    lambda job, e: app.error("The speech engine test failed", e))
     return True
 
 
@@ -409,7 +410,8 @@ def spk_run(app, pid, people):
         app.save_project(p)
         app.project_changed(p["id"])
 
-    app.jobs.submit("speech", f"Who's-talking test on {p['name']}", work, p["id"], done, None)
+    app.jobs.submit("speech", f"Who's-talking test on {p['name']}", work, p["id"], done,
+                    lambda job, e: app.error("The who's-talking test failed", e))
     return True
 
 

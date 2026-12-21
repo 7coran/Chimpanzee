@@ -91,6 +91,7 @@ def twitch_range(hours):
 
 
 LAST_GQL_ERROR = ""
+CLIP_PAGES = 10         # at most this many pages of 100 clips
 
 
 def _gql_clips(ch, hours):
@@ -99,30 +100,52 @@ def _gql_clips(ch, hours):
     global LAST_GQL_ERROR
     period = "LAST_DAY" if hours <= 24 else "LAST_WEEK" if hours <= 168 else "LAST_MONTH" if hours <= 720 else "ALL_TIME"
     node = "id slug title viewCount createdAt durationSeconds url curator{displayName login} game{name}"
-    user, errs = None, []
-    # Twitch has changed this argument's name before, so try the current form, then the older one
-    for crit in (f"filter:{period}", f"period:{period},sort:CREATED_AT_DESC", f"period:{period}"):
-        q = 'query{user(login:"%s"){clips(first:100,criteria:{%s}){edges{node{%s}}}}}' % (
-            ch.replace('"', ""), crit, node)
+    errs = []
+
+    def ask(crit, after=None, paged=True):
+        """One page of the list (100 clips at most), or None."""
+        q = 'query{user(login:"%s"){clips(first:100,%scriteria:{%s}){edges{%snode{%s}}%s}}}' % (
+            ch.replace('"', ""), f'after:{json.dumps(after)},' if after else "", crit, "cursor " if paged else "", node,
+            "pageInfo{hasNextPage}" if paged else "")
         try:
             d = chatmod._gql([{"query": q}])
         except Exception as e:
             errs.append(str(e)[:120])
-            continue
+            return None
         d = d[0] if isinstance(d, list) else d
         if d.get("errors"):
             errs.append("; ".join(str(x.get("message", x))[:100] for x in d["errors"][:2]))
-            continue
-        user = (d.get("data") or {}).get("user")
-        if user and user.get("clips"):
+            return None
+        return ((d.get("data") or {}).get("user") or {}).get("clips")
+
+    # Twitch has changed this argument's name before, so try the current form, then the older one
+    edges = None
+    for paged in (True, False):
+        for crit in (f"filter:{period}", f"period:{period},sort:CREATED_AT_DESC", f"period:{period}"):
+            page = ask(crit, paged=paged)
+            if page is None:
+                continue
+            edges, seen = [], set()
+            for _ in range(CLIP_PAGES):            # 100 clips a page: a busy channel makes more than that in a day
+                new = [e for e in page.get("edges") or [] if e.get("node") and e["node"].get("slug") not in seen]
+                edges += new
+                seen |= {e["node"]["slug"] for e in new}
+                after = new[-1].get("cursor") if new else None
+                if not after or not (page.get("pageInfo") or {}).get("hasNextPage"):
+                    break
+                page = ask(crit, after)
+                if page is None:                   # the rest didn't come: what's here is still good
+                    break
             break
-    if not user or not user.get("clips"):
+        if edges is not None:
+            break
+    if edges is None:
         LAST_GQL_ERROR = " | ".join(errs) or "no clip list"
         raise RuntimeError(LAST_GQL_ERROR)
     LAST_GQL_ERROR = ""
     out = []
     import calendar
-    for e in user["clips"]["edges"]:
+    for e in edges:
         n = e["node"]
         ts = calendar.timegm(time.strptime(n["createdAt"][:19], "%Y-%m-%dT%H:%M:%S"))
         out.append({"id": str(n.get("id") or n["slug"]), "slug": n["slug"],   # same id yt-dlp uses
@@ -564,7 +587,12 @@ def _scan_vod(vod, progress=None, cancel=None):
             os.replace(got, audio)
     scan = A.Scan(str(audio))
     if scan.exists() and scan.load():
-        return scan
+        then = float(scan.meta.get("vod_duration") or scan.meta.get("duration") or 0)
+        if not then or float(vod.get("duration") or 0) <= then + 300:
+            return scan
+        log.info("stream %s has grown since it was listened to: once more", vod["id"])     # it was still live
+        audio.unlink(missing_ok=True)
+        return _scan_vod(vod, progress, cancel)
     mp.ensure_dirs()
     scan = A.run_scan(str(audio), 0, use_motion=False,
                       progress=lambda f, m="": p(0.4 + 0.5 * f, m or "Listening for reactions…"),
@@ -576,6 +604,7 @@ def _scan_vod(vod, progress=None, cancel=None):
     except Exception as e:
         log.info("chat replay for %s: %s", vod["id"], e)
     scan.meta["twitch_vod"] = vod["id"]
+    scan.meta["vod_duration"] = float(vod.get("duration") or 0)
     scan.meta["title"] = vod["title"]
     scan.save()
     return scan
@@ -707,7 +736,9 @@ def _fetch_vod_section(item, settings, progress=None, cancel=None):
     d = clips_dir(settings) / item["channel"] / "From VODs"
     d.mkdir(parents=True, exist_ok=True)
     s, e = item["start"], item["end"]
-    base = safe_filename(f"{item['name']} {int(s // 3600)}h{int(s % 3600 // 60):02d}m{int(s % 60):02d}s", 80)
+    # the stream and the length are in the name too: a file that's there already is used again as it is
+    base = (safe_filename(item["name"], 45) + f" {int(s // 3600)}h{int(s % 3600 // 60):02d}m{int(s % 60):02d}s "
+            f"{e - s:.0f}s [{item.get('vod_id') or ''}]")
     opts = {"format": "best[height<=1080]/best", "outtmpl": str(d / f"{base}.%(ext)s"),
             "download_ranges": download_range_func(None, [(s, e)]), "force_keyframes_at_cuts": True}
     with _ydl(opts, progress, cancel) as ydl:

@@ -11,7 +11,7 @@ from ..engines.registry import ENGINES, GROUPS, group_of
 from ..settings import Settings
 from ..upload import browser as ub
 from ..upload import platforms as up
-from ..util import log, now_stamp, open_path, setup_logging
+from ..util import Cancelled, log, now_stamp, open_path, safe_filename, setup_logging
 from . import theme
 from .jobs import JobManager
 
@@ -59,11 +59,14 @@ class App:
         self.user_post_done = {}
         self._resume = []
         self._shown_errors = set()
+        self._rerender = []
         self._recover_posts()
         self._build()
+        self._recover_tests()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(300, self._first_run)
         self.root.after(5000, self._tick)
+        self.root.after(120_000, self._clean_up)
 
     # ------------------------------------------------------------------ layout
     def _build(self):
@@ -395,6 +398,10 @@ class App:
             else:
                 self.analyse(pid, then_pipeline=True)
         self._resume = []
+        for pid in self._rerender:        # reels that were waiting or being made
+            if pid in self.projects and not self.jobs.active(pid):
+                self.render(pid)
+        self._rerender = []
         self.home.refresh()
         from ..web import onboard_web
         first_steps = getattr(self, "web", None) is not None and \
@@ -493,6 +500,14 @@ class App:
             stats_web.tick(self)
         finally:
             self.root.after(60000, self._tick)
+
+    def _clean_up(self):
+        """Old working files go, once a day while it's open."""
+        import threading
+
+        from .. import cleanup
+        threading.Thread(target=cleanup.run, args=(list(self.projects),), daemon=True).start()
+        self.root.after(24 * 3600 * 1000, self._clean_up)
 
     def _forget_imported(self):
         from .. import importer
@@ -660,7 +675,9 @@ class App:
     def cancel_all(self):
         self.jobs.cancel_all()
 
-    def save_project(self, proj):
+    def save_project(self, proj, new=False):
+        if not new and proj["id"] not in self.projects:
+            return              # removed while something was still working on it: don't bring it back
         self.projects[proj["id"]] = proj
         projmod.save(proj)
 
@@ -733,9 +750,7 @@ class App:
     def _cancel_shown(self):
         j = getattr(self, "_shown_job", None)
         if j:
-            j.cancel.cancel()
-            if j.status == "queued":
-                j.status = "cancelled"
+            self.jobs.cancel(j)
             self.status(f"Cancelling: {j.title}")
 
     def _fit_screen(self):
@@ -874,7 +889,7 @@ class App:
     def _new(self, path):
         try:
             p = projmod.new_project(path, self.settings)
-            self.save_project(p)
+            self.save_project(p, new=True)
             return p
         except Exception as e:
             messagebox.showerror(APP_NAME, f"Couldn't add {Path(path).name}:\n\n{e}")
@@ -898,6 +913,7 @@ class App:
             if then_pipeline:
                 self.transcribe(pid, then_render=True)
             return
+        was = p["status"].get("face") or "pending"
         p["status"]["face"] = "running"
 
         def work(job, progress):
@@ -924,11 +940,31 @@ class App:
         def fail(job, e):
             p["status"]["face"] = "failed"
             p["error"] = str(e)
+            if then_pipeline and pid in self.projects:   # carry on as for a clip with no face in it
+                log.warning("no face search for %s, going on without: %s", p["name"], e)
+                p["analysis"] = p.get("analysis") or {}
+                projmod.auto_layout(p)
             projmod.refresh_boxes(p)
+            self.project_changed(pid)
+            if then_pipeline and pid in self.projects:
+                self.transcribe(pid, then_render=True)
+
+        def cancelled(job):
+            p["status"]["face"] = "pending" if was == "running" else was
+            if then_pipeline:
+                self._stopped(p, "captions")
             self.project_changed(pid)
 
         self.project_changed(pid)
-        self.jobs.submit("analyse", f"Finding the face in {p['name']}", work, pid, done, fail)
+        self.jobs.submit("analyse", f"Finding the face in {p['name']}", work, pid, done, fail, cancelled)
+
+    @staticmethod
+    def _stopped(p, step):
+        """Cancelled by hand: shown as that, and not started again by itself next time."""
+        had = p.get("transcript") if step == "captions" else p.get("output") and Path(p["output"]).exists()
+        p["status"][step] = "done" if had else "failed"
+        if not had:
+            p["error"] = "Cancelled"
 
     def transcribe(self, pid, then_render=False):
         p = self.projects[pid]
@@ -990,8 +1026,12 @@ class App:
                 self._shown_errors.add(str(e))
                 self.error(f"Couldn't make captions for {p['name']}", e)
 
+        def cancelled(job):
+            self._stopped(p, "captions")
+            self.project_changed(pid)
+
         self.project_changed(pid)
-        self.jobs.submit("speech", f"Transcribing {p['name']}", work, pid, done, fail)
+        self.jobs.submit("speech", f"Transcribing {p['name']}", work, pid, done, fail, cancelled)
 
     def _check_engines(self):
         s = self.settings
@@ -1129,9 +1169,14 @@ class App:
                 self.project_changed(pid)
             self.error("Rendering failed", e)
 
+        def cancelled(job):
+            if not preview_seconds and not any(j is not job and j.lane == "render" for j in self.jobs.active(pid)):
+                self._stopped(p, "render")
+                self.project_changed(pid)
+
         self.project_changed(pid)
         title = f"{'Preview of' if preview_seconds else 'Rendering'} {p['name']}"
-        self.jobs.submit("render", title, work, pid, done, fail)
+        self.jobs.submit("render", title, work, pid, done, fail, cancelled)
 
     def streams(self, channel=None, vod=None):
         """Past streams live on Get clips."""
@@ -1202,8 +1247,7 @@ class App:
             return
         if self.guard("the side-by-side video"):
             return
-        base = render.output_name(p, self.settings)
-        out = base.with_name(f"{base.stem} - {what}.mp4")
+        out = render.output_name(p, self.settings, what)
         tmp = paths.WORK_DIR / ("compare-" + uuid.uuid4().hex[:8])
 
         def work(job, progress):
@@ -1213,7 +1257,7 @@ class App:
                 n = len(variants)
                 for k, (tag, name, note, ch) in enumerate(variants):
                     if job.cancel.cancelled:
-                        raise RuntimeError("Cancelled")
+                        raise Cancelled()
                     v = tmp / f"{k:02d}.mp4"
                     render.render(ab.apply(p, ch), v, dict(self.settings.data, save_srt=False), self.styles,
                                   lambda f, m, k=k, name=name: progress((k + (f or 0)) / (n + 1),
@@ -1250,8 +1294,9 @@ class App:
             for acc in accounts:
                 self._post_one(p, acc, review, (overrides or {}).get(pid))
 
-    def _post_one(self, p, acc, review, override, entry=None, keep=False, prepared=None, job_done=None):
-        """prepared: the version's file, already made (the A/B preview). job_done(ok): told when it's up / failed."""
+    def _post_one(self, p, acc, review, override, entry=None, keep=False, prepared=None, job_done=None, changes=None):
+        """prepared: the version's file, already made (the A/B preview). job_done(ok): told when it's up / failed.
+        changes: this version's own changes (an A/B version made again) instead of the account's look."""
         key = (p["id"], acc["id"])
         import threading
         ev = threading.Event()
@@ -1260,13 +1305,16 @@ class App:
             entry = {"account": acc["id"], "platform": acc["platform"], "label": acc["label"], "time": now_stamp(),
                      "url": ""}
             p.setdefault("posts", []).append(entry)
-        entry.update(status="queued", preset=acc.get("preset") or "", error="")
+        # what it takes to post it again the same way (after closing the app, or Try again)
+        entry.update(status="queued", preset=acc.get("preset") or "", error="", review=bool(review), keep=bool(keep),
+                     override=override or None)
+        own = changes
 
         def work(job, progress):
             from .. import ab, sticky
             entry["status"] = "posting"
             video, vp = p.get("output"), p
-            changes = sticky.changes_for(acc, p, keep=keep)
+            changes = own if own is not None else sticky.changes_for(acc, p, keep=keep)
             if prepared:
                 video, vp = prepared, (dict(p, title=override["title"]) if (override or {}).get("title") else p)
                 entry["sticky"] = sticky.summary(acc, self.styles) + (" (A/B: nothing cut, same frames)" if keep else "")
@@ -1274,6 +1322,8 @@ class App:
                 # this account has a preset / sticky settings: post its own version of the clip.
                 # Accounts with the same preset share one render.
                 vp = ab.apply(p, changes)
+                if (override or {}).get("title"):
+                    vp = dict(vp, title=override["title"])
                 key = sticky.render_key(p, changes)
                 renders = p.setdefault("account_renders", {})
                 cache = next((c for c in [renders.get(acc["id"]) or {}] + list(renders.values())
@@ -1281,11 +1331,13 @@ class App:
                 if cache:
                     video = cache["path"]
                 else:
-                    tag = f"Preset {acc['preset']}" if acc.get("preset") else acc["label"]
+                    tag = f"Version {entry['ab_version']}" if own is not None and entry.get("ab_version") else \
+                        f"Preset {acc['preset']}" if acc.get("preset") else safe_filename(acc["label"], 40)
                     progress(0, f"Making the {tag} version…")
-                    base = render.output_name(p, self.settings)
-                    out = base.with_name(f"{base.stem} - {tag}.mp4")
+                    out = render.output_name(p, self.settings, tag)
                     video = str(render.render(vp, out, self.settings, self.styles, progress, job.cancel))
+                    for k in [k for k, r in renders.items() if r.get("path") == video]:
+                        del renders[k]          # that file has just been made anew: it isn't the old version now
                 renders[acc["id"]] = {"key": key, "path": video}
                 entry["sticky"] = sticky.summary(acc, self.styles)
             elif not video or not Path(video).exists() or p.get("reel_stale"):
@@ -1303,12 +1355,12 @@ class App:
                 meta["visibility"] = "public"           # an A/B version: straight up, public - not a draft
             meta["trial"] = bool(sticky.of(acc).get("trial")) and acc["platform"] == "instagram"
             entry["trial"] = meta["trial"]
-            return up.post(acc, video, meta, self.settings, review=review,
-                           status=lambda m: progress(None, m), cancel=job.cancel, user_done=ev)
+            return self._send(acc, video, meta, review, progress, job, ev)
 
         def done(job):
             res = job.result
             entry["status"] = "posted" if res.ok else "unconfirmed"
+            entry["error"] = "" if res.ok else res.message
             entry["url"] = res.url
             entry["posted"] = now_stamp()
             acc["last_post"] = now_stamp()
@@ -1317,8 +1369,6 @@ class App:
             self.accounts_tab.refresh()
             self.project_changed(p["id"])
             self.ab_tab.acc_panel.refresh()
-            if not review and res.ok:      # not sure it's up? leave the window open (closing it leaves a draft)
-                ub.BrowserSession(acc).close()
             if job_done:
                 job_done(res.ok)
 
@@ -1334,9 +1384,48 @@ class App:
             self.project_changed(p["id"])
             self.error(f"Posting to {acc['label']} failed", e)
 
+        def cancelled(job):
+            entry["status"], entry["error"] = "failed", "Cancelled before it was posted"
+            if job_done:
+                job_done(False)
+            self.project_changed(p["id"])
+
         self.project_changed(p["id"])
         name = ub.PLATFORMS[acc["platform"]]["name"]
-        self.jobs.submit("post", f"Posting {p['name']} to {name} ({acc['label']})", work, p["id"], done, fail)
+        self.jobs.submit("post", f"Posting {p['name']} to {name} ({acc['label']})", work, p["id"], done, fail,
+                         cancelled)
+
+    def _send(self, acc, video, meta, review, progress, job, ev):
+        """Put a video up, with the account's browser to itself. (Runs in the post lane.)"""
+        with ub.hold(acc, cancel=job.cancel, posting=True,
+                     on_wait=lambda: progress(None, f"Waiting for {acc['label']}'s browser to be free…")):
+            res = up.post(acc, video, meta, self.settings, review=review,
+                          status=lambda m: progress(None, m), cancel=job.cancel, user_done=ev)
+            if not review and res.ok:      # not sure it's up? leave the window open (closing it leaves a draft)
+                ub.BrowserSession(acc).close()
+            return res
+
+    def _post_again(self, p, entry):
+        """Post an entry that hasn't gone up (it was waiting when the app closed, or it failed) exactly as it was
+        meant to go: its own title and text, and for an A/B version its own file, whole and public."""
+        acc = next((a for a in self.accounts if a["id"] == entry["account"]), None)
+        if not acc:
+            entry["status"], entry["error"] = "failed", "The account was removed"
+            return False
+        kw, override = {}, entry.get("override")
+        if entry.get("ab_test"):
+            from ..web import abpost_web
+            title = entry.get("title") or p.get("title") or p["name"]
+            override = override or dict(abpost_web._meta(self, p, acc, title), title=title)
+            video, changes = abpost_web.version_of(self, p, entry)
+            kw = {"keep": True, "prepared": video, "changes": changes,
+                  "job_done": lambda ok: abpost_web.went(self, p, entry, acc, ok)}
+        review = entry.get("review")
+        if review is None:              # posted by hand in an older version, which didn't keep it
+            review = not entry.get("auto") and not entry.get("ab_test") and \
+                bool(self.settings.get("review_before_post", True))
+        self._post_one(p, acc, bool(review), override, entry=entry, **kw)
+        return True
 
     # ------------------------------------------------------------------ import and post
     def start_import(self, opts):
@@ -1421,8 +1510,7 @@ class App:
                     importer.log_import(f"failed {it['key']}: {e}")
                     self.jobs.call(self._import_note, f"Couldn't get '{it['title'][:60]}': {str(e)[:200]}")
                     continue
-                importer.mark_imported(it["key"], {"title": it["title"], "path": path})
-                got += 1
+                got += 1                         # (kept as imported once it's opened: _imported)
                 self.jobs.call(self._imported, path, it, opts)
             result["found"] = got
             return got
@@ -1449,7 +1537,7 @@ class App:
 
         job = self.jobs.submit("import", "Importing from " + {"twitch": "Twitch clips", "vods": "the streams",
                                                               "both": "Twitch", "scanned": "scanned VODs"}[opts["source"]],
-                               work, None, done, fail)
+                               work, None, done, fail, lambda job: self.home.import_finished(job))
         self.home.import_started(job)
 
     def fill_clippers(self, pids=None):
@@ -1494,7 +1582,15 @@ class App:
             p = projmod.new_project(path, self.settings)
         except Exception as e:
             self._import_note(f"Couldn't open '{it['title'][:60]}': {e}")
+            log.warning("couldn't open %s: %s", path, e)
+            if it.get("kind") in ("twitch", "vodmoment"):      # a broken download: get it afresh next time
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except OSError:
+                    pass
             return
+        from .. import importer
+        importer.mark_imported(it["key"], {"title": it["title"], "path": str(path)})
         p["title"] = it["title"][:100]
         p["name"] = it["title"][:80] or p["name"]
         if it["kind"] == "twitch":
@@ -1520,7 +1616,7 @@ class App:
         if self.settings.get("default_preset"):   # "New reels use" on Upload
             from .. import sticky
             sticky.use_look(p, self.settings.get("default_preset"))
-        self.save_project(p)
+        self.save_project(p, new=True)
         if it["kind"] == "twitch" and not p["origin"].get("by"):
             self.fill_clippers([p["id"]])
         self.home.run_pids.append(p["id"])
@@ -1557,7 +1653,9 @@ class App:
         """Captions are done: queue one post per account. Each account's preset decides
         how its version looks; same-preset accounts share a render."""
         import time as _t
-        p = self.projects[pid]
+        p = self.projects.get(pid)
+        if not p or not p.get("autopost"):
+            return
         ap = p["autopost"]
         if not p.get("ai_text_done") and not (p.get("caption_text") or "").strip():
             if ap.get("writing"):
@@ -1566,13 +1664,22 @@ class App:
             ap["writing"] = True
             import threading
             from .. import ai_text
+            title0 = p.get("title")
 
             def work():
-                res, who = ai_text.write(p, self.settings.get("post_style"), self.settings.get("post_prompt") or "")
+                try:
+                    res, who = ai_text.write(p, self.settings.get("post_style"), self.settings.get("post_prompt") or "")
+                except Exception:          # no words from the AI is no reason not to post
+                    log.exception("writing the title and caption of %s", p.get("name"))
+                    res = {}
 
                 def done():
+                    ap.pop("writing", None)
+                    if pid not in self.projects:
+                        return
                     p["ai_text_done"] = True
-                    p["title"] = res.get("title") or p.get("title")
+                    if p.get("title") == title0:        # not if you typed one meanwhile
+                        p["title"] = res.get("title") or p.get("title")
                     p["caption_text"] = res.get("caption", "")
                     p["hashtags"] = res.get("hashtags", "") or p.get("hashtags", "")
                     self.save_project(p)
@@ -1593,7 +1700,7 @@ class App:
                 due = max(now, float(acc.get("next_slot") or 0))
                 acc["next_slot"] = due + gap
             entry = {"account": acc["id"], "platform": acc["platform"], "label": acc["label"], "time": now_stamp(),
-                     "url": "", "auto": True, "review": bool(ap.get("review")), "due": due,
+                     "url": "", "auto": True, "review": bool(ap.get("review")), "due": due, "gap": gap,
                      "preset": acc.get("preset") or "", "status": "scheduled"}
             p.setdefault("posts", []).append(entry)
             if due <= now + 5:
@@ -1602,23 +1709,50 @@ class App:
         self.project_changed(pid)
         self.home.refresh()
 
-    def retry_posts(self, pid):
+    def retry_posts(self, pid, index=None, unsure=False):
+        """Post a clip's failed posts again (one, or all of them). unsure: also one the site never confirmed -
+        only when you've looked and it isn't there."""
         p = self.projects.get(pid)
         if not p:
             return
-        for entry in p.get("posts") or []:
-            if entry.get("status") != "failed":
+        for i, entry in enumerate(p.get("posts") or []):
+            if index not in (None, i) or entry.get("status") not in (("failed", "unconfirmed") if unsure else
+                                                                    ("failed",)):
                 continue
-            acc = next((a for a in self.accounts if a["id"] == entry["account"]), None)
-            if acc:
-                self._post_one(p, acc, bool(entry.get("review")), None, entry=entry)
+            self._post_again(p, entry)
+        self.project_changed(pid)
         self.home.refresh()
+
+    def post_is_up(self, pid, index):
+        """You looked: a post the site never confirmed is up."""
+        p = self.projects.get(pid)
+        entry = ((p or {}).get("posts") or [])[index]
+        if entry.get("status") == "unconfirmed":
+            entry["status"], entry["error"] = "posted", ""
+            self._recover_tests()
+            self.project_changed(pid)
+            self.home.refresh()
+
+    def cancel_scheduled(self, pid, index=None):
+        """Take back posts that are waiting for their time (one, or all of a clip's)."""
+        p, n = self.projects.get(pid), 0
+        for i, entry in enumerate((p or {}).get("posts") or []):
+            if entry.get("status") == "scheduled" and index in (None, i):
+                entry["status"], entry["error"] = "failed", "Cancelled before it was posted"
+                n += 1
+        if n:
+            self._recover_tests()
+            self.project_changed(pid)
+            self.home.refresh()
+        return n
 
     def _recover_posts(self):
         """Posts that were waiting when the app closed: queued ones go again; ones that
         were mid-upload are marked so they can be checked (they may have gone up)."""
+        self._unshare_files()
         for p in self.projects.values():
-            changed = False
+            busy = p.pop("interrupted", None) or []
+            changed = bool(busy)
             for e in p.get("posts") or []:
                 if e.get("status") == "queued":
                     e["status"], e["due"] = "scheduled", 0
@@ -1627,13 +1761,54 @@ class App:
                     e["status"], e["error"] = "unconfirmed", "Chimpanzee closed during the upload"
                     changed = True
             ap = p.get("autopost")
-            if ap and not ap.get("started") and p["status"].get("captions") in ("running", "none", "done"):
-                if p["status"].get("captions") == "running":
-                    p["status"]["captions"] = "none"
-                    changed = True
+            if ap and ap.pop("writing", None):       # it closed while the AI was writing: write it again
+                changed = True
+            if ap and not ap.get("started") and p["status"].get("captions") in ("none", "done"):
                 self._resume.append(p["id"])
+            elif "render" in busy:
+                self._rerender.append(p["id"])
             if changed:
                 projmod.save(p)
+
+    def _unshare_files(self):
+        """Before 1.33 two clips with one title could end up with the same video file (the later one's). Nobody
+        can tell whose it is from the name, so it's forgotten and made again when it's needed."""
+        import os.path as op
+        who = {}
+        for p in self.projects.values():
+            for f in render._files_of(p):
+                who.setdefault(f, set()).add(p["id"])
+        shared = {f for f, ids in who.items() if len(ids) > 1}
+        for pid in {i for f in shared for i in who[f]}:
+            p = self.projects[pid]
+            same = lambda f: bool(f) and op.normcase(str(f)) in shared     # noqa: E731
+            if same(p.get("output")):
+                p["output"], p["status"]["render"] = "", "none"
+            for name in ("account_renders", "ab_renders"):
+                d = p.get(name) or {}
+                for k in [k for k, v in d.items() if same(v.get("path") if isinstance(v, dict) else v)]:
+                    del d[k]
+            log.info("shared video file forgotten for %s", p.get("name"))
+            projmod.save(p)
+
+    def _recover_tests(self):
+        """A/B tests: their posts say the same as the clip's own; ones that stopped with the app go on or say so."""
+        changed = False
+        for t in self.ab_tab.tests:
+            for v in t["variants"]:
+                changed |= bool(v.pop("waiting_render", None))
+                for x in v.get("posts") or []:
+                    ref = x.get("clip_ref")
+                    if ref:
+                        ps = (self.projects.get(ref[0]) or {}).get("posts") or []
+                        st = ps[int(ref[1])].get("status") if int(ref[1]) < len(ps) else "failed"
+                        st = "posting" if st in ("scheduled", "queued") else st
+                    else:
+                        st = {"queued": "scheduled", "posting": "unconfirmed"}.get(x.get("status"), x.get("status"))
+                    if st != x.get("status"):
+                        x["status"], changed = st, True
+        if changed:
+            self.ab_tab.save()
 
     # ------------------------------------------------------------------ A/B tests
     def render_variant(self, test, var):
@@ -1642,8 +1817,8 @@ class App:
         if not p:
             return
         vp = ab.apply(p, var["changes"])
-        base = render.output_name(p, self.settings)
-        out = base.with_name(f"{base.stem} - {var['label']}.mp4")
+        out = Path(var["output"]) if var.get("output") else \
+            render.output_name(p, self.settings, f"{var['label']} {test['id'][:4]}")
 
         def work(job, progress):
             return render.render(vp, out, self.settings, self.styles, progress, job.cancel)
@@ -1659,24 +1834,25 @@ class App:
             var.pop("waiting_render", None)
             self.error(f"Rendering version {var['label']} failed", e)
 
+        def cancelled(job):
+            var.pop("waiting_render", None)
+            self.ab_tab.refresh(test["id"])
+
         var["waiting_render"] = True
         self.jobs.submit("render", f"Rendering version {var['label']} of {p['name']} [{test['id']}]", work,
-                         p["id"], done, failed)
+                         p["id"], done, failed, cancelled)
 
     def run_due_posts(self):
         import time as _t
         from .. import ab
         now = _t.time()
+        self._keep_gaps(now)
         for p in list(self.projects.values()):
             for entry in p.get("posts") or []:
                 if entry.get("status") != "scheduled" or entry.get("due", 0) > now:
                     continue
-                acc = next((a for a in self.accounts if a["id"] == entry["account"]), None)
-                if not acc:
-                    entry["status"] = "failed"
-                    entry["error"] = "The account was removed"
-                    continue
-                self._post_one(p, acc, bool(entry.get("review")), None, entry=entry)
+                if not self._post_again(p, entry):
+                    self.project_changed(p["id"])
         for test in self.ab_tab.tests:
             p = self.projects.get(test["pid"])
             for var in test["variants"]:
@@ -1695,6 +1871,28 @@ class App:
         self.ab_tab.save()
         self.ab_tab.refresh()
 
+    LATE = 300       # seconds a post can be late before the ones after it are moved along
+
+    def _keep_gaps(self, now):
+        """Chimpanzee was closed (or the PC asleep) past some posts' times: the first goes now and the rest keep
+        their gap after it, instead of all going up at once."""
+        for acc in self.accounts:
+            wait = sorted((e for p in self.projects.values() for e in p.get("posts") or []
+                           if e.get("status") == "scheduled" and e.get("gap") and e["account"] == acc["id"]),
+                          key=lambda e: e.get("due") or 0)
+            late = now - float(wait[0].get("due") or 0) if wait else 0
+            if late <= self.LATE:
+                continue
+            due = None
+            for e in wait:
+                due = now if due is None else max(due + float(e["gap"]), float(e.get("due") or 0))
+                e["due"] = due
+            acc["next_slot"] = max(float(acc.get("next_slot") or 0), due + float(wait[-1]["gap"]))
+            for p in self.projects.values():
+                if any(e in wait for e in p.get("posts") or []):
+                    projmod.save(p)
+            ub.save_accounts(self.accounts)
+
     def _post_variant(self, test, var, post, acc, vp):
         import threading
         ev = threading.Event()
@@ -1704,8 +1902,8 @@ class App:
             post["status"] = "posting"
             meta = up.build_meta(vp, self.settings, acc["platform"])
             meta["trial"] = bool(post.get("trial"))
-            return up.post(acc, var["output"], meta, self.settings, review=bool(post.get("review", True)),
-                           status=lambda m: progress(None, m), cancel=job.cancel, user_done=ev)
+            meta["visibility"] = "public"           # an A/B version goes up public, never as a draft
+            return self._send(acc, var["output"], meta, bool(post.get("review", True)), progress, job, ev)
 
         def done(job):
             post["status"] = "posted" if job.result.ok else "unconfirmed"
@@ -1715,8 +1913,6 @@ class App:
             ub.save_accounts(self.accounts)
             self.ab_tab.save()
             self.ab_tab.refresh(test["id"])
-            if not post.get("review", True):
-                ub.BrowserSession(acc).close()
 
         def fail(job, e):
             post["status"] = "failed"
@@ -1725,9 +1921,14 @@ class App:
             self.ab_tab.refresh(test["id"])
             self.error(f"Posting version {var['label']} to {acc['label']} failed", e)
 
+        def cancelled(job):
+            post["status"], post["error"] = "failed", "Cancelled before it was posted"
+            self.ab_tab.save()
+            self.ab_tab.refresh(test["id"])
+
         name = ub.PLATFORMS[acc["platform"]]["name"]
         self.jobs.submit("post", f"Posting version {var['label']} to {name} ({acc['label']})", work, vp["id"],
-                         done, fail)
+                         done, fail, cancelled)
 
     def confirm_posted(self, pid):
         for (p, a), ev in list(self.user_post_done.items()):

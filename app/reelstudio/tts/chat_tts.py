@@ -460,6 +460,40 @@ def split_list(text):
     return [x.strip().lower() for x in str(text).split(",") if x.strip()]
 
 
+_ENDINGS = r"(?:s|es|ed|er|ers|ing|in|y)?"
+
+
+def _plain(text):
+    """For looking words up: accents, fancy letters and invisible characters taken off, lower case."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(text))
+    return "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf")).casefold()
+
+
+def has_blocked(text, words, name=False):
+    """Is one of the blocked words in it? A word of 5+ letters counts anywhere, also inside another word. A shorter
+    one only as a word of its own (with a usual ending, or its last letter dragged out): "ass" is not in "class".
+    * stands for any letters: *word*. name: a user name, where _ and digits split words too."""
+    low = _plain(text)
+    if name:
+        low += " " + re.sub(r"[\W\d_]+", " ", low)
+    for w in words:
+        w = _plain(w).strip()
+        core = w.strip("*")
+        if not core:
+            continue
+        if "*" in w:
+            pat = ("" if w.startswith("*") else r"(?<!\w)") + r"\w*".join(re.escape(p) for p in core.split("*")) + \
+                ("" if w.endswith("*") else r"(?!\w)")
+        elif len(core) >= 5 or not core.isalnum():
+            pat = re.escape(core)
+        else:
+            pat = rf"(?<!\w){re.escape(core)}{re.escape(core[-1])}*{_ENDINGS}(?!\w)"
+        if re.search(pat, low):
+            return True
+    return False
+
+
 def parse_replacements(text):
     pairs = []
     for item in str(text).split(","):
@@ -814,6 +848,9 @@ def parse_streamlabs(frame):
     return out
 
 
+GOOD_SESSION = 60          # seconds a connection has to last to count as one that worked
+
+
 class StreamlabsSocket(threading.Thread):
     """Streamlabs' Socket API (donations). Socket.IO (Engine.IO 3) over a websocket, using aiohttp, which
     Chat TTS already has for the online voices."""
@@ -831,12 +868,15 @@ class StreamlabsSocket(threading.Thread):
         import asyncio
         delay = 3
         while not self.stop_flag.is_set():
+            began = time.time()
             try:
                 asyncio.run(self.session())
                 delay = 3
             except Exception as e:
                 if self.stop_flag.is_set():
                     break
+                if time.time() - began > GOOD_SESSION:      # it had been working: start again with a short wait
+                    delay = 3
                 self.events.put(("log", f"Streamlabs: lost connection ({str(e)[:80] or e.__class__.__name__}) - "
                                         f"retrying in {delay}s"))
             if self.stop_flag.wait(delay):
@@ -848,13 +888,14 @@ class StreamlabsSocket(threading.Thread):
         async with aiohttp.ClientSession() as http:
             async with http.ws_connect(self.URL.format(token=self.token), heartbeat=None, timeout=20) as ws:
                 ping_every, last_ping = 25.0, time.time()
-                announced = False
+                announced, last_in = False, time.time()
                 while not self.stop_flag.is_set():
                     try:
                         msg = await ws.receive(timeout=1.0)
                     except Exception:      # nothing arrived this second
                         msg = None
                     if msg is not None:
+                        last_in = time.time()
                         if msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                             raise ConnectionError("closed")
                         if msg.type == aiohttp.WSMsgType.TEXT:
@@ -874,6 +915,8 @@ class StreamlabsSocket(threading.Thread):
                     if time.time() - last_ping >= ping_every:
                         await ws.send_str("2")
                         last_ping = time.time()
+                    if time.time() - last_in > ping_every * 2 + 20:      # it answers every ping
+                        raise ConnectionError("no reply from Streamlabs")
 
 
 class TwitchChat(threading.Thread):
@@ -900,12 +943,15 @@ class TwitchChat(threading.Thread):
     def run(self):
         delay = 2
         while not self.stop_flag.is_set():
+            began = time.time()
             try:
                 self.session()
                 delay = 2
             except Exception as e:
                 if self.stop_flag.is_set():
                     break
+                if time.time() - began > GOOD_SESSION:      # it had been working: start again with a short wait
+                    delay = 2
                 self.status(f"Lost connection ({e}) - retrying in {delay}s")
             if self.stop_flag.wait(delay):
                 break
@@ -928,13 +974,17 @@ class TwitchChat(threading.Thread):
             send(f"NICK justinfan{random.randint(10000, 99999)}")
             send(f"JOIN #{self.channel}")
             buf = b""
-            last = time.time()
+            last = asked = time.time()
             while not self.stop_flag.is_set():
                 try:
                     data = sock.recv(4096)
                 except socket.timeout:
-                    if time.time() - last > 360:  # Twitch pings about every 5 minutes
+                    quiet = time.time() - last
+                    if quiet > 90:           # not even an answer to our own ping
                         raise ConnectionError("no reply from Twitch")
+                    if quiet > 45 and time.time() - asked > 20:     # a quiet chat, or a dead connection?
+                        asked = time.time()
+                        send("PING :chimpanzee")
                     continue
                 if not data:
                     raise ConnectionError("Twitch closed the connection")
@@ -2849,7 +2899,7 @@ class App:
         field(who, "max_queue", "Most messages waiting at once", 5, spin=(1, 100, 1),
               tip="Extra messages are dropped so TTS doesn't fall behind chat")
         field(who, "ignored_users", "Never read these users", 6, tip="Comma separated - bots are in here already")
-        field(who, "blocked_words", "Skip messages containing", 7, tip="Comma separated")
+        field(who, "blocked_words", "Skip messages containing", 7, tip="Comma separated. Short words only match whole words (ass doesn't block class); * matches anything: *word*")
 
         app = section("App", 1, 0)
         if not self.embedded:  # inside Chimpanzee, its own Appearance setting covers this
@@ -3274,6 +3324,8 @@ class App:
         elif text.startswith("!") and self.s["skip_commands"]:
             return
 
+        if login in self.data["muted"] or self.muted_now(login):
+            return            # a muted mod can still use the commands above, but isn't read
         if self.paused_var.get() or not self.allowed(m):
             return
         if self.data["spotlight"] and login not in self.data["spotlight"]:
@@ -3282,8 +3334,7 @@ class App:
         now = time.time()
         if cooldown and now - self.last_spoke.get(login, 0) < cooldown:
             return
-        lowered = text.lower()
-        if any(w in lowered for w in split_list(self.s["blocked_words"])):
+        if self.blocked(text):
             self.log(f"Not read (blocked word) - {display}: {text}", "sys")
             return
         left = []
@@ -3291,6 +3342,9 @@ class App:
         clean = clean_message(text, dict(self.s, max_chars=0) if m.get("test") else self.s, m.get("emotes", ""),
                               left_out=left)
         if not clean:
+            return
+        if self.blocked(clean):             # a word swap or spelled-out abbreviation can make one too
+            self.log(f"Not read (blocked word) - {display}: {text}", "sys")
             return
         if self.s.get("x_dedupe") and self.spam.is_repeat(clean):
             self.log(f"Not read (same as a message just read) - {display}: {clean}", "sys")
@@ -3304,7 +3358,7 @@ class App:
             self.save()
             self.refresh_viewers()
         key = self.voice_for(login)
-        name_it = self.s["read_names"]
+        name_it = self.s["read_names"] and not self.blocked(display, name=True)
         if name_it and self.s.get("x_name_once"):
             last, when = self.last_reader
             name_it = not (last == login and now - when < 30)
@@ -3318,6 +3372,10 @@ class App:
         self.last_spoke[login] = now
         self.log_chat(display, key, clean, left=", ".join(left))
         self.update_queue_label()
+
+    def blocked(self, text, name=False):
+        """Has one of the blocked words in it (see has_blocked)."""
+        return has_blocked(text, split_list(self.s["blocked_words"]), name)
 
     # ----- subs, gifted subs, bits and Streamlabs donations, read out ----- #
 
@@ -3354,6 +3412,17 @@ class App:
             return
         if self.paused_var.get() or not self.data["pack"]:
             return
+        who = str(ev.get("login") or ev.get("name") or "").strip().lower()
+        if who and (who in self.data["muted"] or self.muted_now(who) or who in split_list(self.s["ignored_users"])):
+            self.log(f"Not read ({who} is muted) - {self.event_text(ev)}", "sys")
+            return
+        ev = dict(ev)
+        for k in ("name", "recipient"):
+            if ev.get(k) and self.blocked(ev[k], name=True):
+                ev[k] = "Someone"
+        if ev.get("message") and self.blocked(ev["message"]):       # the alert is read, what they typed isn't
+            self.log(f"Message not read (blocked word) - {ev.get('name')}: {ev['message']}", "sys")
+            ev["message"] = ""
         text = self.event_text(ev)
         voice = self.s.get("ev_voice") or self.s["default_voice"]
         entry = self.data["pack"].get(voice) or self.data["pack"].get(self.s["default_voice"]) or \
@@ -3468,6 +3537,8 @@ class App:
         self.chat = TwitchChat(ch, self.events)
         self.chat.start()
 
+        chat = self.chat
+
         def emotes(ch=ch, first=True):
             names = load_channel_emotes(ch)
             if names:   # a failed refresh keeps the last list
@@ -3484,7 +3555,7 @@ class App:
                                                     "read as words until the next try", "sys"))
 
             def again():   # channels add emotes mid-stream: check every 10 minutes while connected
-                if self.chat is not None and getattr(self.chat, "channel", ch) == ch:
+                if self.chat is chat:          # not one left over from an earlier connection
                     threading.Thread(target=emotes, args=(ch, False), daemon=True).start()
             self.root.after(600_000, again)
 
