@@ -1,47 +1,136 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="112" alt="Chimpanzee logo: a chimp with a headset">
+
 # Chimpanzee
 
-**[⬇ Download Chimpanzee for Windows (.exe)](https://github.com/7coran/chimpanzee/releases/latest/download/Chimpanzee-Setup.exe)** · free, runs on your PC · for Twitch streamers and their clippers
+**Turns your Twitch clips into short vertical videos, and posts them for you.**<br>
+It also reads your chat out loud while you stream.
 
-Reads your chat aloud, finds the best moments in your streams, and turns them into captioned vertical reels for Shorts, TikTok, Instagram and Facebook. Then it tracks how they do.
+<a href="https://github.com/7coran/chimpanzee/releases/latest/download/Chimpanzee-Setup.exe"><img src="docs/download.svg" width="300" alt="Download for Windows"></a>
 
-![Home](docs/home.png)
+Free · Runs on your own PC · [What's new](https://github.com/7coran/chimpanzee/releases/latest)
+
+<img src="docs/clip-to-reel.webp" width="100%" alt="A wide Twitch clip next to the vertical reel made from it, with the streamer on top, the game below and captions in between">
+
+</div>
 
 ## What it does
-- **Finds the moments:** pulls your viewers' clips and scans whole streams for the best bits. Chat spikes, laughs, "clip it", fights and AI ratings go into a 0–99 score. Pick 15 s, 1 min or 3 min, or ask for a topic ("the boss fight"). Cuts start and end on full sentences.
-- **Makes the reel:** facecam on top and game below (or any of 16 looks), with word-by-word captions in styles like Hormozi, Beast and Karaoke. Every look previews on an example reel before you use it.
-- **Editor built for speed:** free face, game and chat boxes (found for you) and a live reel preview that plays with the clip. Split and trim on the timeline, then jump to the next clip without leaving the editor.
-- **Review in seconds:** keep or skip each clip, and swap the face and game boxes with one key.
-- **Optional green screen:** CorridorKey 2.0 keys your facecam (one-click download).
-- **Posts it:** to YouTube, TikTok, Instagram and Facebook. You sign in to each site normally, with no API keys. An AI writes the caption in your chosen style (add a free Gemini key in **Editor → Post** for the best results). Posts that fail can be tried again, and waiting ones cancelled, from **Home → Posts**.
-- **A/B tests across channels:** one clip to several channels, each in its own look or with one thing changed, each with its own title (AI writes them from yours). Nothing is cut and your frames stay as picked. Watch every version back to back, then one click posts them all, public. Each version and each post is checked by itself.
-- **Tracks results:** each post's link is caught as it goes up, and its views, likes, shares and retention are read back by themselves every few hours. A/B tests pick their own winner.
-- **Chat TTS:** a voice per viewer (`!voice <name>`) from Microsoft, Kokoro, Piper and newer local voices, or your own voice from a 10 s recording. Reads subs and donos (Twitch and Streamlabs), with per-viewer volume, mutes and badges.
 
-![Editor](docs/edit.png)
+### 1. Finds your best moments
 
-## How to use it
-1. Run `Chimpanzee-Setup.exe`. If Windows says it's unrecognised: **More info → Run anyway**.
-2. First start downloads Python and its libraries (~150 MB, once) and offers FFmpeg.
-3. **Clips → Upload:** add your accounts and pick a look.
-4. **Clips → Home:** type your channel → **Get the best 10** (tick **and post them** to go hands-free).
-5. Streamers: **Chat TTS** → your channel → **Connect**.
+Type your channel name. Chimpanzee gets the clips your viewers made. It can also go through your whole streams and find the big laughs, the screams and the times chat went wild. It gives those a score out of 99, so you can see the best ones first.
 
-| | |
-|---|---|
-| ![Review](docs/review.png) | ![Look](docs/look.png) |
-| ![Upload](docs/upload.png) | ![Chat TTS](docs/chat-tts.png) |
+<img src="docs/home.webp" width="100%" alt="The Home page, with a list of clips and a reel playing">
 
-## Good to know
-- **Captions:** Cohere Transcribe 2 (~4.5 GB) installs the first time; best with an NVIDIA card. **Engines** shows how every speech and voice engine scored and installs the others.
-- **Keys:** YouTube-style (K/Space, J/L, < >) with ←/→ = 1 s, Shift = 10 s. Chat TTS skip/pause hotkeys work in-game.
-- **Your data:** settings live in `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`. Your videos only go where you post them. When the AI writes titles or rates stream moments, the clip's title, game, words and chat lines are sent to it (Google with your own Gemini key, otherwise pollinations.ai). Online voices and cloud speech engines, if you use them, get what they read or listen to. **Settings → Export** never includes keys or sign-ins.
-- **Guide:** a short tour runs on first start (replay it from Settings → General). Licences: `Third-party notices.txt`.
+### 2. Makes the video
 
-<details><summary>Run from source</summary>
+Your face goes on top, the game goes below, and the captions light up word by word. Pick from 16 ready-made looks, or make your own.
+
+<img src="docs/looks.webp" width="100%" alt="The same clip in four different looks">
+
+### 3. Posts it and shows you how it did
+
+Post to YouTube, TikTok, Instagram and Facebook together. The views and likes come back into the app by themselves.
+
+Not sure which look works best? Post the same clip in different looks, and Chimpanzee tells you which one won.
+
+<img src="docs/upload.webp" width="100%" alt="Four accounts, each with its own look and its views so far">
+
+### 4. Reads your chat out loud
+
+Every viewer can have their own voice. They pick one by typing `!voice` and its name in chat, like `!voice heart`. It can read out subs and donations too.
+
+<img src="docs/chat-tts.webp" width="100%" alt="Live chat, with the name of each viewer's voice next to their message">
+
+## Get started
+
+1. **[Download Chimpanzee](https://github.com/7coran/chimpanzee/releases/latest/download/Chimpanzee-Setup.exe)** and open it. If Windows warns you, click **More info**, then **Run anyway**.
+2. Wait for the first start. It downloads what it needs (about 150 MB, only once).
+3. **To make videos:** go to **Clips → Upload** and add your accounts. Then go to **Clips → Home**, type your channel and click **Get the best 10**.
+4. **To have chat read out:** go to **Chat TTS**, type your channel and click **Connect**.
+
+A short tour shows you around the first time.
+
+## Questions
+
+**Do I need a powerful PC?**<br>
+No, but an NVIDIA graphics card makes better captions, faster. The main caption tool is a 4.5 GB download. There are smaller ones under **Engines**.
+
+**Will it post without asking me?**<br>
+Not unless you want it to. You check each post first, until you turn that off in **Clips → Upload**. The one exception is a test of different looks: you watch every version first, then one click posts them all.
+
+**Do I have to give it my passwords?**<br>
+No. You sign in on each site's own page, in a normal browser window.
+
+**What leaves my PC?**<br>
+Your videos only go where you post them. Some features use online services:
+
+| When you use | This gets sent | To |
+|---|---|---|
+| AI titles and clip scores | The clip's title, game, words and chat lines | Google if you add your own free Gemini key, otherwise pollinations.ai |
+| Online voices | The message being read out | The voice service, such as Microsoft |
+| Online caption tools | The clip's sound | The service you picked |
+
+## More
+
+<details>
+<summary><b>More pictures</b></summary>
+<br>
+
+**Review:** keep or skip each clip with one key.
+
+<img src="docs/review.webp" width="100%" alt="The Review page">
+
+**Editor:** move the boxes, trim the clip and fix the captions.
+
+<img src="docs/edit.webp" width="100%" alt="The Editor page">
+
+**Look:** change the captions, the layout and the timing.
+
+<img src="docs/look.webp" width="100%" alt="The Look page">
+
+</details>
+
+<details>
+<summary><b>Everything else it can do</b></summary>
+<br>
+
+**Clips**
+- Find moments about one thing, like "the boss fight".
+- Collect the clips your viewers made as soon as your stream ends.
+- Remove a green screen behind you (an extra download).
+
+**Posting**
+- Have AI write the title, caption and hashtags. For the best results, add a free Gemini key in **Editor → Post**.
+- Try a failed post again, or cancel one that's waiting, from **Home → Posts**.
+
+**Chat reading**
+- Use Microsoft, Kokoro, Piper and other voices, or copy your own voice from a 10 second recording.
+- Set the volume for each viewer, mute people and block words.
+- Skip or pause with a key, even while you're in a game.
+
+</details>
+
+<details>
+<summary><b>Where your settings are saved</b></summary>
+<br>
+
+In `%APPDATA%\Reel Studio` and `%APPDATA%\Chat TTS`. (Reel Studio is Chimpanzee's old name.) **Settings → Export** makes a copy, without your keys or sign-ins.
+
+</details>
+
+<details>
+<summary><b>For developers: run it from the code</b></summary>
+<br>
 
 ```
 uv venv --python 3.12 .venv && uv pip install -r app/requirements-core.txt
 .venv\Scripts\python app\run.pyw
 ```
-Window: `shell/` (Tauri, `cargo tauri build`). Launcher: `launcher/launcher.c` (MinGW: `windres res.rc -o res.o && gcc -O2 -municode -mwindows launcher.c res.o -o "Reel Studio.exe"`).
+
+- **Window:** `shell/` (Tauri, `cargo tauri build`)
+- **Launcher:** `launcher/launcher.c` (MinGW: `windres res.rc -o res.o && gcc -O2 -municode -mwindows launcher.c res.o -o "Reel Studio.exe"`)
+- **Licences:** [Third-party notices](Third-party%20notices.txt)
+
 </details>
