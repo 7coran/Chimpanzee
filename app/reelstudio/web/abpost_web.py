@@ -17,7 +17,7 @@ from .. import ab, abcheck, render, sticky
 from ..upload import browser as ub
 from ..util import log, now_stamp
 
-BATCHES = {}          # batch id -> {"pid", "mode", "items": [...], "stage": making / ready / uploading / done}
+BATCHES = {}          # batch id -> {"pid", "mode", "items": [...], "stage": making / ready / failed / uploading / done}
 OWN = "looks"         # mode: each channel's own look
 MIX = "mix"           # mode: every version a little different, picked at random (🎲 Randomize picks again)
 CHECK_WAIT = (45, 90, 180)   # seconds before each look at a new post (sites take a moment to show it)
@@ -144,7 +144,11 @@ def prepare(app, pid, mode, items):
 
 def _make(app, B, item):
     """Make one version (versions with the same settings share one file) and check it came out right."""
-    p = app.projects[B["pid"]]
+    p = app.projects.get(B["pid"])
+    if not p:
+        raise ValueError("That clip is gone")
+    item.update(status="waiting", error="")
+    B["stage"] = "making"
     base = dict(p, title=item["title"])
     changes = item["changes"]
     key = item["key"] = sticky.render_key(base, changes)
@@ -161,8 +165,7 @@ def _make(app, B, item):
             video = have
         else:
             progress(0, f"Making version {item['version']} for {item['label']}…")
-            out = render.output_name(p, app.settings)
-            out = out.with_name(f"{out.stem} - AB {item['version']} {key[:6]}.mp4")
+            out = render.output_name(p, app.settings, f"AB {item['version']} {key[:6]}")
             video = str(render.render(vp, out, app.settings, app.styles, progress, job.cancel))
         progress(None, "Checking the version…")
         return video, abcheck.version(p, vp, changes, video)
@@ -172,14 +175,48 @@ def _make(app, B, item):
         item["status"] = "ready"
         p.setdefault("ab_renders", {})[key] = item["video"]
         app.project_changed(p["id"])
-        if all(x["status"] == "ready" for x in B["items"]):
-            B["stage"] = "ready"
+        _made(B)
 
     def fail(job, e):
         item["status"], item["error"] = "failed", str(e)
+        _made(B)
+
+    def cancelled(job):
+        item["status"], item["error"] = "failed", "Cancelled"
+        _made(B)
 
     app.jobs.submit("render", f"A/B version {item['version']} for {item['label']}: {p['name'][:40]}", work, p["id"],
-                    done, fail)
+                    done, fail, cancelled)
+
+
+def _made(B):
+    """Every version is made or has failed: "ready" to upload, or "failed" when fewer than two were made."""
+    if B["stage"] == "making" and all(x["status"] in ("ready", "failed") for x in B["items"]):
+        B["stage"] = "ready" if sum(x["status"] == "ready" for x in B["items"]) >= 2 else "failed"
+
+
+def again(app, bid, account):
+    """One version once more: made again if making it failed, posted again if posting it failed."""
+    B = BATCHES.get(bid)
+    if not B:
+        raise ValueError("That A/B test isn't there any more - start it again")
+    item = next((x for x in B["items"] if x["account"] == account), None)
+    if not item or item["status"] != "failed":
+        return state(app, bid)
+    if item.get("entry"):
+        p = app.projects.get(B["pid"])
+        if not p:
+            raise ValueError("That clip is gone")
+        if item["entry"].get("status") != "failed":
+            raise ValueError("It may already be up on the site - look there first")
+        item.update(status="uploading", error="")
+        B["stage"] = "uploading"
+        app._post_again(p, item["entry"])
+    elif B["stage"] in ("making", "ready", "failed"):
+        _make(app, B, item)
+    else:
+        raise ValueError("The others are already posted - start a new test to post this one")
+    return state(app, bid)
 
 
 def state(app, bid):
@@ -191,6 +228,8 @@ def state(app, bid):
     items = []
     for x in B["items"]:
         d = {k: x.get(k) for k in keys}
+        d["again"] = x["status"] == "failed" and ((x["entry"].get("status") == "failed") if x.get("entry") else
+                                                  B["stage"] in ("making", "ready", "failed"))
         d["check"] = abcheck.summary(x.get("checks")) if x.get("checks") else None
         d["post_check"] = abcheck.summary(x.get("post_checks")) if x.get("post_checks") else None
         items.append(d)
@@ -198,11 +237,11 @@ def state(app, bid):
             "problems": sum(1 for x in items if x["check"] and x["check"][0] == "warn")}
 
 
-def _record(app, B, p, group):
+def _record(app, B, p, group, items):
     """Keep it as an A/B test: its numbers come in by themselves and it can tell which version won."""
     mode = B["mode"]
     vs = {}
-    for it in B["items"]:
+    for it in items:
         v = vs.get(it["version"])
         if not v:
             v = vs[it["version"]] = {"id": it["version"], "label": it["version"], "changes": it["changes"],
@@ -227,17 +266,20 @@ def upload(app, bid):
         raise ValueError("That A/B test isn't there any more - start it again")
     if B["stage"] in ("uploading", "done"):
         return state(app, bid)
-    if not all(x["status"] == "ready" for x in B["items"]):
+    if any(x["status"] in ("waiting", "making") for x in B["items"]):
         raise ValueError("Wait until every version is made")
+    items = [x for x in B["items"] if x["status"] == "ready"]       # one that couldn't be made is left out
+    if len(items) < 2:
+        raise ValueError("At least two versions have to be made - press Make it again")
     p = app.projects.get(B["pid"])
     if not p:
         raise ValueError("That clip is gone")
     B["stage"] = "uploading"
     group = uuid.uuid4().hex[:8]
-    test = _record(app, B, p, group)
+    test = _record(app, B, p, group, items)
     B["test"] = test["id"]
     main = B["items"][0]["title"]
-    for item in B["items"]:
+    for item in items:
         acc = _acc(app, item["account"])
         var = next(v for v in test["variants"] if v["id"] == item["version"])
         entry = {"account": acc["id"], "platform": acc["platform"], "label": acc["label"], "time": now_stamp(),
@@ -247,31 +289,64 @@ def upload(app, bid):
         vpost = {"account": acc["id"], "platform": acc["platform"], "label": acc["label"], "status": "posting",
                  "review": False, "title": item["title"], "clip_ref": [p["id"], len(p["posts"]) - 1]}
         var["posts"].append(vpost)
-        item["status"] = "uploading"
-
-        def finished(ok, item=item, entry=entry, vpost=vpost, acc=acc):
-            item["status"] = "up" if ok else "failed"
-            item["url"] = entry.get("url") or ""
-            if not ok:
-                item["error"] = entry.get("error") or ("The site didn't confirm it's posted - its window is left "
-                                                       "open so you can press Post there (nothing saved as a draft)")
-            vpost.update(status=entry.get("status") or ("posted" if ok else "failed"), url=item["url"],
-                         posted=entry.get("posted") or now_stamp())
-            app.ab_tab.save()
-            if ok:
-                check_post_soon(app, p, item, entry, acc)
-            if all(x["status"] in ("up", "failed") for x in B["items"]):
-                B["stage"] = "done"
-                try:
-                    from . import stats_web
-                    stats_web.soon(app)          # first look at the numbers a little later, by itself
-                except Exception:
-                    pass
-
+        item["status"], item["entry"] = "uploading", entry
         app._post_one(p, acc, False, dict(_meta(app, p, acc, item["title"]), title=item["title"]), entry=entry,
-                      keep=True, prepared=item["video"], job_done=finished)
+                      keep=True, prepared=item["video"],
+                      job_done=lambda ok, entry=entry, acc=acc: went(app, p, entry, acc, ok))
     app.project_changed(p["id"])
     return state(app, bid)
+
+
+def _test_post(app, p, entry):
+    """The A/B test's version and its record of this post: (version, post)."""
+    t = next((t for t in app.ab_tab.tests if t["id"] == entry.get("ab_test")), None)
+    if not t:
+        return None, None
+    i = next((i for i, x in enumerate(p.get("posts") or []) if x is entry), -1)
+    for v in t["variants"]:
+        for x in v.get("posts") or []:
+            if x.get("clip_ref") and x["clip_ref"][0] == p["id"] and int(x["clip_ref"][1]) == i:
+                return v, x
+    return next((v for v in t["variants"] if v["id"] == entry.get("ab_version")), None), None
+
+
+def version_of(app, p, entry):
+    """(its file if it's still there, the version's changes) for posting an A/B version again."""
+    from pathlib import Path
+    v, _ = _test_post(app, p, entry)
+    for f in (entry.get("video"), (v or {}).get("output")):
+        if f and Path(f).exists():
+            return f, (v or {}).get("changes") or {}
+    return None, (v or {}).get("changes") or {}
+
+
+def went(app, p, entry, acc, ok):
+    """An A/B version went up (or didn't): its test, the window's step and the checks after it all hear of it -
+    also when it's posted after Chimpanzee was closed in between."""
+    _, vpost = _test_post(app, p, entry)
+    if vpost:
+        vpost.update(status=entry.get("status") or ("posted" if ok else "failed"), url=entry.get("url") or "",
+                     posted=entry.get("posted") or now_stamp())
+        app.ab_tab.save()
+    B, item = next(((b, x) for b in BATCHES.values() for x in b["items"] if x.get("entry") is entry), (None, None))
+    if not item:
+        item = {"label": acc["label"], "site": ub.PLATFORMS[acc["platform"]]["name"],
+                "title": entry.get("title") or "", "video": entry.get("video") or ""}
+    item["status"], item["url"] = "up" if ok else "failed", entry.get("url") or ""
+    if not ok:
+        item["error"] = entry.get("error") if entry.get("status") == "failed" else \
+            ("The site didn't confirm it's posted - its window is left open so you can press Post there "
+             "(nothing saved as a draft)")
+    if ok:
+        check_post_soon(app, p, item, entry, acc)
+    if B and all(x["status"] in ("up", "failed") for x in B["items"]):
+        B["stage"] = "done"
+    if ok:
+        try:
+            from . import stats_web
+            stats_web.soon(app)          # first look at the numbers a little later, by itself
+        except Exception as e:
+            log.info("stats soon: %s", e)
 
 
 def check_post_soon(app, p, item, entry, acc):
@@ -322,9 +397,13 @@ def check_post_soon(app, p, item, entry, acc):
     def fail(job, e):
         item["post_checks"] = [abcheck.check(None, "Check", str(e)[:100])]
 
+    def cancelled(job):
+        item["post_checks"] = [abcheck.check(None, "Check", "stopped")]
+
     item["post_checks"] = [abcheck.check(None, "Check", "waiting for the site to show it")]
     lane = "check" if "check" in app.jobs.queues else "stats"
-    app.jobs.submit(lane, f"Checking the post on {item['site']} ({item['label']})", work, p["id"], done, fail)
+    app.jobs.submit(lane, f"Checking the post on {item['site']} ({item['label']})", work, p["id"], done, fail,
+                    cancelled)
 
 
 def _meta(app, p, acc, title):
@@ -352,6 +431,8 @@ def action(app, name, a):
         return prepare(app, a["pid"], a.get("mode") or OWN, a.get("items") or [])
     if name == "abpost.state":
         return state(app, a["id"])
+    if name == "abpost.again":
+        return again(app, a["id"], a["account"])
     if name == "abpost.upload":
         return upload(app, a["id"])
     raise ValueError(name)

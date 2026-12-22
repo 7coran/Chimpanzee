@@ -174,7 +174,7 @@ def fetch_twitch(vod, duration=None, progress=None, cancel=None):
             break
         if int(last) <= int(offset):
             stuck += 1
-            offset = int(offset) + 1 + stuck  # very busy second: step past it
+            offset = int(offset) + stuck  # very busy second: step past it
         else:
             stuck = 0
             offset = int(last)

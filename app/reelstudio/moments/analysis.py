@@ -312,7 +312,7 @@ class Signals:
         per = int(round(BIN / LOUD_STEP))
         m = int(math.ceil(len(ldb) / per)) * per
         lp = np.concatenate([ldb, np.full(m - len(ldb), -100.0)]).reshape(-1, per).max(axis=1)
-        lp = np.resize(lp, n) if len(lp) != n else lp
+        lp = np.concatenate([lp, np.full(max(0, n - len(lp)), -100.0)])[:n]
         typical = _rolling(lp, 300 / BIN, fn=lambda x, axis: np.percentile(x, 90, axis=axis))
         s["loud"] = np.clip((lp - typical - 1) / 10, 0, 1) * (lp > -50)
         c = np.cumsum(np.concatenate([[0.0], lp]))

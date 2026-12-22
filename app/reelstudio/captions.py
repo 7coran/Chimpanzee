@@ -244,7 +244,22 @@ def generate_style(rng=None):
     if style["box"]:
         style["box_text_color"] = "#000000" if style["box_color"] == "#FFFFFF" or style["box_color"] == hl \
             else "#FFFFFF"
+        # the word being said has to show up on the box, and not just look like the others
+        ok = [c for c in (hl, "#FFE600", "#E5202E", "#7B2FF7") if c not in (style["box_color"], style["box_text_color"])
+              and _contrast(c, style["box_color"]) >= 2.5]
+        style["highlight_color"] = ok[0] if ok else style["box_text_color"]
     return style
+
+
+def _contrast(a, b):
+    """How well one colour reads on another (1-21, as in the web's rules)."""
+    from .util import hex_to_rgb
+
+    def lum(c):
+        r, g, b_ = ((v / 255 / 12.92) if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in hex_to_rgb(c))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b_
+    x, y = sorted((lum(a), lum(b)), reverse=True)
+    return (x + 0.05) / (y + 0.05)
 
 
 def get_style(styles, sid):

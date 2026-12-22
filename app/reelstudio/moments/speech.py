@@ -47,6 +47,8 @@ def download(progress=None, cancel=None):
             got += len(b)
             if progress:
                 progress(got, total)
+    if total and got != total:
+        raise RuntimeError("The speech model's download stopped before it was finished")
     dest = model_dir()
     if dest.exists():
         shutil.rmtree(dest)

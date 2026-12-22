@@ -703,7 +703,12 @@ class EditTab:
             self.prev_note.configure(text="Couldn't make the preview. Details are in the log.")
             log.warning("preview failed: %s", e)
 
-        self.app.jobs.submit("render", f"Preview of {p['name']}", work, p["id"], done, fail)
+        def cancelled(job):
+            self._preview_busy = False
+            self._set_play_btn()
+            self.prev_note.configure(text="Stopped.")
+
+        self.app.jobs.submit("render", f"Preview of {p['name']}", work, p["id"], done, fail, cancelled)
 
     def _play_time(self, rt):
         st = self._reel_to_src(rt)

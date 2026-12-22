@@ -31,7 +31,8 @@ SECTIONS = [
         ("mods_can_skip", "check", "Mods can use !skip, !tts off/on and !setvoice", None),
         ("max_queue", "number", "Most messages waiting at once", "Extra messages are dropped so TTS doesn't fall behind"),
         ("ignored_users", "text", "Never read these users", "Comma separated - bots are in here already"),
-        ("blocked_words", "text", "Skip messages containing", "Comma separated"),
+        ("blocked_words", "text", "Skip messages containing",
+         "Comma separated. Short words only match whole words, so ass doesn't block class. * matches any letters: *word*"),
     ]),
     ("Subs, bits and donations", [
         ("ev_subs", "check", "Read out new subs and resubs", "With the message they typed, if any"),
@@ -121,18 +122,21 @@ def set_setting(t, key, value):
     known = {k for _, fs in SECTIONS for k, *_ in fs}
     if key not in known:
         raise ValueError("not a Chat TTS setting")
+    default = ct.DEFAULT_SETTINGS.get(key)
+    if isinstance(default, bool):
+        value = bool(value)
+    elif isinstance(default, int):
+        lo, hi, _ = NUMS.get(key, (0, 10 ** 9, 1))
+        try:
+            value = max(lo, min(hi, int(float(value))))
+        except (TypeError, ValueError, OverflowError):       # an emptied box: the classic tab saves nothing at all
+            raise ValueError("That needs a number")          # while one of its number boxes isn't a number
+    elif isinstance(value, str):
+        value = value.strip()
     var = (getattr(t, "svars", None) or {}).get(key)
     if var is not None:
-        var.set(value if not isinstance(value, bool) else value)   # the classic tab saves it (and applies it)
+        var.set(value)          # the classic tab saves it (and applies it)
     else:
-        default = ct.DEFAULT_SETTINGS.get(key)
-        if isinstance(default, bool):
-            value = bool(value)
-        elif isinstance(default, int):
-            lo, hi, _ = NUMS.get(key, (0, 10 ** 9, 1))
-            value = max(lo, min(hi, int(float(value or 0))))
-        elif isinstance(value, str):
-            value = value.strip()
         t.s[key] = value
         t.save()
     if key in ("ev_dono", "streamlabs_socket_token") and t.chat:    # connect / disconnect Streamlabs now
@@ -225,6 +229,7 @@ def library_state(t, q="", lang=0, kind=0, avail=0, limit=400):
 
 
 def library_action(app, t, name, a):
+    from ..tts import chat_tts as ct
     from ..tts import hq_voices as hq
     vid = a.get("id")
     if name == "lib.preview":
@@ -243,9 +248,13 @@ def library_action(app, t, name, a):
             t.start_download("hq")
             return {"downloading": True}
         nm = (a.get("name") or "").strip().lower() or t.base_name(vid)
-        nm = re.sub(r"[^a-z0-9_]", "", nm) or "voice"
-        if a.get("old_name") is None:
+        nm = re.sub(r"[^a-z0-9_-]", "", nm)[:20] or "voice"
+        if a.get("old_name") not in t.data["pack"]:
             nm = t.unique_name(nm)
+        elif nm in ct.RESERVED_NAMES:
+            raise ValueError(f"'{nm}' is taken by a chat command - pick another name")
+        elif nm != a["old_name"] and nm in t.data["pack"]:
+            raise ValueError(f"You already have a voice called '{nm}'")
         entry = {"voice": vid, "rate": int(a.get("rate") or 0), "pitch": int(a.get("pitch") or 0)}
         if a.get("speaker") is not None and int(t.library_by_id.get(vid, {}).get("speakers", 1) or 1) > 1:
             entry["speaker"] = int(a["speaker"])
@@ -266,7 +275,6 @@ def library_action(app, t, name, a):
         t.add_many([(t.base_name(x), {"voice": x, "rate": 0, "pitch": 0}) for x in new])
         return {"added": len(new)}
     if name == "lib.mixes":
-        from ..tts import chat_tts as ct
         if not ct.KOKORO_INSTALLED:
             raise ValueError("Kokoro isn't installed in this copy of the app")
         count = max(1, min(300, int(a.get("count") or 20)))
@@ -316,7 +324,7 @@ def pack_action(app, t, name, a):
         return True
     if name == "pack.gain":           # this voice's own volume, % of the main volume
         e = t.data["pack"][nm]
-        g = max(10, min(200, int(a.get("gain") or 100)))
+        g = max(10, min(200, int(100 if a.get("gain") is None else a["gain"])))
         e.pop("gain", None) if g == 100 else e.__setitem__("gain", g)
         t.save()
         return True

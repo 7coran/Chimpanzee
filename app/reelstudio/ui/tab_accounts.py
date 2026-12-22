@@ -247,9 +247,10 @@ class AccountsTab:
             self.app.jobs.call(done, ok, err)
 
         def done(ok, err):
-            a["signed_in"] = bool(ok)
-            a["last_check"] = time.time()
-            ub.save_accounts(self.app.accounts)
+            if err is None:          # couldn't look? then leave what's known as it is
+                a["signed_in"] = bool(ok)
+                a["last_check"] = time.time()
+                ub.save_accounts(self.app.accounts)
             self.refresh()
             if err:
                 messagebox.showerror("Chimpanzee", f"Couldn't check: {err}")
@@ -270,6 +271,10 @@ class AccountsTab:
         a = self._sel()
         if a and messagebox.askyesno("Chimpanzee", f"Remove '{a['label']}'?\n\nThis deletes its saved browser "
                                                     "profile here (you'll be signed out in Chimpanzee only)."):
+            if ub.in_use(a["id"]):
+                messagebox.showinfo("Chimpanzee", "Chimpanzee is using this account's browser right now. "
+                                                  "Try again when it's done.")
+                return
             ub.BrowserSession(a).close()
             ub.delete_profile(a)
             self.app.accounts.remove(a)

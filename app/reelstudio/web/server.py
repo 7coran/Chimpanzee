@@ -82,6 +82,10 @@ class Bridge:
         try:
             while True:
                 fn, box, ev = self.q.get_nowait()
+                with self.cond:
+                    if box.get("gone"):      # its page was told "try again": doing it now would do it twice
+                        continue
+                    box["on"] = True
                 try:
                     box["ok"] = fn()
                 except Exception as e:   # handed back to the web request
@@ -95,7 +99,12 @@ class Bridge:
         box, ev = {}, threading.Event()
         self.q.put((fn, box, ev))
         if not ev.wait(timeout):
-            raise TimeoutError("Chimpanzee is busy - try again")
+            with self.cond:
+                if not box.get("on"):
+                    box["gone"] = True
+                    raise TimeoutError("Chimpanzee is busy - try again")
+            if not ev.wait(1800):            # it's being done: a question or a file box is waiting for an answer
+                raise TimeoutError("Chimpanzee is busy - try again")
         if "err" in box:
             raise RuntimeError(box["err"])
         return box.get("ok")
@@ -150,11 +159,23 @@ def project_row(app, p):
             "dur": float(info.get("duration") or 0), "made": _ago(o.get("created")),
             "added": p.get("added") or (o.get("time") or 0),
             "state": text, "tag": tag, "posted": posted, "done": done, "group": group,
+            "posts": _open_posts(app, p),
             "reel": out if out and os.path.exists(out) else "", "source": str(p.get("source") or ""),
             "w": info.get("width") or 0, "h": info.get("height") or 0,
             "captions": (p.get("status") or {}).get("captions"),
             "trim0": float(((p.get("trim") or [0])[0]) or 0), "speed": _speed(p), "segs": _segs(p),
             "edited": bool(p.get("edit_done"))}
+
+
+def _open_posts(app, p):
+    """The clip's posts something can still be done about: failed, waiting for their time, or never confirmed."""
+    from ..upload import browser as ub
+    names = {a["id"]: a["label"] for a in app.accounts}
+    return [{"i": i, "label": f"{ub.PLATFORMS.get(x.get('platform'), {}).get('name', '')} - "
+                              f"{names.get(x.get('account')) or x.get('label') or '?'}",
+             "status": x["status"], "due": x.get("due") or 0, "error": (x.get("error") or "").split("\n")[0][:200],
+             "gone": x.get("account") not in names}
+            for i, x in enumerate(p.get("posts") or []) if x.get("status") in ("failed", "scheduled", "unconfirmed")]
 
 
 def _segs(p):
@@ -504,11 +525,43 @@ def look_clip(app, pid, vals):
     return edit_state(app, pid, q)
 
 
-def edit_set(app, pid, ch):
-    """Apply changes from the editor, with the same side effects as the classic editor's controls."""
-    from .. import project as projmod
+def _one_of(v, choices, what):
+    if not isinstance(v, str) or v not in choices:
+        raise ValueError(f"there's no {what} called {v}")
+    return v
+
+
+def _a_box(v, p):
+    """A box drawn on the clip, kept inside the picture (one that isn't can't be made into a video)."""
     from ..layout import clamp_box
+    if not v or len(v) != 4 or float(v[2]) < 1 or float(v[3]) < 1:
+        raise ValueError("that box has no size")
+    return clamp_box([float(x) for x in v], p["info"]["width"], p["info"]["height"])
+
+
+def edit_set(app, pid, ch):
+    """Apply changes from the editor, all of them or (when one can't be done) none."""
+    import copy
     p = app.projects[pid]
+    was = copy.deepcopy(p)
+    try:
+        analyse = _edit_set(app, p, ch)
+    except Exception:
+        p.clear()
+        p.update(was)
+        raise
+    app.project_changed(pid)
+    if analyse:
+        app.analyse(pid)
+    return edit_state(app, pid)
+
+
+def _edit_set(app, p, ch):
+    """The changes themselves, with the same side effects as the classic editor's controls.
+    -> whether the face still has to be looked for."""
+    from .. import project as projmod
+    from ..captions import HOOK_STYLES
+    from ..layout import CAPTION_POSITIONS, GAME_MODES, LAYOUTS, clamp_box
     lay = p["layout"]
     ed = p.setdefault("edit", {})
     analyse = False
@@ -517,28 +570,30 @@ def edit_set(app, pid, ch):
             lay["auto"] = False
             p["layout_locked"] = True
             if k == "type":
+                _one_of(v, LAYOUTS, "layout")
                 analyse = lay["type"] == "gameplay_only" and v != "gameplay_only" and not projmod.face_scanned(p)
                 lay["type"] = v
             elif k == "ratio":
-                lay["ratio"] = float(v)
+                lay["ratio"] = max(0.15, min(0.85, float(v)))
             else:
+                _one_of(v, GAME_MODES, "way to show the game")
                 if v != lay.get("game_mode"):
                     lay["region_mode_auto"] = False
                 lay["game_mode"] = v
             projmod.refresh_boxes(p)
         elif k == "face_box":
-            lay["face_box"] = [int(round(x)) for x in v]
+            lay["face_box"] = _a_box(v, p)
             lay["face_manual"] = True
             lay["face_follow"] = False
         elif k == "game_box":
-            lay["game_box"] = [int(round(x)) for x in v]
+            lay["game_box"] = _a_box(v, p)
             lay["game_manual"] = True
         elif k == "cover_rect":
-            p["cover_rect"] = [int(round(x)) for x in v]
+            p["cover_rect"] = _a_box(v, p)
         elif k == "chat_on":          # None = as the clip's look says
             lay["chat_on"] = None if v is None else bool(v)
         elif k == "chat_box":
-            lay["chat_box"] = clamp_box(v, p["info"]["width"], p["info"]["height"])
+            lay["chat_box"] = _a_box(v, p)
             lay["chat_manual"] = True
         elif k == "chat_place":       # [x, y, w] of its centre and width as shares of the reel, or None = automatic
             lay["chat_place"] = [round(min(1.0, max(0.0, float(x))), 4) for x in v[:3]] if v else None
@@ -567,8 +622,10 @@ def edit_set(app, pid, ch):
         elif k == "cover_old_captions":
             p["cover_old_captions"] = bool(v)
             projmod.refresh_boxes(p)
-        elif k in ("style_id", "caption_pos"):
-            p[k] = v
+        elif k == "style_id":
+            p[k] = _one_of(v, [x["id"] for x in app.styles], "caption style")
+        elif k == "caption_pos":
+            p[k] = _one_of(v, [*CAPTION_POSITIONS, "cover"], "caption spot")
         elif k == "captions_on":
             p[k] = bool(v)
         elif k == "trim":
@@ -580,8 +637,12 @@ def edit_set(app, pid, ch):
                 if b >= dur - 0.02:
                     b = None
             p["trim"] = [round(a, 2), round(b, 2) if b else None]
-        elif k in ("hook_text", "hook_style", "tight", "cut_pauses"):
-            ed[k] = v.strip() if isinstance(v, str) else bool(v) if k in ("tight", "cut_pauses") else v
+        elif k == "hook_text":
+            ed[k] = str(v or "").strip()
+        elif k == "hook_style":
+            ed[k] = _one_of(v, HOOK_STYLES, "title look")
+        elif k in ("tight", "cut_pauses"):
+            ed[k] = bool(v)
         elif k == "hook_dur":
             ed[k] = max(0.8, min(8.0, float(v)))
         elif k == "pause":
@@ -589,7 +650,13 @@ def edit_set(app, pid, ch):
         elif k == "speed":
             ed[k] = max(0.5, min(2.0, float(v)))
         elif k == "cold_open":
-            ed[k] = [float(v[0]), float(v[1])] if v else None
+            if v:
+                dur = float(p["info"]["duration"])
+                a, b = max(0.0, float(v[0])), min(dur, float(v[1]))
+                if b - a < 0.4:
+                    raise ValueError("The bit that plays first has to be at least half a second, inside the clip.")
+                v = [round(a, 3), round(b, 3)]
+            ed[k] = v or None
         elif k in ("title", "caption_text"):
             p[k] = (v or "").strip()
         elif k == "hashtags":
@@ -612,10 +679,7 @@ def edit_set(app, pid, ch):
             _edit_timeline(p, ed, k, v)
         else:
             raise ValueError(f"can't change {k} here")
-    app.project_changed(pid)
-    if analyse:
-        app.analyse(pid)
-    return edit_state(app, pid)
+    return analyse
 
 
 def _spread(text, s, e, like):
@@ -782,13 +846,14 @@ def apply_next(app, pid, n, parts, boxes=True):
             lay["auto"] = False
             p["layout_locked"] = True
             if boxes and same:      # same stream layout: the facecam and game are in the same places
-                for key in ("face_box", "game_box"):
-                    if sl.get(key):
-                        lay[key] = list(sl[key])
                 lay["face_manual"] = bool(sl.get("face_manual"))
                 lay["game_manual"] = bool(sl.get("game_manual"))
                 lay["face_follow"] = bool(sl.get("face_follow")) and bool(lay.get("face_track"))
             projmod.refresh_boxes(p)
+            if boxes and same:      # (after the refresh, which reshapes boxes: these are to be exactly as drawn)
+                for key in ("face_box", "game_box"):
+                    if sl.get(key):
+                        lay[key] = list(sl[key])
         if "chat" in parts:      # on / off (or automatic), its place, and a box drawn by hand on a same-size clip
             lay, sl = p["layout"], src["layout"]
             lay["chat_on"] = sl.get("chat_on")
@@ -820,6 +885,7 @@ def _write_text(app, pid, bridge):
     from .. import ai_text
     p = app.projects[pid]
     AI_NOTES[pid] = "Writing…"
+    was = {k: p.get(k) or "" for k in ("title", "caption_text", "hashtags")}
     style = app.settings.get("post_style") or ai_text.DEFAULT_PRESET
     custom = app.settings.get("post_prompt") or ""
 
@@ -827,11 +893,14 @@ def _write_text(app, pid, bridge):
         res, who = ai_text.write(p, style, custom)
 
         def done():
+            if pid not in app.projects:
+                AI_NOTES.pop(pid, None)
+                return
             AI_NOTES[pid] = (f"Written by {who} - change anything you like." if who else
                              "The AI didn't answer, so this is a simple suggestion from the clip.")
             p["ai_text_done"] = True
-            edit_set(app, pid, {"title": res.get("title", ""), "caption_text": res.get("caption", ""),
-                                "hashtags": res.get("hashtags", "")})
+            new = {"title": res.get("title", ""), "caption_text": res.get("caption", ""), "hashtags": res.get("hashtags", "")}
+            edit_set(app, pid, {k: v for k, v in new.items() if (p.get(k) or "") == was[k]})    # not over what you typed since
             bridge.bump()
         app.jobs.call(done)
 
@@ -964,7 +1033,7 @@ def tts_state(app, since=0):
             mins = int((until - now) / 60) + 1
             short = f"{mins} min left" if mins < 60 else f"{mins // 60} h {mins % 60:02d} min left"
         viewers.append({"user": user, "display": vi.get("display") or user, "voice": key if key in d["pack"] else "",
-                        "status": st, "short_mute": short, "volume": int(vi.get("volume", 100) or 100),
+                        "status": st, "short_mute": short, "volume": int(100 if vi.get("volume") is None else vi["volume"]),
                         "badges": vi.get("badges") or [] if t.s.get("show_badges", True) else [],
                         "trusted": user in (d.get("trusted") or []),
                         "exclusive": bool(key and t.owners(key) and user in t.owners(key)),
@@ -1024,18 +1093,23 @@ def _viewer_action(t, name, a):
             raise ValueError("That isn't a viewers' voices export - copy it again with Copy")
         if not isinstance(data, dict) or "voices" not in data:
             raise ValueError("That isn't a viewers' voices export")
-        replace = a.get("mode") == "replace"
-        voices = {str(u).lower(): v for u, v in (data.get("voices") or {}).items() if v in d["pack"]}
-        missing = sorted({v for v in (data.get("voices") or {}).values() if v not in d["pack"]})
-        if replace:
+        try:               # all of it read before anything here is changed
+            every = {str(u).lower(): str(v) for u, v in (data["voices"] or {}).items()}
+            flags = {k: {str(u).lower() for u in list(data.get(k) or [])} for k in ("locked", "muted", "trusted")}
+            volume = {str(u).lower(): max(0, min(200, int(v))) for u, v in (data.get("volume") or {}).items()}
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("That isn't a viewers' voices export")
+        voices = {u: v for u, v in every.items() if v in d["pack"]}
+        missing = sorted({v for v in every.values() if v not in d["pack"]})
+        if a.get("mode") == "replace":
             d["users"] = {}
             for k in ("locked", "muted", "trusted"):
                 d[k] = []
         d["users"].update(voices)
         for k in ("locked", "muted", "trusted"):
-            d[k] = sorted(set(d.get(k) or []) | {str(u).lower() for u in data.get(k) or []})
-        for u, v in (data.get("volume") or {}).items():
-            t.vinfo(str(u).lower())["volume"] = max(0, min(200, int(v)))
+            d[k] = sorted(set(d.get(k) or []) | flags[k])
+        for u, v in volume.items():
+            t.vinfo(u)["volume"] = v
         t.save()
         t.refresh_viewers()
         return {"added": len(voices), "missing": missing}
@@ -1052,7 +1126,7 @@ def _viewer_action(t, name, a):
             t.log(f"🔇 {user} is muted " + ("for this stream" if mins < 0 else
                                            f"for {mins} min" if mins < 60 else f"for {mins // 60} h"), "sys")
     elif name == "tts.v.volume":
-        v = max(0, min(200, int(a.get("v") or 100)))
+        v = max(0, min(200, int(100 if a.get("v") is None else a["v"])))
         if v == 100:
             vi.pop("volume", None)
         else:
@@ -1225,11 +1299,10 @@ def _upload_stats(app):
         return None
 
 
-def ask_save(app, title, name, ext, start_dir=""):
-    """The Windows "Save as" box, in front of the window. Chimpanzee's window is another program, so a box owned by the
-    hidden classic window opened behind it (it looked like nothing happened). A see-through always-on-top owner fixes it."""
+def front_owner(app):
+    """What a Windows file box belongs to, so it opens in front. Chimpanzee's window is another program, so a box owned by
+    the hidden classic window opened behind it (it looked like nothing happened). A see-through always-on-top owner fixes it."""
     import tkinter as tk
-    from tkinter import filedialog
     owner = tk.Toplevel(app.root)
     try:
         owner.overrideredirect(True)
@@ -1243,6 +1316,13 @@ def ask_save(app, title, name, ext, start_dir=""):
         owner.update_idletasks()
     except Exception:
         pass
+    return owner
+
+
+def ask_save(app, title, name, ext, start_dir=""):
+    """The Windows "Save as" box, in front of the window."""
+    from tkinter import filedialog
+    owner = front_owner(app)
     if not start_dir or not os.path.isdir(start_dir):
         home = os.path.expanduser("~")
         start_dir = next((d for d in (os.path.join(home, "Documents"), os.path.join(home, "Desktop"), home)
@@ -1253,10 +1333,6 @@ def ask_save(app, title, name, ext, start_dir=""):
                                             filetypes=[(ext.upper().strip(".") + " file", "*" + ext), ("All files", "*.*")]) or ""
     finally:
         owner.destroy()
-
-
-# Save-as boxes wait for the user, so their actions get longer than the usual 60 s
-WAITS_FOR_USER = {"save.text"}
 
 
 def popup(app, fn):
@@ -1398,6 +1474,15 @@ def do_action(app, name, a, s_bridge=None):
     if name == "clip.captions" and p:
         app.transcribe(pid, then_render=True)
         return True
+    if name in ("posts.retry", "posts.cancel", "posts.is_up") and p:
+        i = None if a.get("i") is None else int(a["i"])
+        if name == "posts.retry":
+            app.retry_posts(pid, i, unsure=bool(a.get("unsure")) and i is not None)
+        elif name == "posts.cancel":
+            app.cancel_scheduled(pid, i)
+        elif i is not None:
+            app.post_is_up(pid, i)
+        return project_row(app, p)["posts"]
     if name == "clip.remove":
         ids = [x for x in (a.get("pids") or [pid]) if x in app.projects]
         app.remove_clips(ids)
@@ -1427,13 +1512,11 @@ def do_action(app, name, a, s_bridge=None):
     if name == "jobs.cancel":
         for j in app.jobs.active():
             if j.id == a.get("id"):
-                j.cancel.cancel()
+                app.jobs.cancel(j)
         return True
     if name == "jobs.cancel_lane":
         for j in app.jobs.active(lane=a.get("lane")):
-            j.cancel.cancel()
-            if j.status == "queued":
-                j.status = "cancelled"
+            app.jobs.cancel(j)
         return True
     if name == "look.save":
         from .. import presets
@@ -1626,7 +1709,7 @@ def do_action(app, name, a, s_bridge=None):
             app.settings.set("post_prompt", a["prompt"])
         return {"style": app.settings.get("post_style") or ai_text.DEFAULT_PRESET,
                 "prompt": app.settings.get("post_prompt") or "",
-                "presets": [[k, v[0], v[1]] for k, v in ai_text.PRESETS.items()]}
+                "presets": [[k, v[0], v[1]] for k, v in ai_text.PRESETS.items()], "ai": ai_text.service()}
     if name == "edit.write" and p:
         _write_text(app, pid, s_bridge)
         return True
@@ -1729,6 +1812,8 @@ def do_action(app, name, a, s_bridge=None):
     if name == "account.remove":
         acc = _account(app, a["id"])
         from ..upload import browser as ub
+        if ub.in_use(acc["id"]):
+            raise ValueError("Chimpanzee is using this account's browser right now. Try again when it's done.")
         ub.BrowserSession(acc).close()
         ub.delete_profile(acc)
         app.accounts.remove(acc)
@@ -1868,7 +1953,7 @@ class Server:
             pass
         roots += [Path(str(x.get("source"))).parent for x in self.app.projects.values() if x.get("source")]
         rs = str(rp).lower()
-        return any(rs.startswith(str(Path(r).resolve()).lower()) for r in roots if r) and rp.is_file()
+        return any(rs.startswith(str(Path(r).resolve()).lower().rstrip("\\/") + os.sep) for r in roots if r) and rp.is_file()
 
     def start(self, port=0):
         srv = self
@@ -1876,8 +1961,11 @@ class Server:
         class H(Handler):
             server_ref = srv
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), H)
-        self.httpd.daemon_threads = True
+        class S(ThreadingHTTPServer):
+            request_queue_size = 128      # (5 as it comes: a page asking for many things at once had some dropped)
+            daemon_threads = True
+
+        self.httpd = S(("127.0.0.1", port), H)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         threading.Thread(target=self._prewarm, args=(H,), daemon=True).start()
@@ -1961,7 +2049,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self):
         n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n else {}
+        def no(x):                       # NaN and Infinity: a clip saved with one can't be shown by the page again
+            raise ValueError(f"{x} isn't a number")
+        return json.loads(self.rfile.read(n).decode("utf-8") or "{}", parse_constant=no) if n else {}
 
     # -------------------------------------------------------------- routes
     def do_HEAD(self):
@@ -1989,7 +2079,7 @@ class Handler(BaseHTTPRequestHandler):
                               {"Cache-Control": "max-age=86400"})
         if path.startswith("/ui/"):
             f = (UI_DIR / path[4:]).resolve()
-            if not str(f).startswith(str(UI_DIR.resolve())) or not f.is_file():
+            if not f.is_relative_to(UI_DIR.resolve()) or not f.is_file():
                 return self._send(404, "not found", "text/plain")
             ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
             if f.suffix == ".js":
@@ -2158,7 +2248,7 @@ class Handler(BaseHTTPRequestHandler):
                     with links_to_window() as links:
                         r = do_action(s.app, body.get("action", ""), body.get("args") or {}, s.bridge)
                     return r, list(links)
-                res, links = s.bridge.call(run, timeout=1800 if body.get("action") in WAITS_FOR_USER else 60)
+                res, links = s.bridge.call(run)
                 s.bridge.bump()
                 return self._send(200, {"ok": True, "result": res, **({"open": links} if links else {})})
             if u.path == "/api/quit":
@@ -2181,7 +2271,7 @@ class Handler(BaseHTTPRequestHandler):
         code = 200
         if rng:
             m = re.match(r"bytes=(\d*)-(\d*)", rng)
-            if m:
+            if m and (m.group(1) or m.group(2)):
                 if m.group(1):
                     start = int(m.group(1))
                     end = int(m.group(2)) if m.group(2) else size - 1
@@ -2189,6 +2279,8 @@ class Handler(BaseHTTPRequestHandler):
                     start = max(0, size - int(m.group(2)))
                 end = min(end, size - 1)
                 code = 206
+                if start > end:
+                    return self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
         length = end - start + 1
         self.send_response(code)
         self.send_header("Content-Type", ctype)

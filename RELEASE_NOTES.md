@@ -8,6 +8,46 @@
 
 **New in this version**
 
+**Posting**
+- **The right video goes up.** Two clips with the same title used to share one file, so one clip's video could be posted for the other. Every clip now has its own file.
+- **Its posts:** Home has a **Posts** button on clips with something left to do. Try a failed post again, cancel one that's waiting for its time, or say it's up when the site didn't confirm it.
+- Checking stats no longer closes a browser that's in the middle of posting; the two take turns.
+- A post only counts as up when the site says so. An Instagram window closed too early used to count as shared.
+- Closing Chimpanzee half way, cancelling, a failed face search or an AI that doesn't answer no longer leaves a clip stuck.
+- Review never posts a clip again when an earlier post couldn't be confirmed.
+- A TikTok caption with several lines no longer glues the words around each new line together.
+
+**A/B tests**
+- Versions still waiting when you close Chimpanzee keep their own title and video, and go up public when it's opened again.
+- One version failing no longer locks the upload: **Make it again**, or post the others.
+- The winner is only picked from numbers every version has, and a post is only given a link that's certainly its own.
+
+**Chat TTS**
+- Blocked words, mutes and ignored viewers also count for donations, cheers and subs.
+- Short blocked words only match whole words, so "ass" doesn't block "class". Use * for any letters: *word*.
+- Reconnects within seconds after a drop, however long you've been live. A viewer turned down to 0 is silent (they used to play at full volume).
+
+**Titles and captions by AI**
+- Use your own free Gemini key: **Editor → Post**. Without one the free AI is tried, and Chimpanzee tells you when it didn't answer.
+
+**Also fixed**
+- "Apply to the next clips" copies your face and game frames exactly as you drew them.
+- Highlights and side-by-side videos are made even when a chat message or a name has a % in it.
+- A frame can't end up outside the picture any more, which stopped the reel from being made.
+- Find the best listens again to a stream that was still live the first time. A longer cut of the same moment is really longer.
+- Two highlights videos with the same title no longer replace each other. Clip lists longer than 100 are read in full.
+- Two cuts from the same place in a recording no longer replace each other, which could change the video of a clip you already had.
+- **Stop** also works while waiting for another job on the same stream, and stopping no longer leaves half a file, or a stream saved without its chat.
+- Chat lines read out in very busy moments are found for captions. They used to end at the first packed second.
+- Renaming a voice to a name you already use says so. It used to replace the other voice.
+- Emptying a number box in Chat TTS settings no longer stops every later change from being saved.
+- A page asking for a lot at once on a busy PC no longer loses some of it.
+- A vertical clip with no face found isn't stretched in the face half any more.
+- Old working files are cleaned up by themselves. Your clips and reels are never touched.
+- File boxes open in front of the window, questions can wait longer than a minute, and Chimpanzee no longer keeps reopening a window that can't start.
+
+**Earlier (1.32.8)**
+
 - **Chat TTS → Live → Try it reads the whole message**, however long. It used to be cut off at the **Longest message** setting (200 characters by default). Real chat messages are still cut off at that setting. The online, Windows and other voices are given more time for very long messages so they don't give up halfway.
 
 **Earlier (1.32.7)**

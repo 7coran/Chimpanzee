@@ -157,7 +157,12 @@ def use_look(project, letter):
     pr = presets.get(letter)
     if not pr:
         return False
+    lt = project.pop("look_trim", None)
+    if lt and list(project.get("trim") or []) == lt["set"]:     # the last look's "longest reel" cut goes with it
+        project["trim"] = lt["was"]
     ch = changes_for({"preset": letter, "platform": (pr.get("sites") or ["youtube"])[0]}, project)
+    if ch.get("trim"):
+        project["look_trim"] = {"set": list(ch["trim"]), "was": list(project.get("trim") or [0.0, None])}
     for key, val in ch.items():
         if "." in key:
             top, sub = key.split(".", 1)
@@ -253,7 +258,7 @@ def render_key(project, changes):
     keys = ("layout", "trim", "style_id", "style_overrides", "caption_pos", "captions_on", "edit",
             "cover_old_captions", "cover_rect")
     d = {k: p.get(k) for k in keys}
-    for k in ("chat_window", "chat_theme", "stream_chat"):    # only when set, so older fingerprints stay the same
+    for k in ("chat_window", "chat_theme", "stream_chat", "sound_tags", "speaker_tint"):    # only when set, so older fingerprints stay the same
         if p.get(k) is not None:
             d[k] = p[k]
     blob = json.dumps(d, sort_keys=True, default=str)

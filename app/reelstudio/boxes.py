@@ -3,6 +3,7 @@ found - and quick ways to pick one or swap the two, for Review. Picking works th
 (face_index / game_region / manual boxes), so Edit shows the same choice afterwards."""
 import json
 import os
+import re
 import time
 
 from . import chat as chatmod, face as facemod, project as projmod
@@ -133,14 +134,14 @@ def choose(p, which, key):
     lay = p["layout"]
     lay.pop("swap_back", None)
     if which == "face":
-        if key == "hand" or not str(key).startswith("f"):
+        if not re.fullmatch(r"f\d", str(key)):
             return False
         if lay["type"] == "gameplay_only":
             lay["type"] = "split_top"
         lay["face_index"] = int(key[1:])
         lay["face_manual"] = False
     elif which == "game":
-        if key == "hand":
+        if not re.fullmatch(r"auto|r\d+", str(key)):
             return False
         if lay["type"] in ("gameplay_only", "cam_only"):
             lay["type"] = "split_top"

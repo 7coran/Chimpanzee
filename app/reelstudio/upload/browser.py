@@ -4,15 +4,17 @@ Each account gets its own Edge/Chrome profile folder. The browser is started as 
 normal program (so Google/TikTok/Instagram/Facebook see an ordinary browser and
 you sign in the usual way), with a local debugging port that Chimpanzee connects
 to with Playwright to fill in the upload pages."""
+import contextlib
 import os
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
 
 from .. import paths
-from ..util import load_json, log, save_json
+from ..util import Cancelled, load_json, log, save_json
 
 PLATFORMS = {
     "youtube": {"name": "YouTube Shorts", "login": "https://accounts.google.com/ServiceLogin?service=youtube"
@@ -106,6 +108,59 @@ def profile_running(d):
         except OSError:
             return True
     return (d / "SingletonLock").is_symlink() or (d / "SingletonLock").exists()
+
+
+class BrowserBusy(RuntimeError):
+    pass
+
+
+# One thing at a time per account's browser: posting, reading its numbers and checking its sign-in share one browser
+# window, and whoever closed it first pulled it out from under the others. Posting goes first: `wanted` tells a stats
+# check to stop after the post it's on.
+_turns = {}            # account id -> Lock
+_waiting = {}          # account id -> how many posts are waiting for it
+_turns_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def hold(account, timeout=None, cancel=None, posting=False, on_wait=None):
+    """This account's browser, to yourself. timeout: seconds to wait (None = as long as it takes)."""
+    aid = account["id"]
+    with _turns_lock:
+        lock = _turns.setdefault(aid, threading.Lock())
+        if posting:
+            _waiting[aid] = _waiting.get(aid, 0) + 1
+    got = False
+    try:
+        end = None if timeout is None else time.time() + timeout
+        got = lock.acquire(blocking=False)
+        while not got:
+            if on_wait:
+                on_wait()
+                on_wait = None
+            if cancel and cancel.cancelled:
+                raise Cancelled()
+            if end is not None and time.time() >= end:
+                raise BrowserBusy(f"{account.get('label') or 'This account'}'s browser is being used by something else")
+            got = lock.acquire(timeout=0.3)
+    finally:
+        if posting:
+            with _turns_lock:
+                _waiting[aid] -= 1
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def wanted(account_id):
+    """A post is waiting for this account's browser."""
+    return _waiting.get(account_id, 0) > 0
+
+
+def in_use(account_id):
+    lock = _turns.get(account_id)
+    return bool(lock and lock.locked())
 
 
 class BrowserSession:
@@ -255,6 +310,11 @@ def _cdp_call(ws_url, method):
 def check_signed_in(account, browser_pref="auto"):
     """Open the account's browser in the background briefly and look for the
     platform's session cookie."""
+    with hold(account, timeout=90):
+        return _check_signed_in(account, browser_pref)
+
+
+def _check_signed_in(account, browser_pref):
     from playwright.sync_api import sync_playwright
     sess = BrowserSession(account, browser_pref)
     was_open = sess.is_open()

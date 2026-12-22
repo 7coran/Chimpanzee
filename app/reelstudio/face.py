@@ -439,7 +439,7 @@ def face_crop(analysis, aspect, sw, sh, face_index=0, tightness=1.0):
     # no overlay border found
     if aspect < 0.8:
         # tall panel (facecam-only reel): use the full height, centred on the face
-        h = sh / max(1.0, tightness)
+        h = min(sh / max(1.0, tightness), sw / aspect)
         w = h * aspect
         return clamp_box([fcx - w / 2, (sh - h) / 2, w, h], sw, sh)
     # head-and-shoulders framing around the face
@@ -474,6 +474,6 @@ def track_path(analysis, aspect, sw, sh, face_index=0, tightness=1.0):
 
 def placeholder_face_box(aspect, sw, sh):
     """Where to put the face box when nothing was detected (user drags it)."""
-    h = sh * 0.3
+    h = min(sh * 0.3, sw / aspect)          # (a wide panel on a vertical clip: the shape matters most)
     w = h * aspect
     return clamp_box([sw * 0.02, sh * 0.68 - h * 0.5, w, h], sw, sh)

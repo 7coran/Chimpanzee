@@ -131,6 +131,24 @@ def _type_into(page, loc, text, clear=True):
             page.keyboard.insert_text(line)
 
 
+def _final_click(meta, loc):
+    """The click that puts it up. From here on "it failed" can't be said for sure any more (see post)."""
+    loc.click()
+    meta["_state"]["clicked"] = True
+
+
+def _must_finish(page, loc, timeout, cancel, status, what):
+    if not _wait_enabled(page, loc, timeout, cancel, status, what):
+        raise RuntimeError(f"The {what} still hadn't finished after {round(timeout / 60)} minutes, so it wasn't posted.")
+
+
+def _reviewed(r, url=""):
+    """How a post you finish yourself went. The window closed before the site said anything = not sure."""
+    ok = r in ("text", "user")
+    return PostResult(ok, url, "Posted" if ok else "Window closed before it was confirmed" if r == "closed"
+                      else "Not confirmed")
+
+
 def _shot(page, platform):
     try:
         SHOT_DIR.mkdir(parents=True, exist_ok=True)
@@ -374,7 +392,7 @@ def _youtube(page, video, meta, review, status, cancel, user_done):
                           20, cancel)
     if not done:
         raise RuntimeError("Couldn't find YouTube's Publish button.")
-    _wait_enabled(page, done, 1800, cancel, status, "YouTube upload")
+    _must_finish(page, done, 1800, cancel, status, "YouTube upload")
     if not review:
         _youtube_uploaded(page, 3600, cancel, status)
     meta.get("_arm", lambda: None)()
@@ -382,7 +400,7 @@ def _youtube(page, video, meta, review, status, cancel, user_done):
         status("Everything's filled in — check the YouTube window and click Publish there.")
         done.scroll_into_view_if_needed()
         r = _wait_for_text(page, [r"Video published", r"Video saved", r"Short published"], 3600, cancel, user_done)
-        return PostResult(r in ("text", "user"), url, "Posted" if r else "Not confirmed")
+        return _reviewed(r, url)
     try:
         label = (done.inner_text() or "").strip().lower()
     except Exception:
@@ -391,7 +409,7 @@ def _youtube(page, video, meta, review, status, cancel, user_done):
         raise RuntimeError("YouTube's button says Save, not Publish - Public didn't take, so it wasn't published "
                            "(it would only have been kept as a draft).")
     status("Publishing…")
-    done.click()
+    _final_click(meta, done)
     ok = _confirm(page, [r"Video published", r"Short published"] + ([r"Video saved"] if vis != "PUBLIC" else []),
                   180, cancel, again=done, extra=(r"^Publish( anyway)?$",))
     return PostResult(ok, url, "Published" if ok else "YouTube didn't say it was published - check the window")
@@ -420,6 +438,11 @@ def _tiktok(page, video, meta, review, status, cancel, user_done):
     for part in re.split(r"(\s+)", cap):
         if not part:
             continue
+        if "\n" in part:                 # a new line typed as text is dropped, which glues two words together
+            page.keyboard.insert_text(" ")       # (ends a hashtag first, so no suggestion is picked)
+            for _ in range(part.count("\n")):
+                page.keyboard.press("Shift+Enter")
+            continue
         page.keyboard.insert_text(part)
         if part.startswith("#"):
             page.wait_for_timeout(700)   # let the hashtag suggestion appear, then carry on typing
@@ -428,16 +451,16 @@ def _tiktok(page, video, meta, review, status, cancel, user_done):
                                  lambda p: p.get_by_role("button", name=re.compile("^Post$", re.I))], 60, cancel)
     if not post:
         raise RuntimeError("Couldn't find TikTok's Post button.")
-    _wait_enabled(page, post, 1800, cancel, status, "TikTok upload")
+    _must_finish(page, post, 1800, cancel, status, "TikTok upload")
     meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the TikTok window and click Post there.")
         post.scroll_into_view_if_needed()
         r = _wait_for_text(page, [r"Your video (has been|is being) (uploaded|posted)", r"Manage your posts",
                                   r"Video published"], 3600, cancel, user_done)
-        return PostResult(r in ("text", "user"), "", "Posted" if r else "Not confirmed")
+        return _reviewed(r)
     status("Posting…")
-    post.click()
+    _final_click(meta, post)
     # TikTok can ask again ("Post now?", "Continue to post?") - if nobody answers and the window closes,
     # it keeps the video as a draft. So answer it, and only call it posted once TikTok says so.
     ok = _confirm(page, [r"Your video (has been|is being) (uploaded|posted)", r"Manage your posts", r"Video published",
@@ -522,13 +545,12 @@ def _instagram(page, video, meta, review, status, cancel, user_done):
         status("Everything's filled in — check the Instagram window and click Share there.")
         r = _wait_for_text(page, [r"(reel|post) has been shared", r"Reel shared", r"Your reel has been shared"],
                            3600, cancel, user_done)
-        return PostResult(r in ("text", "user"), "", "Posted" if r else "Not confirmed")
+        return _reviewed(r)
     status("Sharing…")
-    share.click()
+    _final_click(meta, share)
     r = _wait_for_text(page, [r"(reel|post) has been shared", r"Reel shared"], 900, cancel)
-    if not r:
-        raise RuntimeError("Instagram didn't confirm the reel was shared.")
-    return PostResult(True, "", "Shared")
+    ok = r == "text"           # "closed": the window went before Instagram said so
+    return PostResult(ok, "", "Shared" if ok else "Instagram didn't say it was shared - check the window")
 
 
 # ------------------------------------------------------------------ Facebook
@@ -546,7 +568,7 @@ def _facebook(page, video, meta, review, status, cancel, user_done):
         nxt = _first_visible(page, [lambda p: p.get_by_role("button", name=re.compile("^Next$", re.I))], 120, cancel)
         if not nxt:
             break
-        _wait_enabled(page, nxt, 600, cancel, status, "Facebook upload")
+        _must_finish(page, nxt, 600, cancel, status, "Facebook upload")
         nxt.click()
         page.wait_for_timeout(2000)
     box = _first_visible(page, ["div[role='textbox'][contenteditable='true']"], 30, cancel)
@@ -556,16 +578,16 @@ def _facebook(page, video, meta, review, status, cancel, user_done):
                          60, cancel)
     if not pub:
         raise RuntimeError("Couldn't find Facebook's Publish button.")
-    _wait_enabled(page, pub, 1200, cancel, status, "Facebook upload")
+    _must_finish(page, pub, 1200, cancel, status, "Facebook upload")
     meta.get("_arm", lambda: None)()
     if review:
         status("Everything's filled in — check the Facebook window and click Publish there.")
         r = _wait_for_text(page, [r"reel (is|has been) (published|shared|posted)", r"Your reel is live"], 3600,
                            cancel, user_done)
-        return PostResult(r in ("text", "user"), "", "Posted" if r else "Not confirmed")
+        return _reviewed(r)
     status("Publishing…")
     at = page.url
-    pub.click()
+    _final_click(meta, pub)
     ok = _confirm(page, [r"reel (is|has been) (published|shared|posted)", r"Your reel is live", r"Reel published"],
                   300, cancel, again=pub, extra=(r"^Publish now$", r"^Publish anyway$", r"^Continue$"),
                   left=lambda pg: "/reels/create" in at and "/reels/create" not in pg.url)
@@ -602,7 +624,8 @@ def post(account, video, meta, settings, review=True, status=None, cancel=None, 
         page = ctx.new_page()
         page.set_default_timeout(30000)
         catcher = Catcher(page, platform)
-        meta = dict(meta, _arm=catcher.arm)
+        state = {"clicked": False}
+        meta = dict(meta, _arm=catcher.arm, _state=state)
         try:
             res = POSTERS[platform](page, Path(video), meta, review, status, cancel, user_done or threading.Event())
             if res.ok and not res.url:
@@ -610,9 +633,16 @@ def post(account, video, meta, settings, review=True, status=None, cancel=None, 
                 res.url = catcher.url()
             log.info("Posted %s to %s (%s): %s", video, platform, account["label"], res.message)
             return res
-        except (NotSignedIn, Cancelled):
+        except NotSignedIn:
+            raise
+        except Cancelled:
+            if state["clicked"]:          # stopped after the last click: it may well be up
+                return PostResult(False, "", "Stopped after it was sent - check whether it's up")
             raise
         except Exception as e:
+            if state["clicked"]:          # sent, then something went wrong: posting it again could post it twice
+                log.exception("Posting to %s: not sure it went up", platform)
+                return PostResult(False, "", f"It was sent, but then: {str(e)[:150]} - check whether it's up")
             shot = _shot(page, platform)
             log.exception("Posting to %s failed", platform)
             raise RuntimeError(f"{e}\n\nThe browser window is left open so you can finish by hand."

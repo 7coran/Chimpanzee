@@ -1,12 +1,16 @@
-"""Post text (title, caption, hashtags) for a clip, written by Gemini through Pollinations' free service -
-no key or sign-up. Three prompt styles to pick from, or your own prompt (which the AI can also write for you).
+"""Post text (title, caption, hashtags) for a clip, written by an AI: Google's Gemini with your own (free) key if
+you've put one in, otherwise Pollinations' free service, which needs none but isn't always there. Either way the
+clip's title, game and what was said in it are sent to that service. Three prompt styles to pick from, or your own prompt (which the AI can also write for you).
 If the AI doesn't answer, a simple suggestion is made from the clip itself."""
 import json
 import re
+import time
 import urllib.request
 
+from .util import log
+
 KEY_URL = "https://aistudio.google.com/apikey"
-MODELS = ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
+MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")   # first that answers
 
 
 def _spoken(project, limit=1800):
@@ -85,8 +89,46 @@ def _parse(text):
 MODELS_FREE = ("gemini", "openai")    # Gemini first; another free model if Gemini is busy
 
 
+_free = {"off_until": 0.0, "why": ""}      # the free service turned us away: not asked again for a while
+
+
+def own_key():
+    from . import paths
+    from .util import load_json
+    d = load_json(paths.SETTINGS_FILE, {})
+    return ((d.get("api_keys") or {}).get("gemini") or "").strip() if isinstance(d, dict) else ""
+
+
+def service():
+    """What the window says about it."""
+    key = bool(own_key())
+    return {"key": key, "key_url": KEY_URL, "to": "Google" if key else "pollinations.ai",
+            "problem": "" if key else _free["why"]}
+
+
 def _ask(prompt, json_mode=True, timeout=40):
+    """(the AI's answer, who answered): Gemini with your key, else the free service. RuntimeError if neither did."""
+    key, why = own_key(), ""
+    if key:
+        try:
+            return _gemini(prompt, key, json_mode, timeout), "Gemini"
+        except RuntimeError as e:
+            why = str(e)
+            log.info("Gemini with your key: %s", why)
+    if time.time() < _free["off_until"]:
+        raise RuntimeError(why or _free["why"])
+    try:
+        out = _ask_free(prompt, json_mode, timeout)
+        _free["why"] = ""
+        return out
+    except RuntimeError as e:
+        log.info("free AI: %s", e)
+        raise RuntimeError(why or str(e))
+
+
+def _ask_free(prompt, json_mode, timeout):
     """Pollinations' free AI (no key). Gemini, then a fallback model, then the simple GET form."""
+    import urllib.error
     import urllib.parse
     last = ""
     for model in MODELS_FREE:
@@ -99,6 +141,12 @@ def _ask(prompt, json_mode=True, timeout=40):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 d = json.loads(r.read().decode("utf-8"))
             return d["choices"][0]["message"]["content"], ("Gemini" if model == "gemini" else "a free AI")
+        except urllib.error.HTTPError as e:
+            last = f"{model}: {e}"
+            if e.code in (401, 402, 403):          # it wants a key now: asking again won't help
+                _free.update(off_until=time.time() + 1800, why="The free AI isn't letting anyone in without a key "
+                                                              "at the moment")
+                raise RuntimeError(_free["why"])
         except Exception as e:
             last = f"{model}: {e}"
     try:
@@ -109,6 +157,7 @@ def _ask(prompt, json_mode=True, timeout=40):
             return r.read().decode("utf-8"), "Gemini"
     except Exception as e:
         last = str(e)
+    _free["why"] = "The free AI didn't answer last time"
     raise RuntimeError(f"The free AI didn't answer ({last[:120]})")
 
 
@@ -119,7 +168,8 @@ def write(project, style=None, custom=""):
         return _parse(text), who
     except Exception:
         try:   # one more go - the free service is sometimes busy for a moment
-            import time
+            if time.time() < _free["off_until"]:
+                raise
             time.sleep(4)
             text, who = _ask(_prompt(project, style, custom))
             return _parse(text), who
@@ -143,32 +193,36 @@ def generate_free(project, timeout=40):
     return _parse(_ask(_prompt(project), timeout=timeout)[0])
 
 
-def generate(project, key, timeout=30):
-    """Ask Gemini for a title, caption and hashtags. Raises RuntimeError with a plain reason."""
-    prompt = _prompt(project)
-    body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
-                       "generationConfig": {"temperature": 0.9, "responseMimeType": "application/json"}}).encode()
+def _gemini(prompt, key, json_mode=True, timeout=30):
+    """Google's Gemini with your own key. Raises RuntimeError with a plain reason."""
+    import urllib.error
+    conf = {"temperature": 0.9}
+    if json_mode:
+        conf["responseMimeType"] = "application/json"
+    body = json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": conf}).encode()
     last = ""
     for model in MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                     data=body, headers={"Content-Type": "application/json", "x-goog-api-key": key})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = json.loads(r.read().decode("utf-8"))
+            return "".join(x.get("text") or "" for x in data["candidates"][0]["content"]["parts"])
         except urllib.error.HTTPError as e:
             msg = e.read().decode("utf-8", "replace")[:300]
-            if e.code in (400, 401, 403) and "API key" in msg:
-                raise RuntimeError("Google didn't accept the Gemini key. Check it in Settings → General.")
-            last = f"{e.code}: {msg}"
-            continue   # try an older model name
+            if e.code in (400, 401, 403) and "api key" in msg.lower():
+                raise RuntimeError("Google didn't accept the Gemini key - check it under Post text")
+            last = f"{e.code}: {msg}"           # that model isn't there (any more) or is full: the next one
+        except (KeyError, IndexError, TypeError, ValueError):
+            last = "its answer wasn't readable"
         except Exception as e:
             last = str(e)
-            continue
-        try:
-            return _parse(data["candidates"][0]["content"]["parts"][0]["text"])
-        except Exception:
-            last = "Gemini's answer wasn't readable."
     raise RuntimeError(f"Couldn't get an answer from Gemini ({last[:200]})")
+
+
+def generate(project, key, timeout=30):
+    """A title, caption and hashtags from Gemini (the classic editor)."""
+    return _parse(_gemini(_prompt(project), key, True, timeout))
 
 
 # ------------------------------------------------------------------ A/B titles
@@ -218,7 +272,8 @@ def title_variants(project, main, n, timeout=40):
                 got += [t for t in _local_titles(main, n) if not any(_same(t, x) for x in got)]
                 return got[:n], who
         except Exception:
+            if time.time() < _free["off_until"]:
+                break
             if attempt == 0:
-                import time
                 time.sleep(3)
     return _local_titles(main, n), ""

@@ -11,10 +11,10 @@ _ids = itertools.count(1)
 
 
 class Job:
-    def __init__(self, lane, title, fn, pid=None, on_done=None, on_error=None):
+    def __init__(self, lane, title, fn, pid=None, on_done=None, on_error=None, on_cancel=None):
         self.id = next(_ids)
         self.lane, self.title, self.fn, self.pid = lane, title, fn, pid
-        self.on_done, self.on_error = on_done, on_error
+        self.on_done, self.on_error, self.on_cancel = on_done, on_error, on_cancel
         self.progress, self.message, self.status = 0.0, "Waiting…", "queued"
         self.cancel = CancelToken()
         self.started = None      # when it began running (for "x s so far, about y left")
@@ -46,8 +46,9 @@ class JobManager:
                 threading.Thread(target=self._worker, args=(q,), daemon=True).start()
         self._pump()
 
-    def submit(self, lane, title, fn, pid=None, on_done=None, on_error=None):
-        job = Job(lane, title, fn, pid, on_done, on_error)
+    def submit(self, lane, title, fn, pid=None, on_done=None, on_error=None, on_cancel=None):
+        """Exactly one of on_done(job) / on_error(job, e) / on_cancel(job) is called when it's over."""
+        job = Job(lane, title, fn, pid, on_done, on_error, on_cancel)
         with self.lock:
             self.jobs.append(job)
         self.queues[lane].put(job)
@@ -65,18 +66,31 @@ class JobManager:
 
     def cancel_all(self, pid=None):
         for j in self.active(pid):
-            j.cancel.cancel()
-            if j.status == "queued":
-                j.status = "cancelled"
+            self.cancel(j)
+
+    def cancel(self, job):
+        """Stop a job: one that's waiting is over at once, a running one stops at its next check."""
+        job.cancel.cancel()
+        with self.lock:
+            waiting = job.status == "queued"
+            if waiting:
+                job.status = "cancelled"
+        if waiting:
+            self._cancelled(job)
+
+    def _cancelled(self, job):
+        job.message = "Cancelled"
+        if job.on_cancel:
+            self.call(job.on_cancel, job)
+        self.call(self.on_change, job)
 
     def _worker(self, q):
         while True:
             job = q.get()
-            if job.status == "cancelled" or job.cancel.cancelled:
-                job.status = "cancelled"
-                self.call(self.on_change, job)
-                continue
-            job.status = "running"
+            with self.lock:
+                if job.status != "queued":        # cancelled while it waited
+                    continue
+                job.status = "running"
             self.call(self.on_change, job)
 
             def progress(frac=None, msg=None, _job=job):
@@ -91,8 +105,14 @@ class JobManager:
                     self.call(job.on_done, job)
             except Cancelled:
                 job.status = "cancelled"
-                job.message = "Cancelled"
+                self._cancelled(job)
+                continue
             except Exception as e:
+                if job.cancel.cancelled:          # stopping it is what broke it: nothing to report
+                    job.status = "cancelled"
+                    log.info("Job %s cancelled (%s)", job.title, e)
+                    self._cancelled(job)
+                    continue
                 job.status = "failed"
                 job.error = str(e) or type(e).__name__
                 job.message = job.error.splitlines()[0][:200]

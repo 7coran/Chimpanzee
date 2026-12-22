@@ -66,9 +66,14 @@ def load_all():
         if isinstance(d, dict) and d.get("id"):
             # anything left "running" by a crash is reset
             st = d.setdefault("status", {})
-            for k in ("face", "captions", "render"):
-                if st.get(k) in ("running", "queued"):
-                    st[k] = "failed" if k != "face" else "pending"
+            busy = [k for k in ("face", "captions", "render") if st.get(k) in ("running", "queued")]
+            if "face" in busy:
+                st["face"] = "pending"
+            if "captions" in busy:         # not failed: just never finished
+                st["captions"] = "done" if d.get("transcript") else "none"
+            if "render" in busy:
+                st["render"] = "done" if d.get("output") and Path(d["output"]).exists() else "none"
+            d["interrupted"] = busy        # the app carries on with these (App._recover_posts), then clears it
             if not d.get("old_captions_v2"):  # 1.5: burned-in captions are no longer blurred or cropped out
                 d["cover_old_captions"] = False
                 d["old_captions_v2"] = True

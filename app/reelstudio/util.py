@@ -14,6 +14,7 @@ from . import paths
 
 log = logging.getLogger("reelstudio")
 _log_ready = False
+LOG_MAX = 8_000_000
 
 
 def setup_logging():
@@ -21,7 +22,13 @@ def setup_logging():
     if _log_ready:
         return
     paths.ensure_dirs()
-    handler = logging.FileHandler(paths.LOG_DIR / "reelstudio.log", encoding="utf-8")
+    f = paths.LOG_DIR / "reelstudio.log"
+    try:
+        if f.exists() and f.stat().st_size > LOG_MAX:       # keep the last one, start a new one
+            os.replace(f, f.with_name("reelstudio.old.log"))
+    except OSError:
+        pass                       # something has it open: carry on in the same file
+    handler = logging.FileHandler(f, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
     if sys.stderr and not getattr(sys, "frozen", False):
@@ -217,8 +224,10 @@ def safe_filename(name: str, limit=80) -> str:
             keep.append(ch)
         else:
             keep.append(" ")
-    out = " ".join("".join(keep).split()).strip(" .")
-    return (out or "clip")[:limit]
+    out = " ".join("".join(keep).split()).strip(" .")[:limit].strip(" .") or "clip"
+    if out.split(".")[0].strip().upper() in ("CON", "PRN", "AUX", "NUL", *(f"{d}{i}" for d in ("COM", "LPT") for i in range(1, 10))):
+        out = "_" + out              # names Windows keeps for itself
+    return out
 
 
 def now_stamp():

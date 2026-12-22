@@ -1,5 +1,6 @@
 """Caption styles in the new window: pick, change, duplicate, make one, import / export, use."""
 import copy
+import re
 import uuid
 
 
@@ -33,11 +34,15 @@ def action(app, name, a):
     from ..ui.tab_styles import FIELDS
     sid = a.get("id")
     st = next((s for s in app.styles if s["id"] == sid), None)
+    if not st and name in ("style.set", "style.dup", "style.delete", "style.default", "style.apply_all", "style.export"):
+        raise ValueError("That style isn't there any more")
     if name == "style.set":
         if not st or st.get("builtin"):
             raise ValueError("Built-in styles can't be changed - duplicate it first")
         key, v = a["key"], a["value"]
-        kind, extra = next((k, e) for kk, _l, k, e in FIELDS if kk == key)
+        kind, extra = next(((k, e) for kk, _l, k, e in FIELDS if kk == key), (None, None))
+        if not kind:
+            raise ValueError("not a style setting")
         if kind == "bool":
             st[key] = bool(v)
         elif kind == "int":
@@ -46,7 +51,12 @@ def action(app, name, a):
             if v in extra:
                 st[key] = v
         elif kind == "color":
+            if not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(v)):
+                raise ValueError("That isn't a colour")
             st[key] = str(v).upper()
+        elif kind == "choice":
+            if v in extra:
+                st[key] = v
         else:
             st[key] = str(v).strip() or st.get(key)
         save_user_styles(app.styles)

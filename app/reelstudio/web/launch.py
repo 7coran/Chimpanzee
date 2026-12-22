@@ -92,8 +92,13 @@ def start(app):
             tries["n"] += 1
             if tries["n"] == 1:
                 log.warning("new window closed straight away (code %s); trying it the plain way", code)
+                try:
+                    proc = launch(plain=True)
+                except OSError as e:
+                    log.warning("new window didn't start: %s", e)
+                    return classic()
                 dialogs_web.install(app)
-            return run(launch(plain=True))
+                return run(proc)
             log.warning("new window closed straight away again (code %s); giving up", code)
             return classic()
         running = [j for j in app.jobs.active() if j.status == "running"]

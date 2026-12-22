@@ -165,6 +165,8 @@ def source_frame(app, pid, t):
 def stream_action(app, name, a):
     if name == "rs.boxes":          # pick / next / prev / swap the face and gameplay boxes
         from .. import boxes
+        if a["pid"] not in app.projects:
+            raise ValueError("That clip is gone")
         boxes.apply(app, a["pid"], a.get("op", "pick"), a.get("which"), a.get("key"))
         return boxes_state(app, a["pid"])
     if name == "rs.remake":
@@ -208,7 +210,7 @@ def stream_action(app, name, a):
         n = 0
         for pid in pids:
             p = app.projects[pid]
-            if any(x.get("status") in ("posted", "scheduled", "queued", "posting") for x in p.get("posts") or []):
+            if any(x.get("status") in ("posted", "unconfirmed", "scheduled", "queued", "posting") for x in p.get("posts") or []):
                 continue
             p["autopost"] = {"accounts": [x["id"] for x in accs], "gap": int(gap or 0), "review": review,
                              "started": False}
@@ -349,7 +351,11 @@ def vod_open(app, vod, count=10):
         V["busy"] = False
         V["error"] = f"Reviewing the stream failed: {e}"
 
-    app.jobs.submit("analyse", f"Reviewing \"{vod['title'][:40]}\"", work, None, done, fail)
+    def cancelled(job):
+        V["busy"] = False
+        V["error"] = "Stopped - press Review again to go through it."
+
+    app.jobs.submit("analyse", f"Reviewing \"{vod['title'][:40]}\"", work, None, done, fail, cancelled)
 
 
 def _graph(r, n=1600):
@@ -437,8 +443,13 @@ def refind(app, vid, prev=None):
         if prev:
             V["knobs"]["best"] = prev
 
+    def cancelled(job):
+        V["busy"] = False
+        if prev:
+            V["knobs"]["best"] = prev
+
     what = f'about "{k["topic"][:30]}"' if k.get("topic") else LEN_NAMES.get(k.get("length"), "")
-    app.jobs.submit("analyse", f"Finding the best moments {what}".strip(), work, None, done, fail)
+    app.jobs.submit("analyse", f"Finding the best moments {what}".strip(), work, None, done, fail, cancelled)
 
 
 def vod_action(app, name, a, bridge):
@@ -451,6 +462,8 @@ def vod_action(app, name, a, bridge):
         raise ValueError("Open the stream again")
     key = a.get("key", "best")
     L = V["lists"].get(key, [])
+    if name in ("vod.tick", "vod.remove", "vod.move", "vod.fetch") and not 0 <= int(a["i"]) < len(L):
+        raise ValueError("The list has changed - try again")
     if name == "vod.knob" and key == "best":
         prev = dict(V["knobs"]["best"])
         V["knobs"]["best"].update(a.get("knobs") or {})
@@ -459,16 +472,21 @@ def vod_action(app, name, a, bridge):
         else:
             V["knobs"]["best"] = prev
     elif name == "vod.knob":
+        prev = dict(V["knobs"][key])
         V["knobs"][key].update(a.get("knobs") or {})
         r = V["review"]
         if r:
             k = V["knobs"][key]
-            if key == "laughs":
-                new = stream_review.find_laughs(r, threshold=float(k["thr"]), gap=float(k["gap"]), count=int(k["n"]),
-                                                before=float(k["before"]), after=float(k["after"]), source=k["src"])
-            else:
-                new = stream_review.rank_tts(r, window=float(k["win"]), count=int(k["n"]), query=k["q"],
-                                             threshold=float(k["thr"]))
+            try:
+                if key == "laughs":
+                    new = stream_review.find_laughs(r, threshold=float(k["thr"]), gap=float(k["gap"]), count=int(k["n"]),
+                                                    before=float(k["before"]), after=float(k["after"]), source=k["src"])
+                else:
+                    new = stream_review.rank_tts(r, window=float(k["win"]), count=int(k["n"]), query=k["q"],
+                                                 threshold=float(k["thr"]))
+            except (TypeError, ValueError):       # an emptied box: carry on with what was there
+                V["knobs"][key] = prev
+                raise ValueError("That needs a number")
             gone = {x["key"] for x in L if not x["use"]}
             V["lists"][key] = [dict(x, use=x["key"] not in gone) for x in new]
     elif name == "vod.tick":
@@ -563,12 +581,15 @@ def _fetch(app, V, items, bridge, join=False):
             V["joined"] = {"file": job.result, "parts": offs, "made": time.time()}
             V["joining"] = False
 
-    def fail(job, e):
+    def cancelled(job):
         for x in todo:
             x["fetching"] = False
         V["joining"] = False
+
+    def fail(job, e):
+        cancelled(job)
         app.error("Couldn't get that part of the stream", e)
 
     app.jobs.submit("import", f"Getting {len(items)} moment(s) to watch" if len(items) > 1 else
-                    f"Getting {stream_review.stamp(items[0]['start'])} to watch", work, None, done, fail)
+                    f"Getting {stream_review.stamp(items[0]['start'])} to watch", work, None, done, fail, cancelled)
     log.info("review: fetching %d section(s)", len(todo))

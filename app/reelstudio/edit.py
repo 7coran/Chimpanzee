@@ -57,11 +57,15 @@ def segments(project):
     rem = _ranges(ed.get("removed"))
     if rem:
         segs = subtract(segs, rem) or segs[:1]
-    if ed.get("cold_open"):
-        cs, ce = (float(v) for v in ed["cold_open"])
-        if ce - cs > 0.3:
-            segs = [(cs, ce)] + segs
-    return segs
+    return _cold(ed, rem) + segs
+
+
+def _cold(ed, rem):
+    """The preview played first, without any part that was deleted on the timeline."""
+    if not ed.get("cold_open"):
+        return []
+    cs, ce = (float(v) for v in ed["cold_open"])
+    return [x for x in (subtract([(cs, ce)], rem) if rem else [(cs, ce)]) if x[1] - x[0] > 0.3]
 
 
 def _ranges(v):
@@ -112,10 +116,10 @@ def pieces(project):
     ed = settings_of(project)
     segs = segments(project)
     cuts = sorted(float(x) for x in (ed.get("splits") or []))
-    co = ed.get("cold_open")
+    n_cold = len(_cold(ed, _ranges(ed.get("removed"))))
     out = []
     for i, (s, e) in enumerate(segs):
-        cold = bool(co) and i == 0 and abs(s - float(co[0])) < 1e-3
+        cold = i < n_cold
         pts = [s] + [c for c in cuts if s + 0.05 < c < e - 0.05] + [e]
         for a, b in zip(pts[:-1], pts[1:]):
             out.append({"s": round(a, 3), "e": round(b, 3), "cold": cold})
@@ -231,7 +235,12 @@ def find_highlight(project, length=2.6):
     skip = 30  # never pick the first 3 s: that's already the opening
     if len(score) <= skip + 5:
         return None
+    for a0, b0 in _ranges(settings_of(project).get("removed")):      # never a part you deleted
+        lo, hi = max(0, int((a0 - t0) * 10) - win), max(0, int((b0 - t0) * 10) + 1)
+        score[lo:hi] = -np.inf
     i = int(np.argmax(score[skip:])) + skip
+    if not np.isfinite(score[i]):
+        return None
     s, e = t0 + i / 10, t0 + (i + win) / 10
     words = [w for w in _words(project) if t0 <= float(w["s"]) < t1]
     if words:
