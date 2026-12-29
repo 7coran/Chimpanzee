@@ -1,5 +1,6 @@
-"""Newer offline voices, all run by sherpa-onnx on the CPU.
+"""Newer offline voices, run on the CPU: Phonon by ptts, the rest by sherpa-onnx.
 
+  Phonon      (2026)  41 very natural voices, 11 of them characters ~76 MB
   Supertonic  (2026)  10 natural voices, very fast              ~85 MB
   Kitten      (2025)   8 small expressive voices                ~27 MB
   Matcha      (2024)   1 clear voice (LJSpeech) + Vocos vocoder ~130 MB
@@ -16,12 +17,18 @@ import threading
 import urllib.request
 import wave
 
+from . import phonon_voices as ph
+
 SHERPA_PREFIX = "sherpa:"
 CLONE_PREFIX = "clone:"
 BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 
 F, M = "Female", "Male"
 MODELS = {
+    "phonon": {
+        "label": "Phonon", "type": "Offline (Phonon)", "archive": "phonon-31m-en", "mb": 76, "year": 2026,
+        "voices": ph.VOICES, "blurb": "very natural, quick, and leaves the graphics card free",
+    },
     "supertonic": {
         "label": "Supertonic", "type": "Offline (Supertonic)", "archive": "sherpa-onnx-supertonic-tts-int8-2026-03-06",
         "mb": 85, "year": 2026,
@@ -69,6 +76,20 @@ try:
 except Exception:
     so = None
     INSTALLED = False
+
+try:
+    if not ph.cpu_ok():
+        raise ImportError("Phonon needs a processor with AVX2")
+    import ptts
+    PHONON_INSTALLED = True
+except Exception:
+    ptts = None
+    PHONON_INSTALLED = False
+
+
+def installed(key):
+    """Is the engine that runs this model here? (key: a name in MODELS)"""
+    return PHONON_INSTALLED if key == "phonon" else INSTALLED
 
 
 def model_of(vid):
@@ -139,6 +160,20 @@ class SherpaVoices:
             info = MODELS[key]
             total = info["mb"] * 1_000_000
             got = 0
+            if key == "phonon":
+                d = self.model_dir(key)
+                os.makedirs(os.path.join(d, "voices"), exist_ok=True)
+                files = [(ph.MODEL_URL + f, f) for f in ph.MODEL_FILES]
+                files += [(f"{ph.VOICE_URL}{v[2]}.safetensors", os.path.join("voices", v[2] + ".safetensors"))
+                          for v in ph.VOICES]
+                for url, f in files:
+                    dest = os.path.join(d, f)
+                    if os.path.exists(dest):   # an earlier try got this one
+                        got += os.path.getsize(dest)
+                    else:
+                        got += self._fetch(url, dest, progress, got, total)
+                open(os.path.join(d, ".ok"), "w").close()
+                return
             extra = info.get("extra")
             if extra and not os.path.exists(os.path.join(self.folder, extra[1])):
                 got += self._fetch(BASE + extra[0], os.path.join(self.folder, extra[1]), progress, 0, total)
@@ -173,10 +208,15 @@ class SherpaVoices:
         """Library rows for every voice these engines have (downloaded or not)."""
         rows = []
         for key, info in MODELS.items():
-            for i, (name, gender) in enumerate(info["voices"]):
-                rows.append({"id": f"{SHERPA_PREFIX}{key}:{i}", "name": name, "accent": "English (US)",
-                             "locale": "en-US", "gender": gender, "type": info["type"],
+            if not installed(key):
+                continue
+            for i, (name, gender, *more) in enumerate(info["voices"]):
+                accent = more[1] if more else "English (US)"
+                rows.append({"id": f"{SHERPA_PREFIX}{key}:{i}", "name": name, "accent": accent,
+                             "locale": "en-GB" if accent == ph.UK else "en-US", "gender": gender, "type": info["type"],
                              "quality": f"{info['label']} {info['year']}", "new": True})
+        if not INSTALLED:   # custom voices need sherpa-onnx
+            return rows
         for name, path in self.custom_voices():
             sample = name in POCKET_SAMPLES and path.startswith(self.model_dir("pocket"))
             rows.append({"id": CLONE_PREFIX + name, "name": name.title(),
@@ -217,9 +257,13 @@ class SherpaVoices:
         with self.locks[key]:
             if key in self.engines:
                 return self.engines[key]
-            if not INSTALLED:
-                raise RuntimeError("the new voice engine (sherpa-onnx) isn't installed")
+            if not installed(key):
+                raise RuntimeError(f"the {MODELS[key]['label']} voice engine isn't installed")
             d = self.model_dir(key)
+            if key == "phonon":
+                ptts.set_num_threads(self.threads())   # only counts before the first load
+                self.engines[key] = ptts.TTS(os.path.abspath(d), device="cpu", quant="q8", lang="en")
+                return self.engines[key]
             p = lambda n: os.path.join(d, n)
             m = so.OfflineTtsModelConfig(num_threads=self.threads(), provider="cpu")
             if key in ("supertonic", "supertonic3"):
@@ -273,6 +317,9 @@ class SherpaVoices:
         if not self.is_downloaded(key):
             self.download(key, progress)
         tts = self.engine(key)
+        if key == "phonon":
+            tts.set_conditions({"duration_delta": ph.pace(rate)})
+            return tts.save(path, text, voice=ph.VOICES[int(vid.split(":")[2])][2])
         g = so.GenerationConfig()
         g.speed = max(0.5, min(2.0, 1 + rate / 100))
         if key == "pocket":

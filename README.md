@@ -106,7 +106,7 @@ Your videos only go where you post them. Some features use online services:
 - Try a failed post again, or cancel one that's waiting, from **Home → Posts**.
 
 **Chat reading**
-- Use Microsoft, Kokoro, Piper and other voices, or copy your own voice from a 10 second recording.
+- Use Phonon, Microsoft, Kokoro, Piper and other voices, or copy your own voice from a 10 second recording.
 - Set the volume for each viewer, mute people and block words.
 - Skip or pause with a key, even while you're in a game.
 

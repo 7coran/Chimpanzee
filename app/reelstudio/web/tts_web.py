@@ -174,6 +174,7 @@ def set_hotkeys(t, m):
 # ------------------------------------------------------------------------------------------- the voice library
 # how heavy each kind is on the PC, for the category list ("light" ones are fine while gaming)
 SPEED = {"Online (Microsoft)": ("fast", "needs the internet, no load on your PC"),
+         "Offline (Phonon)": ("light", "runs on the processor, fine while gaming"),
          "Offline (Kokoro)": ("light", "runs on the processor, fine while gaming"),
          "Offline (Piper)": ("very light", "quickest offline voices"),
          "Offline (Supertonic)": ("light", "very fast"),

@@ -10,6 +10,7 @@ yt-dlp (Unlicense) - downloads Twitch clips. https://github.com/yt-dlp/yt-dlp
 YAMNet sound tagging model by Google (Apache 2.0), converted to ONNX.
 Moonshine speech model (MIT) via sherpa-onnx (Apache 2.0), downloaded on first use.
 Chat TTS voices (downloaded on first use, from their official sources):
+  Phonon 31M and its voices (Gradium, Apache 2.0) run by ptts (MIT or Apache 2.0),
   Supertonic (Supertone Inc., MIT), Kitten TTS (KittenML, Apache 2.0), Matcha-TTS LJSpeech
   (icefall/k2-fsa, Apache 2.0; LJSpeech public domain) with Vocos (MIT), Pocket TTS (Kyutai,
   weights CC-BY-4.0), Kokoro (Apache 2.0), Piper voices (per-voice licences, see each voice's

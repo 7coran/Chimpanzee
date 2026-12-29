@@ -2746,7 +2746,9 @@ class App:
             anchor="w", pady=(6, 0))
 
     TYPE_NOTES = {
-        "Offline (Supertonic)": "Newest, natural and very fast.",
+        "Offline (Phonon)": "Very natural, with characters like a pirate, a wizard and a dragon. Quick, and leaves "
+                            "your graphics card free.",
+        "Offline (Supertonic)": "Natural and very fast.",
         "Offline (Kitten)": "Tiny and expressive. Kitten is a bit robotic; Kitten Mini (2026) sounds more natural.",
         "Offline (Matcha)": "One very clear voice, the fastest of all.",
         "Offline (Custom voices)": "Copies any voice from a short recording - slower.",
@@ -3045,7 +3047,7 @@ class App:
         """False only when we know for sure the voice doesn't exist."""
         kind = voice_kind(vid)
         if sv.is_ours(vid):
-            return sv.INSTALLED and self.sherpa.exists(vid)
+            return sv.installed(sv.model_of(vid)) and self.sherpa.exists(vid)
         if vid.startswith(KOKORO_PREFIX):
             return KOKORO_INSTALLED
         if vid.startswith(PIPER_PREFIX) and self.piper.is_downloaded(vid[len(PIPER_PREFIX):]):
@@ -3996,13 +3998,12 @@ class App:
             except Exception as e:
                 problems.append(f"Couldn't load the list of offline Piper voices ({e.__class__.__name__}). "
                                 "Ones already downloaded still work.")
-        if sv.INSTALLED:
-            voices += self.sherpa.library()
+        voices += self.sherpa.library()
         if self.embedded:
             voices += self.speaker.hq.library()
             loaded.add(hq.TYPE)
             loaded.update(sv.TYPES)
-        else:
+        if not sv.INSTALLED:
             problems.append("The newer voices (Supertonic, Kitten, Matcha, custom voices) need sherpa-onnx, "
                             "which isn't installed.")
         try:
@@ -4059,7 +4060,8 @@ class App:
             else:
                 ok = memo["hq"]
             return ("✓ Ready (slow, graphics card)", "ready") if ok else ("⬇ 4.5 GB install - strong graphics card", "dl")
-        if (sv.is_ours(vid) and not sv.INSTALLED) or (vid.startswith(KOKORO_PREFIX) and not KOKORO_INSTALLED) or \
+        if (sv.is_ours(vid) and not sv.installed(sv.model_of(vid))) or \
+                (vid.startswith(KOKORO_PREFIX) and not KOKORO_INSTALLED) or \
                 (vid.startswith(PIPER_PREFIX) and not PIPER_INSTALLED):
             return "✗ engine not installed", "no"
         if kind == "Online (Microsoft)":
@@ -4196,7 +4198,7 @@ class App:
             k = self.dl_key(e["voice"])
             if k and k not in keys and not self.is_ready(k):
                 keys.append(k)
-        keys = [k for k in keys if k != "hq" and (sv.INSTALLED if k.startswith("sherpa:") else
+        keys = [k for k in keys if k != "hq" and (sv.installed(k[7:]) if k.startswith("sherpa:") else
                                     KOKORO_INSTALLED if k == "kokoro" else PIPER_INSTALLED)]
         if not keys:
             return
