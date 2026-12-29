@@ -1,12 +1,17 @@
 **Download `Chimpanzee-Setup.exe` below and run it.** Windows may say it's unrecognised: click **More info → Run anyway**. The first start downloads Python and its libraries (~150 MB, once).
 
-- **Chat TTS:** reads your Twitch chat aloud, a voice per viewer (`!voice <name>`). Online, Kokoro, Piper, Supertonic, Kitten and custom cloned voices.
+- **Chat TTS:** reads your Twitch chat aloud, a voice per viewer (`!voice <name>`). Online, Phonon, Kokoro, Piper, Supertonic, Kitten and custom cloned voices.
 - **Reels:** turns Twitch clips into captioned vertical reels and posts them to YouTube, TikTok, Instagram and Facebook.
 - **Stream clips:** when your stream ends, the clips viewers made are ready to review and post.
 
 `Chimpanzee-portable.zip`: same app, no installer.
 
 **New in this version**
+
+- **41 new Chat TTS voices: Phonon.** They sound more natural than Kokoro in blind listening votes, and include US and UK voices plus characters like a pirate, a wizard and a dragon. Find them in **Add voices → Offline (Phonon)**. It's one 76 MB download, works offline and leaves your graphics card free. Needs a processor from about 2013 or newer.
+- The first start after this update takes a little longer while the new voice engine installs.
+
+**Earlier (1.33)**
 
 **Posting**
 - **The right video goes up.** Two clips with the same title used to share one file, so one clip's video could be posted for the other. Every clip now has its own file.
